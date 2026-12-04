@@ -52,6 +52,7 @@ use crate::game::resources::GlbHandleCache;
 use crate::game::systems::creature_meshes::{
     create_material_from_color, material_definition_to_bevy, mesh_definition_to_bevy,
 };
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
 /// Spawns a creature visual from a definition
@@ -71,9 +72,11 @@ use bevy::prelude::*;
 /// * `animation` - Optional animation to play on spawn
 /// * `facing` - Optional cardinal direction the creature should face on spawn.
 ///   `None` defaults to [`Direction::North`] (zero rotation).
-/// * `glb_cache` - Optional reference to the pre-populated [`GlbHandleCache`].
+/// * `glb_cache` - Optional cache hint for pre-loaded [`GlbHandleCache`] handles.
 ///   When `Some` and the definition has `glb_path` set, the GLB rendering path
-///   is used (`WorldAssetRoot`).  Pass `None` to always use the RON path.
+///   is used (`WorldAssetRoot`).  If `None` or the path is missing from the cache,
+///   the GLB is loaded on-demand via `asset_server`.  Pass `None` to always
+///   trigger an on-demand load (or to use the RON mesh path for non-GLB definitions).
 ///
 /// # Returns
 ///
@@ -156,6 +159,7 @@ pub fn spawn_creature(
             animation,
             facing,
             glb_cache,
+            asset_server,
         );
     }
 
@@ -265,16 +269,11 @@ pub fn spawn_creature(
 /// Spawns a GLB-backed creature using Bevy's `WorldAssetRoot` component.
 ///
 /// Called by [`spawn_creature`] when `creature_def.glb_path` is `Some`.
+/// Looks up the handle in `glb_cache` first; if the path is absent from
+/// the cache (or no cache is provided), calls `asset_server.load()` on-demand
+/// so only the GLBs actually needed on the current map are ever loaded.
 /// Bevy's `SceneSpawner` will asynchronously attach the GLB scene's child
 /// hierarchy once the asset finishes loading.
-///
-/// # Graceful degradation
-///
-/// - If `glb_cache` is `None`, logs a warning and spawns a placeholder entity
-///   (a root with no mesh) so callers are not left with an invalid entity ID.
-/// - If the handle is not found in the cache (pre-load in `glb_scene_loader_system`
-///   should prevent this in normal operation), logs a warning and spawns a
-///   placeholder entity.
 #[allow(clippy::too_many_arguments)]
 fn spawn_creature_glb(
     commands: &mut Commands,
@@ -284,6 +283,7 @@ fn spawn_creature_glb(
     animation: Option<AnimationDefinition>,
     facing: Option<Direction>,
     glb_cache: Option<&GlbHandleCache>,
+    asset_server: &AssetServer,
 ) -> Entity {
     // Resolve transform parameters first so the placeholder branch can use them.
     let effective_scale = scale_override.unwrap_or(creature_def.scale);
@@ -321,46 +321,20 @@ fn spawn_creature_glb(
         return placeholder_cmds.id();
     };
 
-    // Attempt to look up the pre-loaded scene handle from the cache.
-    let handle_opt = glb_cache
+    // Look up cached handle or load on-demand.
+    let handle: Handle<WorldAsset> = glb_cache
         .and_then(|cache| cache.scenes.get(glb_path))
-        .cloned();
-
-    let Some(handle) = handle_opt else {
-        if glb_cache.is_none() {
-            warn!(
-                "spawn_creature_glb: GlbHandleCache not provided for GLB-only creature '{}' \
-                 (glb_path='{}'). Spawning placeholder entity.",
-                creature_def.name, glb_path
-            );
-        } else {
-            warn!(
-                "spawn_creature_glb: GLB path '{}' not found in GlbHandleCache for creature '{}'. \
-                 Ensure glb_scene_loader_system ran before map spawn. Spawning placeholder entity.",
+        .cloned()
+        .unwrap_or_else(|| {
+            info!(
+                "GLB on-demand load: '{}' (creature: '{}')",
                 glb_path, creature_def.name
             );
-        }
-        // Spawn a zero-vertex placeholder entity when the handle is unavailable.
-        // GLB-only definitions have no `meshes` to fall back to.
-        let mut entity_cmds = commands.spawn((
-            CreatureVisual {
-                creature_id: creature_def.id,
-                scale_override,
-            },
-            FacingComponent::new(effective_direction),
-            Transform::from_translation(position)
-                .with_rotation(rotation)
-                .with_scale(Vec3::splat(effective_scale)),
-            GlobalTransform::default(),
-            Visibility::default(),
-            InheritedVisibility::default(),
-            ViewVisibility::default(),
-        ));
-        if let Some(anim_def) = animation {
-            entity_cmds.insert(CreatureAnimation::new(anim_def));
-        }
-        return entity_cmds.id();
-    };
+            asset_server.load(
+                GltfAssetLabel::Scene(creature_def.glb_scene_index)
+                    .from_asset(glb_path.to_string()),
+            )
+        });
 
     // Spawn the root entity with WorldAssetRoot so Bevy's scene spawner
     // attaches the GLB scene's child hierarchy asynchronously.
@@ -440,6 +414,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         }
     }
@@ -565,6 +540,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -608,6 +584,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -648,6 +625,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 

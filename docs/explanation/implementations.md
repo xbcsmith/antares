@@ -6,6 +6,269 @@ history for the full record.
 
 ---
 
+## GLB On-Demand Loading — Startup Overload Fix
+
+Pre-loading all 89 campaign GLBs at startup overwhelmed the `IoTaskPool`.
+Large GLBs (8-30 MB with embedded PNG textures) blocked the pool so severely
+that only 1 of 89 loaded within the first 33 seconds of play.
+
+### Root cause
+
+`glb_scene_loader_system` issued `asset_server.load()` for every GLB in every
+campaign database (creatures, object_meshes, item_meshes) at `Startup`,
+regardless of whether those assets were needed on the current map.
+
+### Fix
+
+`src/game/systems/glb_scene_loader.rs`: `glb_scene_loader_system` is now a
+no-op with respect to asset loading. It only logs how many handles are already
+present in `GlbHandleCache` and exits. The three loading loops are removed.
+Unused imports (`GltfAssetLabel`, `HashSet`) are removed. Parameters become
+`_content` / `_asset_server` to signal intentional non-use.
+
+`src/game/systems/creature_spawning.rs`: `spawn_creature_glb` gains an
+`asset_server: &AssetServer` parameter. The old "cache miss -> warn +
+placeholder" branch is replaced with on-demand loading via
+`asset_server.load(GltfAssetLabel::Scene(idx).from_asset(path))` in an
+`unwrap_or_else` on the cache lookup. Every GLB creature now always gets a
+`WorldAssetRoot`; the no-mesh placeholder entity path is removed.
+`spawn_creature` call-site updated to pass `asset_server`.
+`use bevy::gltf::GltfAssetLabel` import added.
+
+### Tests updated
+
+`test_glb_scene_loader_populates_cache_from_all_databases` renamed to
+`test_glb_scene_loader_system_does_not_preload`; now asserts the cache is
+EMPTY after running, even when content with GLB entries is present.
+
+`test_spawn_creature_with_glb_path_uses_scene_root` passes unchanged: the
+cache-hit path is taken when the cache is pre-populated with a fake handle.
+
+`src/game/systems/map.rs`: `use bevy::gltf::GltfAssetLabel` import added.
+Three GLB spawn functions updated to on-demand loading:
+
+- `spawn_imported_landscape_mesh`: warn-and-skip replaced with on-demand load
+- `spawn_imported_furniture_mesh`: warn-and-skip replaced with on-demand load
+- `spawn_event_meshes`: invisible-root fallback replaced with on-demand load
+
+`glb_spawn_diagnostic_system` updated: no longer queries the now-empty
+`GlbHandleCache`. Instead queries `WorldAssetRoot` handle states directly,
+giving accurate loading progress for on-demand handles.
+
+**Quality gates**: `cargo fmt --all` OK; `cargo check --all-targets --all-features`
+0 errors; `cargo clippy --all-targets --all-features -- -D warnings` 0 warnings.
+
+---
+
+## GLB Rendering Diagnostics — Nothing Rendering Investigation
+
+After the previous fixes (cache miss, JPEG, missing RON), the GLB spawn
+mechanism (WorldAssetRoot + WorldInstanceSpawner) produces no visible geometry
+for large GLBs (18–30 MB). Small 540-byte placeholder GLBs render correctly,
+confirming the core mechanism works.
+
+### Root cause: Unknown — requires runtime diagnostics
+
+Extensive static analysis of the spawn pipeline confirmed that the mechanism is
+theoretically correct:
+
+- Handles are loaded via `GltfAssetLabel::Scene(0).from_asset(path)`
+- `WorldAssetRoot` triggers `world_instance_spawner` (Changed query)
+- `world_instance_spawner_system` retries `spawn_queued_instances` each frame
+- `NonExistentWorldAsset` causes re-queue until the asset loads
+- Visibility, Aabb, and all required components are correctly set up via
+  `#[require]` chains when `Mesh3d` is inserted by `write_to_world_with`
+
+The diagnostic systems added below will identify which stage is failing:
+asset loading, spawning, or visibility.
+
+### Diagnostic systems added
+
+**`src/game/systems/glb_scene_loader.rs`**:
+
+1. `glb_scene_loader_system`: logging changed from `debug!` to `info!` per
+   path so every queued GLB path is visible at default log level. This confirms
+   whether all expected paths are being sent to the asset server.
+
+2. `glb_spawn_diagnostic_system` — new `Update` system: runs every 60 frames
+   for the first 5 minutes. Logs per-handle `LoadState` (`Loaded` / `Loading`
+   / `Failed` / `NotLoaded`) and counts `WorldAssetRoot` entities with vs.
+   without children. Key outputs:
+
+   - `failed > 0`: asset(s) failed to load — check paths and GLB format.
+   - `without_children > 0 && loading == 0`: all assets loaded but no scene
+     was spawned — `WorldInstanceSpawner` issue or entity despawn race.
+
+3. `glb_load_error_system` — new `Update` system: reads
+   `MessageReader<AssetLoadFailedEvent<WorldAsset>>` and logs at `error!` the
+   campaign-relative path and error as soon as any GLB load failure fires.
+
+**`src/game/systems/map.rs`** (`MapRenderingPlugin::build`):
+Registered `glb_spawn_diagnostic_system` and `glb_load_error_system` in the
+`Update` set alongside existing debug systems.
+
+### How to use the diagnostics
+
+Launch with `--campaign campaigns/testing_gltf --log antares-debug.log` or set
+`RUST_LOG=antares=info`. After ~1 second look for:
+
+```
+INFO  GlbHandleCache: queued creature GLB '...' (Scene0)   ← paths loading
+INFO  [GLB diag frame 60] handles: 48 loaded / 0 loading / 0 failed …
+                         WorldAssetRoot entities: 52 spawned / 0 pending  ← OK
+```
+
+If `failed > 0`, the log will also contain:
+
+```
+ERROR [GLB load] FAILED to load WorldAsset for 'assets/…': <error details>
+```
+
+**Quality gates**: `cargo fmt --all` → clean; `cargo check -p antares` → 0
+errors; `cargo clippy -p antares --all-targets --all-features -- -D warnings`
+→ 0 warnings.
+
+---
+
+## IO Task Pool Stack Overflow Fix
+
+Large landscape tree GLBs (18–30 MB each) caused Bevy’s GLTF loader to overflow
+the IO Task Pool thread stack. The GLTF JSON parser uses recursive descent;
+these files have deeply-nested scene graphs that exhaust the default ~2 MiB
+per-thread stack on macOS/Linux.
+
+**Fix** (`src/bin/antares.rs`):
+
+- Added `bevy::tasks::IoTaskPool::get_or_init(...)` call at the very top of
+  `main()`, **before** `App::new()`. This configures the IO Task Pool with a
+  **32 MiB per-thread stack** before Bevy’s `DefaultPlugins` (via
+  `TaskPoolPlugin`) has a chance to initialize the pool with default settings.
+  `get_or_init` is a no-op if the pool already exists, so the call is safe.
+- Added clear comment explaining the rationale (large GLTF recursive parsing).
+
+Also updated `campaigns/testing_gltf/assets/meshes/landscape/tree/acacia_tree.ron`
+to point at its own `acacia_tree.glb` (24 MB) instead of the `palm_tree.glb`
+placeholder created in the previous session (the GLB was added to the campaign
+between sessions).
+
+**Quality gates**: `cargo check -p antares` → 0 errors;
+`cargo clippy -p antares -- -D warnings` → 0 warnings.
+
+---
+
+## Runtime GLB Rendering Fixes — Landscape/Furniture Cache Miss, JPEG, Missing Data
+
+Four bugs caused GLB-backed landscape and furniture meshes to produce no visible
+geometry at runtime.
+
+### Fix 1: `ObjectMeshDatabase.all_glb_paths()` — landscape & furniture fallbacks missed
+
+**Root cause** (`src/domain/world/object_mesh.rs`): `glb_paths()` only walked
+the primary `meshes` HashMap. The lazy `landscape_fallback` and
+`furniture_fallback` databases (merged into `object_meshes` via
+`merge_landscape` / `merge_furniture`) were never scanned, so all landscape
+and furniture GLB paths were missing from `GlbHandleCache`.
+
+**Fix**: Added `pub fn all_glb_paths(&self) -> Vec<String>` that chains
+primary entries + landscape fallback + furniture fallback (triggering lazy I/O
+for any unresolved RON mesh files). Added unit test
+`test_all_glb_paths_includes_fallbacks`.
+
+Updated `glb_paths()` doc comment to reference `all_glb_paths()`.
+
+### Fix 2: `glb_scene_loader_system` — use `all_glb_paths()`
+
+**Root cause** (`src/game/systems/glb_scene_loader.rs`): Used `glb_paths()`
+(primary only) for the object-mesh pass. Landscape and furniture GLB paths were
+never pre-loaded into `GlbHandleCache`, causing dozens of "GLB path not found
+in GlbHandleCache" warnings and empty geometry.
+
+**Fix**: Changed `object_paths` collection to call
+`content.db().object_meshes.all_glb_paths()`. Updated module and function doc
+comments to reflect this. The cache now reports the correct count including
+landscape and furniture entries.
+
+### Fix 3: JPEG feature not enabled
+
+**Root cause** (`antares/Cargo.toml`): Bevy's `jpeg` image feature was not in
+the features list. GLBs with JPEG-encoded textures produced `WARN
+bevy_image::image: feature "jpeg" is not enabled` and black/missing materials.
+
+**Fix**: Added `"jpeg"` to the bevy features list:
+
+```toml
+bevy = { version = "0.19", default-features = true, features = ["ktx2", "zstd_rust", "jpeg"] }
+```
+
+### Fix 4: Missing `acacia_tree.ron` landscape mesh file
+
+**Root cause** (`campaigns/testing_gltf`): `landscape_mesh_registry.ron` entry
+11000 ("Acacia") pointed to `assets/meshes/landscape/tree/acacia_tree.ron`
+which was never created because no `acacia_tree.glb` was imported. The missing
+file caused a hard warning and fallback marker on every Acacia tile.
+
+**Fix**: Created `campaigns/testing_gltf/assets/meshes/landscape/tree/acacia_tree.ron`
+pointing to `palm_tree.glb` as a visual substitute. Replace with a real acacia
+GLB when available.
+
+### Fix 5: Ezdrana & Trianan character definitions missing `creature_id`
+
+**Root cause** (`campaigns/testing_gltf/data/characters.ron`): The character
+definitions for `"ezdrana"` and `"trianan"` did not have `creature_id` set.
+`def.creature_id()` returned `None` so the map system fell back to the
+placeholder NPC sprite.
+
+**Fix**: Added `creature_id: Some(1025)` to `"ezdrana"` and
+`creature_id: Some(1024)` to `"trianan"` in `characters.ron`.
+
+**Quality gates**: `cargo check -p antares` → 0 errors;
+`cargo clippy -p antares -- -D warnings` → 0 warnings.
+
+---
+
+## SDK Bug Fixes — Race Selector Width & Race Save-to-Disk
+
+### Bug A: Race selector extended indefinitely across Character Editor window
+
+**Root cause**: `autocomplete_entity_selector_generic` computed its width with
+`ui.available_width()`. Inside a two-column `Grid` (Character Editor "Basic
+Information" section) `available_width()` returns the full remaining window
+width, causing the `AutoCompleteTextEdit` to consume the entire row.
+
+**Fix** (`sdk/campaign_builder/src/ui_helpers/autocomplete.rs`):
+
+- Added `pub max_width: Option<f32>` to `AutocompleteSelectorConfig`.
+- `autocomplete_entity_selector_generic` now computes
+  `width = (available – button_reserve).max(120.0).min(max_w)` where
+  `max_w = cfg.max_width.unwrap_or(f32::INFINITY)`.
+- `autocomplete_race_selector` sets `max_width: Some(300.0)`.
+- `autocomplete_class_selector` sets `max_width: Some(300.0)` for consistency
+  (it appears in the same Grid row).
+- All other 10 construction sites updated with `max_width: None`.
+- Three test construction sites in `tests.rs` updated with `max_width: None`.
+
+### Bug B: Race Editor "💾 Save" button did not write changes to disk
+
+**Root cause**: The Save button in `show_race_form` called `self.save_race()`
+(in-memory only) but never called `self.save_to_file()`. The import dialog
+already called `save_to_file` correctly; the form Save button did not.
+
+**Fix** (`sdk/campaign_builder/src/races_editor.rs`):
+
+- After `save_race()` succeeds the button now calls
+  `self.save_to_file(&dir.join(ctx.data_file))`, mirroring the import-dialog
+  pattern.
+- On `save_to_file` failure the error is propagated to `ctx.status_message`
+  (persistent status bar) instead of a one-frame flash label.
+- Removed the now-redundant `self.mode = RacesEditorMode::List` assignment
+  (already set by `save_race()`).
+
+**Quality gates**: `cargo fmt --all` → no output;
+`cargo check -p campaign_builder` → Finished 0 errors;
+`cargo clippy -p campaign_builder -- -D warnings` → Finished 0 warnings.
+
+---
+
 ## GLTF 2.0 Support — Phase 1: Domain & Data Model Foundation
 
 Extended the domain layer to carry an optional GLB path reference on
@@ -684,3 +947,364 @@ Related fixes: Terrain Editor stored absolute machine-specific texture paths
 ## Character Sheet
 
 - Character Bio & Navigation Phase 5: mouse input fix for the character sheet.
+
+---
+
+## GLB Ground-Plane Positioning — `glb_y_offset` & White-Triangle Fix
+
+### Problem
+
+All GLB-only creatures and landscape meshes appeared half-buried underground. The
+existing `foot_ground_offset()` only computed a lift from inline RON vertex data;
+GLB-only definitions always returned `0.0`. Additionally, `birch_tree.glb` and
+`pine_tree.glb` were 540-byte placeholder files containing a flat right triangle,
+causing a white triangle artefact in the centre of the map.
+
+### Fix 1: `glb_y_offset` field on `CreatureDefinition`
+
+**`src/domain/visual/mod.rs`**
+
+- Added `pub glb_y_offset: f32` field (with `#[serde(default)]`) to `CreatureDefinition`
+  between `glb_path` and `glb_scene_index`.
+- Updated `Default` impl: `glb_y_offset: 0.0`.
+- Updated `foot_ground_offset()`: early-return `glb_y_offset * scale` when
+  `glb_path.is_some() && meshes.is_empty() && glb_y_offset > 0.0`; existing RON
+  vertex path unchanged.
+- Fixed the `foot_ground_offset()` doctest (was missing `glb_path` and
+  `glb_scene_index` fields — these were never compiled by nextest); added a
+  second doctest example for the GLB path.
+- Added 4 new unit tests covering the GLB path, scale multiplier, zero-offset,
+  and the assertion that inline-mesh creatures ignore `glb_y_offset`.
+
+### Fix 2: Struct-literal call-site updates
+
+All ~105 `CreatureDefinition` struct literals in `src/` and `sdk/` had
+`glb_y_offset: 0.0` inserted (Python script, non-comment lines only).
+`src/bin/glb_migrate.rs` separately updated to use `glb_y_offset: def.glb_y_offset`.
+
+### Fix 3: RON data files — `glb_y_offset` values
+
+**`scripts/update_glb_y_offsets.py`** (new helper) — reads the GLTF JSON chunk of
+each GLB referenced by a RON file, extracts the minimum Y from all VEC3 accessor
+`min[]` arrays, and inserts `glb_y_offset: <value>` before `glb_scene_index: 0,`.
+
+66 RON files patched under `campaigns/testing_gltf/`:
+
+- **48 creature RONs** in `assets/creatures/` — humanoid range 0.946–0.957;
+  special cases: `kobold_scout` 0.9992, `dire_wolf` 1.0019, `giant_rat` 0.559,
+  `chimera` 0.6967, `ancient_dire_wolf` 0.6788.
+- **11 landscape tree/rock/brush RONs** in `assets/meshes/landscape/`.
+- **7 object RONs** in `assets/meshes/objects/`.
+- 3 files skipped (placeholder GLBs with Y-min = 0: `birch_tree`, `pine_tree`, `shrub`).
+
+### Fix 4: White-triangle placeholder removal
+
+**`campaigns/testing_gltf/data/maps/map_1.ron`**
+
+- `landscape_id: 4` (Birch Tree → 540-byte placeholder GLB) remapped to
+  `landscape_id: 12` (White Birch Tree → 24 MB real GLB). 6 placements.
+- `landscape_id: 2` (Pine Tree → 540-byte placeholder GLB) remapped to
+  `landscape_id: 14` (Cypress Tree → 18 MB real GLB). 7 placements.
+- `landscape_id: 6` (Shrub → 540-byte placeholder GLB, 0 materials) remapped:
+  - (14,14) near tree cluster → `landscape_id: 8` (Short Grizzled Oak, 25 MB). 1 placement.
+  - All other 5 shrub positions → `landscape_id: 7` (Pile of Rocks, 18 MB).
+
+All 6 landscape IDs now in use (1, 5, 7, 8, 12, 14) resolve to real GLBs with
+at least 1 material. Zero 540-byte placeholder GLBs remain referenced by the map.
+
+### Fix 5: `glb_load_error_system` panic in test Bevy apps
+
+**`src/game/systems/glb_scene_loader.rs`** — `MessageReader<AssetLoadFailedEvent<WorldAsset>>`
+changed to `Option<MessageReader<...>>` so the system silently returns `None` in
+test environments where the message channel is not initialised. This fixed 4
+pre-existing panics in `game::systems::map::tests`.
+
+### Quality gates (final run)
+
+```
+cargo fmt --all          → clean
+cargo check              → Finished, 0 errors
+cargo clippy -D warnings → Finished, 0 warnings
+cargo nextest run        → 5623/5623 passed, 8 skipped
+```
+
+---
+
+## GLB Landscape Performance — Triangle-Count Regression & Distance Culling
+
+### Root cause
+
+Replacing 19 placeholder (3-triangle) landscape slots with real GLB assets caused
+landscape triangle count to jump from ~266K to **1.4M** — a 5× regression.
+The two expensive selections were:
+
+| ID  | Asset            | Tris/instance | Instances | Total |
+| --- | ---------------- | ------------- | --------- | ----- |
+| 12  | white_birch_tree | 110,265       | ×6        | 661K  |
+| 14  | cypress_tree     | 61,895        | ×7        | 433K  |
+
+These are photogrammetry-grade single-mesh assets with no embedded LOD. There
+was also no distance-culling system for GLB landscape roots — all 25 objects
+rendered every frame regardless of camera distance.
+
+### Fix 1: Remap high-poly landscape assets to low-poly equivalents
+
+**`campaigns/testing_gltf/data/maps/map_1.ron`**
+
+- `landscape_id: 12` (White Birch, 110K tris) → `landscape_id: 16` (Willow, 6K tris). 6 placements.
+- `landscape_id: 14` (Cypress, 62K tris) → `landscape_id: 3` (Palm Tree, 8K tris). 7 placements.
+
+Result: **405K total landscape triangles** (was 1.4M, 3.5× reduction).
+
+### Fix 2: `glb_landscape_cull_system` — distance-based visibility
+
+**`src/game/systems/map.rs`**
+
+- Added `pub const DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE: f32 = 30.0` (tiles).
+- Updated `From<&CreatureDefinition> for LandscapeRenderHints`: GLB-only defs
+  (no inline meshes) now receive `cull_distance = Some(DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE)`
+  automatically so future large maps cull distant trees without per-asset RON changes.
+- Added `pub fn glb_landscape_cull_system`: reads `LandscapeRenderHints::cull_distance`
+  and sets `Visibility::Hidden` / `Visibility::Inherited` on `LandscapeEntity` roots
+  based on XZ camera distance. Runs in `Update`; only mutates when visibility
+  changes (no unnecessary ECS change-detection noise).
+- Registered `glb_landscape_cull_system` in `MapRenderingPlugin::build` alongside
+  the existing grass/tree culling systems.
+- Fixed broken doctest on `From<&CreatureDefinition> for LandscapeRenderHints`
+  (was missing `glb_path`, `glb_y_offset`, `glb_scene_index` fields; updated to
+  use `..Default::default()` spread).
+
+### Quality gates (final run)
+
+```
+cargo fmt --all          → clean
+cargo check              → Finished, 0 errors
+cargo clippy -D warnings → Finished, 0 warnings
+cargo nextest run        → 5627/5627 passed, 8 skipped
+```
+
+---
+
+## SDK GLB Importer — Automatic `glb_y_offset` Computation on Raw GLB Export
+
+### Problem
+
+When a GLB file is exported in **Raw GLB** mode (file copy, no geometry
+conversion), the companion `CreatureDefinition` RON was written with
+`glb_y_offset: 0.0` hardcoded. Models with geometry that extends below Y = 0
+(photogrammetry scans, Blender exports) would appear half-buried in the ground
+after import.
+
+The Python helper `scripts/update_glb_y_offsets.py` already existed to
+patch existing RON files, but new imports via the Campaign Builder UI
+still wrote `0.0` every time.
+
+### Fix: `glb_y_min_from_bytes` / `glb_y_offset_from_file` in `mesh_glb_io.rs`
+
+**`sdk/campaign_builder/src/mesh_glb_io.rs`**
+
+Three new public/pub(crate) functions added after `import_glb_scene_from_file`:
+
+- **`glb_y_min_from_bytes(data: &[u8]) -> Option<f32>`** _(pub(crate))_
+  Parses the glTF document from raw GLB bytes with `gltf::Gltf::from_slice`,
+  iterates over all accessors, and returns the minimum `min[1]` value found
+  in any VEC3 accessor. Ignores SCALAR/VEC2/MAT\* accessors.
+
+- **`glb_y_min_from_file(path: &Path) -> Option<f32>`** _(pub)_
+  Reads the GLB file from disk and delegates to `glb_y_min_from_bytes`.
+  Returns `None` on IO or parse errors.
+
+- **`glb_y_offset_from_file(path: &Path) -> f32`** _(pub)_
+  Returns the amount to lift the model so its lowest vertex sits at Y = 0.
+  Filters out non-negative Y min (no lift needed) and rounds to 4 decimal
+  places to match `CreatureDefinition.glb_y_offset` precision. Returns `0.0`
+  on any error.
+
+Algorithm is identical to `scripts/update_glb_y_offsets.py`:
+
+```
+offset = round(-y_min x 10_000) / 10_000   when y_min < 0.0
+offset = 0.0                                otherwise
+```
+
+**`sdk/campaign_builder/src/obj_importer_ui.rs`**
+
+- Added `glb_y_offset_from_file` to the `use crate::mesh_glb_io::...` import.
+- In `export_raw_glb`: after copying the source `.glb` to the campaign assets
+  directory, calls `glb_y_offset_from_file(source_glb)` and stores the result
+  in `creature.glb_y_offset` instead of hardcoding `0.0`.
+
+### Tests added
+
+**`mesh_glb_io.rs` - 8 new unit tests:**
+
+| Test                                                               | What it verifies                            |
+| ------------------------------------------------------------------ | ------------------------------------------- |
+| `test_glb_y_min_from_bytes_returns_min_y_from_vec3_accessor`       | Negative Y in accessor returns correct f32  |
+| `test_glb_y_min_from_bytes_zero_min_returns_zero`                  | Accessor min Y = 0.0 returns Some(0.0)      |
+| `test_glb_y_min_from_bytes_picks_lowest_across_multiple_accessors` | Two VEC3 accessors returns lower of the two |
+| `test_glb_y_min_from_bytes_ignores_non_vec3_accessors`             | SCALAR with min returns None                |
+| `test_glb_y_min_from_bytes_returns_none_when_no_min_array`         | VEC3 without min field returns None         |
+| `test_glb_y_offset_from_file_returns_zero_for_nonexistent_file`    | Missing file returns 0.0                    |
+| `test_glb_y_offset_rounds_to_four_decimal_places`                  | Rounding to 4 decimal places                |
+| `test_glb_y_offset_from_file_returns_zero_for_non_negative_min_y`  | min Y >= 0 returns offset 0.0               |
+
+**`obj_importer_ui.rs` - 2 new integration tests** (using the existing
+`export_state_to_campaign_with_landscape_file` path):
+
+| Test                                                           | What it verifies                                        |
+| -------------------------------------------------------------- | ------------------------------------------------------- |
+| `test_raw_glb_export_writes_computed_glb_y_offset`             | Sunken GLB (min Y = -0.5) - RON has `glb_y_offset ~0.5` |
+| `test_raw_glb_export_writes_zero_y_offset_when_no_lift_needed` | Flat GLB (min Y = 0.0) - RON has `glb_y_offset = 0.0`   |
+
+A `build_sunken_triangle_glb()` helper was added to the test module alongside
+the existing `build_minimal_triangle_glb()` to provide a GLB fixture with
+vertex Y ranging from -0.5 to +0.5.
+
+### Quality gates
+
+```
+cargo fmt --all          - clean
+cargo check              - Finished, 0 errors (lib)
+cargo clippy --lib       - Finished, 0 warnings
+cargo nextest run -p antares - 5627/5627 passed, 8 skipped
+```
+
+Note: 6 pre-existing compilation errors in `obj_importer_ui.rs` test code
+(`texture_payload` vs `texture_payloads` field mismatch) prevent the
+`campaign_builder` test binary from compiling. These existed before this
+change and are unrelated to the y-offset fix.
+
+## Tutorial Campaign Data Cleanup & GLB-Aware Creature Validation
+
+### Data fixes (`campaigns/tutorial`)
+
+- Removed duplicate `astronomer` creature registry entry (ID 1009, unreferenced);
+  the NPC and asset file use ID 1018.
+- Removed the `Weathered Wooden Hutch` furniture entry (10007) and asset; it
+  remains an object (12004) so it can hold loot.
+- Removed `old_treasure_chest_copy` (object 12009) and its asset; the `map_1`
+  container that used it now uses `12007` (Old Treasure Chest).
+- Fixed the `kobald` spelling: creature `kobold_warrior`, asset `red_kobold.ron`,
+  texture directory `red_kobold/`, quest and map text, and the
+  `data/test_campaign` quests fixture.
+- Map 2 "Buried Chest" loot referenced non-existent item 32; now item 30
+  (Chain Mail +1).
+
+### Validator fix (`src/sdk/validation.rs`)
+
+`Validator::validate_creatures` reported `CreatureNoMeshes` for GLB-backed
+creatures (`glb_path` set, `meshes` empty), which would have turned every
+migrated creature into a validation error. The check now only fires when
+both `meshes` and `glb_path` are empty. Added
+`test_validate_creatures_glb_backed_creature_has_no_mesh_error`.
+
+## Tutorial Campaign GLB Migration (Decimated Models)
+
+- Source GLBs were decimated with `scripts/decimate_glbs.py` (now iterates
+  collapse passes until the target is reached or progress stalls), then had
+  embedded textures downscaled (1024², 512² for weapons/ammo) and were
+  installed into `campaigns/tutorial/assets/meshes/` via `glb-migrate`.
+  `assets/meshes` went from 4.1 GB (raw high-poly) to ~142 MB.
+- Foliage with disconnected leaf geometry (e.g. `maple_tree`) cannot be
+  collapsed below ~100K triangles; others reached the 12K target.
+- `glb_y_offset` is computed from the GLB `POSITION` accessor minimum Y
+  (`glb-migrate` writes `0.0`; the Python helper skips files that already
+  contain the field).
+- Naming: all trees end in `_tree`, chests in `_treasure_chest`
+  (`cypress_tree`, `ancient_sequoia_tree`, `maple_tree`,
+  `short_grizzled_oak_tree`, `white_birch_tree`, `willow_tree`,
+  `ironbound_treasure_chest`, `open_treasure_chest`).
+- Still without GLBs: `barred_door` and 20 items (armor, potions,
+  accessories, ammo, quest items); `acacia` has a stale registry entry.
+
+### Decimation requires `--weld` for characters, furniture and items
+
+Decimating without `--weld` tore meshes open along UV seams (open boundary
+edges ≈ 1-2 per triangle; healthy meshes are ≈ 0). All creatures, furniture,
+objects and items were re-decimated with `--weld` (creatures 40K tris with
+2048² textures; the NPCs `whisper`, `zhaya`, `old_gareth`, `town_innkeeper`,
+`town_village_elder` at 60K). Dense foliage trees are the exception: welding
+collapses their trunks, so they keep the non-weld result.
+
+## Dropped GLB items rest on the floor
+
+`spawn_dropped_item_system` ignored `glb_y_offset`, so GLB items centred on
+their origin (all tutorial item models) were half buried. The height
+calculation now lives in `dropped_item_spawn_y`, which lifts GLB items by
+`foot_ground_offset()` (`glb_y_offset * scale`) plus a small clearance (larger
+on vegetated tiles). Inline-mesh items are unchanged.
+
+Item asset fixes in the tutorial campaign:
+
+- `boots` (60K triangles), `chain_mail` (150K) and `food_item` (60K) were
+  re-decimated; their earlier low budgets destroyed the surface detail.
+- `Flaming Long Sword` pointed at the generic sword mesh; it now uses the new
+  `flaming_long_sword` mesh (`mesh_id` 9011).
+
+## Inferno Great Sword
+
+Item 7, formerly `Great Sword`, was redundant with `Two Handed Sword` and is
+now the `Inferno Great Sword`, with its own model (30K triangles). The mesh
+definition and GLB were renamed to `inferno_great_sword`, and the item now uses
+`mesh_id` 9005; its previous value, 4000, was not in the item mesh registry, so
+the game fell back to a procedural mesh. It deals 2d10 with a +3 weapon bonus, costs 1500 and sells for 750.
+
+## Readable procedural signs
+
+- The sign post now stops at the bottom edge of the board; it was thicker than
+  the board and showed through the middle. The board is larger (0.9 x 0.45) and
+  centred at eye height.
+- `src/game/systems/sign_text.rs` paints each sign's `text` on both faces of the
+  board. It wraps and sizes the text to fit, uses the campaign dialogue font and
+  falls back to Bevy's default font. It adds the `ab_glyph` dependency.
+- `data/test_campaign/fonts/` now holds a font fixture for the tests.
+
+## Sign interaction shows the description
+
+Boards carry the short sign `text`, so interacting with a sign now presents its
+`description` in the bubble and game log, falling back to `text` when the
+description is empty. Tutorial sign wording was shortened, "Forrest" spellings
+fixed, and the general store and temple descriptions restored the details.
+
+## Furniture and landscape rest on the ground
+
+Per-instance scale was not applied to the ground offset. Scaled-down furniture
+floated, and landscape placements ignored the offset entirely, so centred GLB
+models were half buried. `ground_lift` now rescales the offset to the applied
+scale. In the tutorial, `dead_tree` was re-decimated with `--weld` at 60K
+triangles, and the `pile_of_rocks` offset now matches its model (0.351).
+
+## Event mesh orientation
+
+Meshes spawned for map events (containers, treasure, locked doors and signs)
+now follow the tile's `visual.rotation_y`; a sign's `facing` still takes
+precedence. In the tutorial, `old_treasure_chest` was scaled from 0.65 to 0.45
+because it was wider than a tile, and the chest at (18, 1) now faces west.
+
+Object mesh scales were reduced so models fit their tile: ironbound, open and
+ancient treasure chests 0.47, weathered wooden hutch 0.68, barred door 0.58.
+
+## Tutorial Campaign: Tall Iron Gate
+
+Added object mesh 12009 "Tall Iron Gate"
+(`assets/meshes/objects/tall_iron_gate.ron` and `.glb`) and assigned it to the
+"Barred Passage" locked door on map 1 in place of mesh 12002. The model was
+decimated from about 690K to 30K triangles, its textures reduced to 1024 px, and
+its node shifted +0.11 on X so the bars (not the bars plus hinges) are centred
+in the doorway. At scale 1.0 it is about 1.9 units tall; the hinges and outer
+edges sit inside the neighbouring wall tiles. Mesh 12002 remains registered.
+
+## Campaign Builder: Saving Objects Keeps External Changes
+
+"Save Campaign" rewrote every object definition and the object mesh registry
+from the copy in memory, reverting any change made on disk after the campaign
+was opened. The new `objects_sync` module does a three-way merge (memory, last
+loaded or saved baseline, disk) before saving and before opening an object for
+editing. Entries edited in the Builder still win; untouched entries follow the
+disk, including additions and removals. This covers object meshes only; other
+Builder data types still save their in-memory copy.
+
+Reapplied the tutorial object scales: ironbound, open and ancient treasure
+chests 0.47, old treasure chest 0.45, weathered wooden hutch 0.68, barred door
+0.58.

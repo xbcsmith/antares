@@ -431,6 +431,7 @@ mod tests {
             scale: 1.5,
             color_tint: Some([1.0, 0.0, 0.0, 1.0]),
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 

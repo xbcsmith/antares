@@ -2721,6 +2721,7 @@ fn test_autocomplete_entity_selector_generic_returns_false_with_no_interaction()
             buffer_tag: "test",
             label: "Label:",
             placeholder: "Type here...",
+            max_width: None,
         };
         let changed = autocomplete_entity_selector_generic(
             ui,
@@ -2764,6 +2765,7 @@ fn test_autocomplete_entity_selector_generic_empty_label_does_not_panic() {
             buffer_tag: "test",
             label: "", // empty label — should be silently skipped
             placeholder: "Placeholder",
+            max_width: None,
         };
         let changed = autocomplete_entity_selector_generic(
             ui,
@@ -2803,6 +2805,7 @@ fn test_autocomplete_entity_selector_generic_initialises_buffer_in_egui_memory()
             buffer_tag: "race",
             label: "Race:",
             placeholder: "Type race...",
+            max_width: None,
         };
         let _ = autocomplete_entity_selector_generic(
             ui,

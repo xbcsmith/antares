@@ -1,0 +1,11 @@
+(
+    id: 9011,
+    name: "ItemMeshFlamingLongSword",
+    meshes: [],
+    mesh_transforms: [],
+    scale: 0.7,
+    color_tint: None,
+    glb_path: Some("assets/meshes/items/weapons/flaming_long_sword.glb"),
+    glb_y_offset: 0.9505,
+    glb_scene_index: 0,
+)

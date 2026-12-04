@@ -222,16 +222,27 @@ fn handle_events(
                     is_portal: true,
                 });
             }
-            MapEvent::Sign { text, name, .. } => {
-                // Show sign text in a dialogue bubble
+            MapEvent::Sign {
+                text,
+                description,
+                name,
+                ..
+            } => {
+                // The short `text` is painted on the board, so interacting
+                // presents the description. Signs without one repeat the text.
+                let message = if description.trim().is_empty() {
+                    text
+                } else {
+                    description
+                };
                 simple_dialogue_writer.write(SimpleDialogue {
-                    text: text.clone(),
+                    text: message.clone(),
                     speaker_name: name.clone(),
                     speaker_entity: None,
                     fallback_position: Some(trigger.position),
                 });
 
-                let msg = format!("{}: {}", name, text);
+                let msg = format!("{}: {}", name, message);
                 tracing::info!("{}", msg);
                 if let Some(ref mut writer) = game_log_writer {
                     writer.write(GameLogEvent {
@@ -3298,6 +3309,47 @@ mod trap_treasure_tests {
             .world_mut()
             .resource_mut::<Messages<MapEventTriggered>>();
         writer.write(MapEventTriggered { event, position });
+    }
+
+    /// Interacts with a sign and returns the text of the resulting bubble.
+    fn sign_bubble_text(description: &str, text: &str) -> String {
+        let mut app = build_trap_treasure_app(GameState::new());
+        fire_event(
+            &mut app,
+            MapEvent::Sign {
+                name: "Inn Sign".to_string(),
+                description: description.to_string(),
+                text: text.to_string(),
+                time_condition: None,
+                facing: None,
+                mesh_id: None,
+                dialogue_id: None,
+            },
+            event_pos(),
+        );
+        app.update();
+
+        let messages = app.world().resource::<Messages<SimpleDialogue>>();
+        let mut cursor = messages.get_cursor();
+        cursor
+            .read(messages)
+            .next()
+            .expect("sign interaction must show a bubble")
+            .text
+            .clone()
+    }
+
+    #[test]
+    fn test_sign_interaction_presents_description() {
+        assert_eq!(
+            sign_bubble_text("A welcoming inn.", "Inn"),
+            "A welcoming inn."
+        );
+    }
+
+    #[test]
+    fn test_sign_interaction_empty_description_falls_back_to_text() {
+        assert_eq!(sign_bubble_text("  ", "Inn"), "Inn");
     }
 
     // ── Test 1: Trap damage applies to living members, skips dead ───────

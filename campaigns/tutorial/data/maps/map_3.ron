@@ -11534,8 +11534,8 @@
             y: 8,
         ): Sign(
             name: "Exit Sign",
-            description: "A sign marking the path back to the dark forrest",
-            text: "Exit to Forrest",
+            description: "A sign marking the path back to the Dark Forest",
+            text: "Exit to Forest",
             time_condition: None,
             facing: None,
         ),
@@ -11626,8 +11626,8 @@
             x: 4,
             y: 22,
         ): Encounter(
-            name: "Kobald Lair",
-            description: "Kobald Lair",
+            name: "Kobold Lair",
+            description: "Kobold Lair",
             monster_group: [
                 138,
                 138,
@@ -11784,7 +11784,7 @@
             y: 11,
         ): Teleport(
             name: "Forest Portal",
-            description: "A portal that teleports the party to Dark Forrest (map 4) at (12,0).",
+            description: "A portal that teleports the party to Dark Forest (map 4) at (12,0).",
             destination: (
                 x: 8,
                 y: 0,

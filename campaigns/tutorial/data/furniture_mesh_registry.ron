@@ -25,11 +25,6 @@
         filepath: "assets/furniture/seating/weathered_wooden_table.ron",
     ),
     (
-        id: 10007,
-        name: "Weathered Wooden Hutch",
-        filepath: "assets/furniture/storage/weathered_wooden_hutch.ron",
-    ),
-    (
         id: 10008,
         name: "Astronomer Alter",
         filepath: "assets/furniture/storage/astronomer_alter.ron",

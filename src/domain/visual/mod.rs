@@ -471,6 +471,19 @@ pub struct CreatureDefinition {
     #[serde(default)]
     pub glb_path: Option<String>,
 
+    /// Y-axis lift (in model-space units, pre-scale) applied when spawning a GLB-only
+    /// creature so its lowest vertex rests on the ground plane.
+    ///
+    /// For GLB-only creatures (`glb_path.is_some() && meshes.is_empty()`) the
+    /// runtime calls `foot_ground_offset()`, which returns `glb_y_offset * scale`
+    /// when this value is positive.  Ignored when `meshes` is non-empty (the RON
+    /// inline vertex path computes the offset from actual vertex data).
+    ///
+    /// Set this to `(-min_Y_in_GLB)` so that adding the offset to the spawn
+    /// position moves the model's lowest point exactly to world Y = 0.
+    #[serde(default)]
+    pub glb_y_offset: f32,
+
     /// Index of the GLTF scene within the GLB file to load (default: 0).
     /// Allows multi-scene GLB files.
     #[serde(default)]
@@ -487,6 +500,7 @@ impl Default for CreatureDefinition {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         }
     }
@@ -531,6 +545,7 @@ impl CreatureDefinition {
     ///     scale: 1.0,
     ///     color_tint: None,
     ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
     /// };
     ///
@@ -646,13 +661,38 @@ impl CreatureDefinition {
     ///     mesh_transforms: vec![MeshTransform::identity()],
     ///     scale: 0.72,
     ///     color_tint: None,
+    ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
+    ///     glb_scene_index: 0,
     /// };
     ///
     /// // min vertex Y = -0.6; at scale 0.72 the offset is 0.432
     /// let offset = creature.foot_ground_offset();
     /// assert!((offset - 0.432).abs() < 1e-5, "offset was {}", offset);
+    ///
+    /// // GLB-only creature: offset comes from the glb_y_offset field
+    /// let glb_creature = CreatureDefinition {
+    ///     id: 2,
+    ///     name: "Goblin GLB".to_string(),
+    ///     meshes: vec![],
+    ///     mesh_transforms: vec![],
+    ///     scale: 1.0,
+    ///     color_tint: None,
+    ///     glb_path: Some("assets/meshes/creatures/goblin.glb".to_string()),
+    ///     glb_y_offset: 0.9534,
+    ///     glb_scene_index: 0,
+    /// };
+    /// let glb_offset = glb_creature.foot_ground_offset();
+    /// assert!((glb_offset - 0.9534).abs() < 1e-5, "glb offset was {}", glb_offset);
     /// ```
     pub fn foot_ground_offset(&self) -> f32 {
+        // GLB-only path: use the designer-specified offset extracted from the
+        // GLTF accessor min[] data.  The RON vertex path below only makes sense
+        // when inline mesh data is present.
+        if self.glb_path.is_some() && self.meshes.is_empty() && self.glb_y_offset > 0.0 {
+            return self.glb_y_offset * self.scale;
+        }
+
         // Find the minimum Y in the creature's local mesh space, respecting
         // per-mesh Y translation and Y scale from mesh_transforms.
         // (Mesh-level rotations are not accounted for here; all shipped RON
@@ -804,6 +844,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -823,6 +864,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -839,6 +881,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -861,6 +904,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -883,6 +927,7 @@ mod tests {
             scale: -1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -907,6 +952,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -926,6 +972,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -943,6 +990,7 @@ mod tests {
             scale: 1.0,
             color_tint: Some([0.5, 0.5, 1.0, 1.0]), // Blue tint
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -978,6 +1026,7 @@ mod tests {
             scale: 0.72,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // min_y = -0.6, scale = 0.72  →  offset = 0.6 × 0.72 = 0.432
@@ -1011,6 +1060,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // All vertices at Y >= 0 → no lift needed
@@ -1040,6 +1090,7 @@ mod tests {
             scale: 2.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         assert_eq!(creature.foot_ground_offset(), 0.0);
@@ -1073,6 +1124,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // min_y = -1.0, scale = 1.0  →  offset = 1.0
@@ -1115,6 +1167,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // min_y = -0.8, scale = 1.0  →  offset = 0.8
@@ -1151,6 +1204,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // min_y (in parent space) = -0.2 * 1.0 + (-0.4) = -0.6; scale = 1.0  →  offset = 0.6
@@ -1178,6 +1232,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -1198,6 +1253,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         assert!(creature.validate().is_ok());
@@ -1214,6 +1270,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         let err = creature.validate().unwrap_err();
@@ -1230,9 +1287,109 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         let err = creature.validate().unwrap_err();
         assert!(matches!(err, ValidationError::EmptyField(_)));
+    }
+
+    #[test]
+    fn test_foot_ground_offset_glb_only_uses_glb_y_offset() {
+        // GLB-only creature: foot_ground_offset() returns glb_y_offset * scale
+        let creature = CreatureDefinition {
+            id: 200,
+            name: "GLB Goblin".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: Some("assets/meshes/creatures/goblin.glb".to_string()),
+            glb_y_offset: 0.9534,
+            glb_scene_index: 0,
+        };
+        let offset = creature.foot_ground_offset();
+        assert!(
+            (offset - 0.9534).abs() < 1e-5,
+            "expected 0.9534, got {}",
+            offset
+        );
+    }
+
+    #[test]
+    fn test_foot_ground_offset_glb_only_with_scale() {
+        // GLB-only creature with scale != 1.0: offset is glb_y_offset * scale
+        let creature = CreatureDefinition {
+            id: 201,
+            name: "Big GLB Ogre".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale: 2.0,
+            color_tint: None,
+            glb_path: Some("assets/meshes/creatures/ogre.glb".to_string()),
+            glb_y_offset: 0.9553,
+            glb_scene_index: 0,
+        };
+        let offset = creature.foot_ground_offset();
+        let expected = 0.9553_f32 * 2.0;
+        assert!(
+            (offset - expected).abs() < 1e-4,
+            "expected {}, got {}",
+            expected,
+            offset
+        );
+    }
+
+    #[test]
+    fn test_foot_ground_offset_glb_zero_offset_returns_zero() {
+        // GLB-only creature with glb_y_offset = 0.0 returns 0.0 (base already at ground)
+        let creature = CreatureDefinition {
+            id: 202,
+            name: "Flat GLB".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: Some("assets/meshes/landscape/brush/shrub.glb".to_string()),
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+        };
+        assert_eq!(creature.foot_ground_offset(), 0.0);
+    }
+
+    #[test]
+    fn test_foot_ground_offset_ron_inline_ignores_glb_y_offset() {
+        // Inline-mesh creature: glb_y_offset is ignored; vertex data drives the offset
+        let mesh = MeshDefinition {
+            name: None,
+            vertices: vec![[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.0, 0.0]],
+            indices: vec![0, 1, 2],
+            normals: None,
+            uvs: None,
+            color: [1.0, 1.0, 1.0, 1.0],
+            lod_levels: None,
+            lod_distances: None,
+            material: None,
+            texture_path: None,
+        };
+        let creature = CreatureDefinition {
+            id: 203,
+            name: "RON Mesh".to_string(),
+            meshes: vec![mesh],
+            mesh_transforms: vec![MeshTransform::identity()],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: None,
+            // Even if a non-zero glb_y_offset is accidentally set, the RON path ignores it
+            glb_y_offset: 99.0,
+            glb_scene_index: 0,
+        };
+        // min vertex Y = -0.5; scale = 1.0; expected offset = 0.5 (from vertex data, not 99.0)
+        let offset = creature.foot_ground_offset();
+        assert!(
+            (offset - 0.5).abs() < 1e-5,
+            "expected 0.5 from vertex data, got {}",
+            offset
+        );
     }
 }

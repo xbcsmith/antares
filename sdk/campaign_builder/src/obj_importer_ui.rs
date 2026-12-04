@@ -36,7 +36,7 @@ use crate::color_palette::{palette_entries, PaletteEntry};
 use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::CreatureCategory;
 use crate::logging::{category, Logger};
-use crate::mesh_glb_io::TextureKind;
+use crate::mesh_glb_io::{glb_y_offset_from_file, TextureKind};
 use crate::obj_importer::{
     ExportType, GlbExportMode, ImportSourceFormat, ImportedMaterialSwatch, ImportedMesh,
     ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
@@ -1929,6 +1929,7 @@ fn build_creature_definition(
         scale: state.scale,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     })
 }
@@ -2056,6 +2057,11 @@ fn export_raw_glb(
     fs::copy(source_glb, &glb_absolute)
         .map_err(|e| ObjImporterExportError::GlbCopy(format!("copy failed: {}", e)))?;
 
+    // Compute ground offset so the model's base sits at Y=0 in the game world.
+    // Reads the accessor min Y from the source GLB (same algorithm as
+    // `scripts/update_glb_y_offsets.py`).
+    let glb_y_offset = glb_y_offset_from_file(source_glb);
+
     // Build a GLB-only CreatureDefinition (no inline vertex data).
     let creature = CreatureDefinition {
         id: export_id,
@@ -2065,6 +2071,7 @@ fn export_raw_glb(
         scale: state.scale,
         color_tint: None,
         glb_path: Some(glb_relative.clone()),
+        glb_y_offset,
         glb_scene_index: 0,
     };
 
@@ -3584,6 +3591,24 @@ mod tests {
         }
         build_test_glb(
             r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"TestMesh","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"buffers":[{"byteLength":42}]}"#,
+            Some(&bin),
+        )
+    }
+
+    /// A minimal GLB whose POSITION accessor min Y is negative (model is half underground).
+    fn build_sunken_triangle_glb() -> Vec<u8> {
+        let mut bin = Vec::new();
+        // Positions: Y ranges from -0.5 to 0.5 (model straddles Y=0)
+        for pos in [[-1.0f32, -0.5, 0.0], [1.0, -0.5, 0.0], [0.0, 0.5, 0.0]] {
+            for f in pos {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        for idx in [0u16, 1, 2] {
+            bin.extend_from_slice(&idx.to_le_bytes());
+        }
+        build_test_glb(
+            r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"Sunken","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1.0,-0.5,0.0],"max":[1.0,0.5,0.0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"buffers":[{"byteLength":42}]}"#,
             Some(&bin),
         )
     }
@@ -5135,6 +5160,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             };
             manager.save_creature(&creature).unwrap();
@@ -5402,6 +5428,84 @@ mod tests {
         assert_eq!(
             creature.glb_path,
             Some("assets/meshes/creatures/goblin.glb".to_string())
+        );
+    }
+
+    /// Raw GLB export must compute `glb_y_offset` from the source file's POSITION
+    /// accessor min Y and write it into the companion RON.
+    ///
+    /// When the model is half-buried (min Y = -0.5), the RON must record
+    /// `glb_y_offset: 0.5` so the game-world renderer lifts it to ground level.
+    #[test]
+    fn test_raw_glb_export_writes_computed_glb_y_offset() {
+        let campaign = tempdir().unwrap();
+        // Source GLB: POSITION accessor min Y = -0.5 → expected offset = 0.5
+        let glb_bytes = build_sunken_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("sunken.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "sunken".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        let ron_path = campaign.path().join("assets/meshes/landscape/sunken.ron");
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+
+        assert!(
+            (creature.glb_y_offset - 0.5).abs() < 1e-4,
+            "expected glb_y_offset ~0.5 for min Y = -0.5, got {}",
+            creature.glb_y_offset
+        );
+    }
+
+    /// When the source GLB's model base is already at Y=0, the companion RON
+    /// must record `glb_y_offset: 0.0` (no lift needed).
+    #[test]
+    fn test_raw_glb_export_writes_zero_y_offset_when_no_lift_needed() {
+        let campaign = tempdir().unwrap();
+        // Minimal triangle: POSITION min Y = 0.0 → no lift needed
+        let glb_bytes = build_minimal_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("flat.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "flat".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        let ron_path = campaign.path().join("assets/meshes/landscape/flat.ron");
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+
+        assert_eq!(
+            creature.glb_y_offset, 0.0,
+            "model base at Y=0 must produce glb_y_offset 0.0"
         );
     }
 }

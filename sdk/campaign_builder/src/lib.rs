@@ -73,6 +73,7 @@ pub mod npc_editor;
 pub mod obj_importer;
 pub mod obj_importer_ui;
 pub mod objects_editor;
+pub mod objects_sync;
 pub mod packager;
 pub mod preview_features;
 pub mod preview_renderer;

@@ -2394,6 +2394,7 @@ impl CampaignBuilderApp {
                                 }
                             }
                         }
+                        self.editor_registry.objects_editor_state.disk_baseline = entries.clone();
                         self.campaign_data.objects = entries;
                         self.logger.info(
                             category::FILE_IO,
@@ -2409,10 +2410,18 @@ impl CampaignBuilderApp {
                             &format!("Failed to parse object mesh registry: {}", e),
                         );
                         self.campaign_data.objects.clear();
+                        self.editor_registry
+                            .objects_editor_state
+                            .disk_baseline
+                            .clear();
                     }
                 }
             } else {
                 self.campaign_data.objects.clear();
+                self.editor_registry
+                    .objects_editor_state
+                    .disk_baseline
+                    .clear();
                 self.logger.debug(
                     category::FILE_IO,
                     &format!(
@@ -2426,6 +2435,10 @@ impl CampaignBuilderApp {
     }
 
     /// Save unified objects to the campaign object mesh registry.
+    ///
+    /// External file changes are merged in first (see
+    /// [`reconcile_with_disk`](crate::objects_sync::reconcile_with_disk)), so
+    /// only entries edited in the Builder overwrite what is on disk.
     ///
     /// Writes each [`objects_editor::ObjectEntry::definition`] back to its
     /// `file_path`, then rewrites `data/object_mesh_registry.ron` wholesale
@@ -2452,6 +2465,18 @@ impl CampaignBuilderApp {
             .clone()
             .ok_or(CampaignIoError::NoCampaignDir)?;
 
+        if crate::objects_sync::reconcile_with_disk(
+            &dir,
+            &mut self.campaign_data.objects,
+            &self.editor_registry.objects_editor_state.disk_baseline,
+        ) {
+            self.editor_registry.objects_editor_state.reset_selection();
+            self.logger.info(
+                category::FILE_IO,
+                "Kept object changes made on disk since the campaign was loaded",
+            );
+        }
+
         let mut registry = ObjectMeshRegistryFile::default();
         for entry in &self.campaign_data.objects {
             let full_path = dir.join(&entry.file_path);
@@ -2463,6 +2488,8 @@ impl CampaignBuilderApp {
         registry
             .save(&registry_path)
             .map_err(|e| CampaignIoError::WriteFileFailed(format!("object registry: {}", e)))?;
+        self.editor_registry.objects_editor_state.disk_baseline =
+            self.campaign_data.objects.clone();
 
         self.logger.info(
             category::FILE_IO,
@@ -4273,6 +4300,47 @@ mod tests {
 
         assert!(app.campaign_data.objects.is_empty());
         assert!(app.editor_registry.objects_editor_state.needs_initial_load);
+    }
+
+    #[test]
+    fn test_save_objects_keeps_external_scale_change_and_new_entry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let entry = |id: u32, scale: f32| objects_editor::ObjectEntry {
+            id,
+            name: format!("Object {id}"),
+            file_path: format!("assets/meshes/objects/object_{id}.ron"),
+            definition: antares::domain::visual::CreatureDefinition {
+                id,
+                scale,
+                ..Default::default()
+            },
+        };
+
+        let mut builder = CampaignBuilderApp {
+            campaign_dir: Some(dir.clone()),
+            ..Default::default()
+        };
+        builder.campaign_data.objects = vec![entry(1, 1.0)];
+        builder.save_objects().unwrap();
+        builder.load_objects();
+
+        // Another tool rescales the object and registers a second one.
+        let mut external = CampaignBuilderApp {
+            campaign_dir: Some(dir),
+            ..Default::default()
+        };
+        external.load_objects();
+        external.campaign_data.objects[0].definition.scale = 0.47;
+        external.campaign_data.objects.push(entry(2, 1.0));
+        external.save_objects().unwrap();
+
+        // Saving from the stale Builder must not revert either change.
+        builder.save_objects().unwrap();
+        builder.load_objects();
+
+        assert_eq!(builder.campaign_data.objects.len(), 2);
+        assert_eq!(builder.campaign_data.objects[0].definition.scale, 0.47);
     }
 
     #[test]

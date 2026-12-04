@@ -49,6 +49,7 @@
 //! imported mesh shows up here immediately, with no save-and-reopen cycle.
 
 use crate::editor_context::EditorContext;
+use crate::objects_sync::reconcile_with_disk;
 use crate::ui_helpers::{
     show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
     ToolbarAction, TwoColumnLayout,
@@ -99,7 +100,7 @@ enum ObjectsEditorMode {
 /// assert_eq!(entry.id, 12002);
 /// assert_eq!(entry.name, "Barred Passage");
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ObjectEntry {
     /// Numeric registry ID matching `ObjectMeshEntry::id` (e.g. `12002`).
     pub id: u32,
@@ -139,6 +140,10 @@ pub struct ObjectsEditorState {
     /// file-not-found — never retried every frame). See `sdk/AGENTS.md`
     /// Rule 13.
     pub needs_initial_load: bool,
+    /// Entries as last read from or written to disk. Used by
+    /// [`reconcile_with_disk`](crate::objects_sync::reconcile_with_disk) to
+    /// tell Builder edits apart from external file changes.
+    pub disk_baseline: Vec<ObjectEntry>,
 
     // Edit mode fields.
     mode: ObjectsEditorMode,
@@ -206,6 +211,7 @@ impl ObjectsEditorState {
         if self.needs_initial_load {
             if let Some(dir) = ctx.campaign_dir {
                 *entries = load_object_entries_from_registry(dir);
+                self.disk_baseline = entries.clone();
             }
             self.needs_initial_load = false;
         }
@@ -224,6 +230,8 @@ impl ObjectsEditorState {
             ToolbarAction::Reload => {
                 if let Some(dir) = ctx.campaign_dir {
                     *entries = load_object_entries_from_registry(dir);
+                    self.disk_baseline = entries.clone();
+                    self.reset_selection();
                     *ctx.status_message = format!("Reloaded {} objects", entries.len());
                 }
             }
@@ -269,6 +277,7 @@ impl ObjectsEditorState {
         self.color_tint_enabled = false;
         self.key_error = None;
         self.needs_initial_load = true;
+        self.disk_baseline.clear();
     }
 
     /// Reset transient selection/edit state without touching
@@ -385,8 +394,18 @@ impl ObjectsEditorState {
             self.selected = Some(idx);
         }
         if let Some(idx) = pending_edit {
-            self.selected = Some(idx);
-            self.enter_edit(idx, entries);
+            // Pick up external file changes first, so the edit form never
+            // starts from (and later saves) a stale definition.
+            let id = entries.get(idx).map(|e| e.id);
+            if let Some(dir) = campaign_dir {
+                if reconcile_with_disk(dir, entries, &self.disk_baseline) {
+                    self.disk_baseline = load_object_entries_from_registry(dir);
+                }
+            }
+            if let Some(idx) = entries.iter().position(|e| Some(e.id) == id) {
+                self.selected = Some(idx);
+                self.enter_edit(idx, entries);
+            }
         }
         if let Some(idx) = pending_delete {
             if idx < entries.len() {
@@ -555,11 +574,15 @@ impl ObjectsEditorState {
                 ui.add_space(4.0);
 
                 if buf.meshes.is_empty() {
-                    ui.label(
-                        egui::RichText::new("This object has no meshes.")
-                            .weak()
-                            .italics(),
-                    );
+                    if let Some(glb) = &buf.glb_path {
+                        ui.label(egui::RichText::new(format!("GLB: {glb}")).weak().italics());
+                    } else {
+                        ui.label(
+                            egui::RichText::new("This object has no meshes.")
+                                .weak()
+                                .italics(),
+                        );
+                    }
                 }
 
                 // SDK Rule 1: loop body wrapped in push_id with a stable key
@@ -667,6 +690,8 @@ impl ObjectsEditorState {
                     {
                         write_object_definition(dir, path, &entries[idx].definition);
                         sync_object_mesh_registry_entry(dir, id, &entries[idx].name, path);
+                        self.disk_baseline.retain(|e| e.id != id);
+                        self.disk_baseline.push(entries[idx].clone());
                     }
                     self.mode = ObjectsEditorMode::List;
                 }
@@ -722,7 +747,11 @@ fn show_object_preview(ui: &mut egui::Ui, entry: Option<&ObjectEntry>) {
     ui.separator();
     ui.label(format!("ID: {}", entry.id));
     ui.label(format!("Name: {}", entry.name));
-    ui.label(format!("Mesh count: {}", def.meshes.len()));
+    if let Some(glb) = &def.glb_path {
+        ui.label(format!("GLB: {glb}"));
+    } else {
+        ui.label(format!("Mesh count: {}", def.meshes.len()));
+    }
     ui.label(format!("Scale: {:.3}", def.scale));
     ui.label(format!(
         "Color tint: {}",
@@ -791,7 +820,7 @@ fn derive_copy_file_path(file_path: &str, entries: &[ObjectEntry]) -> String {
     candidate
 }
 
-fn load_object_entries_from_registry(campaign_dir: &Path) -> Vec<ObjectEntry> {
+pub(crate) fn load_object_entries_from_registry(campaign_dir: &Path) -> Vec<ObjectEntry> {
     let registry_path = campaign_dir.join("data/object_mesh_registry.ron");
     if !registry_path.exists() {
         return Vec::new();
@@ -888,6 +917,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
         }
@@ -1352,6 +1382,7 @@ mod tests {
             scale: 2.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         write_object_definition(

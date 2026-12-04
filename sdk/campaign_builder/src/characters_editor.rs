@@ -208,6 +208,12 @@ pub struct CharactersEditorState {
     /// Whether the autocomplete buffers should be reset on next form render
     #[serde(skip)]
     pub reset_autocomplete_buffers: bool,
+
+    /// Last error from `save_character()`, shown persistently in the form
+    /// until the character is saved successfully or the form is cancelled.
+    /// Never persisted to disk.
+    #[serde(skip)]
+    pub save_error: Option<String>,
 }
 
 /// Editor mode
@@ -374,6 +380,7 @@ impl Default for CharactersEditorState {
             creature_cache_dirty: false,
             last_characters_file: None,
             reset_autocomplete_buffers: false,
+            save_error: None,
         }
     }
 }
@@ -876,6 +883,7 @@ impl CharactersEditorState {
     pub fn cancel_edit(&mut self) {
         self.mode = CharactersEditorMode::List;
         self.selected_character = None;
+        self.save_error = None;
     }
 
     /// Returns filtered characters based on search filter and other filters
@@ -2224,8 +2232,31 @@ impl CharactersEditorState {
                         });
                         ui.end_row();
 
-                        ui.label("Premade:");
-                        ui.checkbox(&mut self.buffer.is_premade, "");
+                        ui.label("Character Type:");
+                        egui::ComboBox::from_id_salt("character_type_combo")
+                            .selected_text(if self.buffer.is_premade {
+                                "⭐ Premade"
+                            } else {
+                                "📋 Template"
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(
+                                    &mut self.buffer.is_premade,
+                                    false,
+                                    "💻 Template",
+                                )
+                                .on_hover_text(
+                                    "Recruitable character — not shown at character creation",
+                                );
+                                ui.selectable_value(
+                                    &mut self.buffer.is_premade,
+                                    true,
+                                    "⭐ Premade",
+                                )
+                                .on_hover_text(
+                                    "Pre-made character available for selection when starting a new game",
+                                );
+                            });
                         ui.end_row();
 
                         ui.label("Starts in Party:");
@@ -2479,6 +2510,19 @@ impl CharactersEditorState {
                 ui.add_space(20.0);
                 ui.separator();
 
+                // Persistent save-error banner — stays visible until the character is saved
+                // successfully or the form is cancelled.  Replaces the one-frame flash that
+                // was previously rendered inside `if button.clicked()` and therefore
+                // invisible to the user.
+                if let Some(err) = &self.save_error {
+                    ui.label(
+                        egui::RichText::new(format!("⚠ {err}"))
+                            .color(egui::Color32::RED)
+                            .strong(),
+                    );
+                    ui.add_space(4.0);
+                }
+
                 // Save/Cancel/Back to List buttons
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("⬅ Back to List").clicked() {
@@ -2488,37 +2532,23 @@ impl CharactersEditorState {
                     if ui.button("💾 Save").clicked() {
                         match self.save_character() {
                             Ok(_) => {
+                                self.save_error = None;
                                 if let Some(dir) = ctx.campaign_dir {
                                     let path = dir.join(ctx.data_file);
                                     match self.save_to_file(&path) {
                                         Ok(_) => {
                                             // Persisted to disk; clear unsaved changes flag
                                             self.has_unsaved_changes = false;
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Saved {}",
-                                                    path.display()
-                                                ))
-                                                .color(egui::Color32::from_rgb(80, 200, 120)),
-                                            );
                                         }
                                         Err(e) => {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Failed to save characters: {}",
-                                                    e
-                                                ))
-                                                .color(egui::Color32::RED),
-                                            );
+                                            self.save_error =
+                                                Some(format!("Failed to save characters: {}", e));
                                         }
                                     }
                                 }
                             }
                             Err(e) => {
-                                // Show error - in real impl this would be a toast/status
-                                ui.label(
-                                    egui::RichText::new(e.to_string()).color(egui::Color32::RED),
-                                );
+                                self.save_error = Some(e.to_string());
                             }
                         }
                     }

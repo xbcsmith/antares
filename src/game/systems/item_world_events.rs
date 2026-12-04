@@ -29,6 +29,7 @@
 use crate::application::resources::GameContent;
 use crate::domain::types::{ItemId, MapId, Position};
 use crate::domain::visual::item_mesh::ItemMeshDescriptor;
+use crate::domain::visual::CreatureDefinition;
 use crate::domain::world::terrain::TERRAIN_GROUND;
 use crate::domain::world::MapEvent;
 use crate::game::components::billboard::Billboard;
@@ -80,6 +81,12 @@ const DROPPED_ITEM_FLOOR_CLEARANCE: f32 = 0.3;
 /// world Y ≈ 0.60 and the blade tip at Y ≈ 1.17 — well within the first-
 /// person camera's field of view (eye height 1.2).
 const DROPPED_ITEM_GRASS_FLOOR_CLEARANCE: f32 = 0.6;
+
+/// Gap (world units) between the floor plane and the bottom of a GLB-backed
+/// dropped item on flat terrain.
+///
+/// GLB items are solid standing models, so they rest almost on the floor.
+const DROPPED_ITEM_GLB_FLOOR_CLEARANCE: f32 = 0.05;
 
 /// X-axis rotation (radians) baked into every non-shadow child mesh transform
 /// so that items stand upright in the XY plane.
@@ -252,6 +259,47 @@ impl Plugin for ItemWorldPlugin {
     }
 }
 
+/// Computes the world-space Y of a dropped item's spawn origin.
+///
+/// GLB-backed definitions (`glb_path` set, `meshes` empty) are lifted by
+/// [`CreatureDefinition::foot_ground_offset`] (`glb_y_offset * scale`) so the
+/// bottom of the model sits just above the floor.
+///
+/// Inline-mesh definitions are authored on the XZ plane. After the upright
+/// −π/2 X-rotation the minimum-Z vertex is the lowest point, so the origin is
+/// raised until that point clears the floor, never going below
+/// [`DROPPED_ITEM_MIN_HEIGHT`]. The shadow quad is ignored.
+///
+/// Vegetated tiles use a larger clearance so items are not buried in grass.
+fn dropped_item_spawn_y(creature_def: &CreatureDefinition, has_vegetation: bool) -> f32 {
+    if creature_def.glb_path.is_some() && creature_def.meshes.is_empty() {
+        let clearance = if has_vegetation {
+            DROPPED_ITEM_FLOOR_CLEARANCE
+        } else {
+            DROPPED_ITEM_GLB_FLOOR_CLEARANCE
+        };
+        return clearance + creature_def.foot_ground_offset();
+    }
+
+    let clearance = if has_vegetation {
+        DROPPED_ITEM_GRASS_FLOOR_CLEARANCE
+    } else {
+        DROPPED_ITEM_FLOOR_CLEARANCE
+    };
+    let item_min_z = creature_def
+        .meshes
+        .iter()
+        .filter(|m| m.name.as_deref() != Some("shadow_quad"))
+        .flat_map(|m| m.vertices.iter().map(|v| v[2]))
+        .fold(f32::INFINITY, f32::min);
+
+    if item_min_z.is_finite() && item_min_z < 0.0 {
+        (clearance - item_min_z * creature_def.scale).max(DROPPED_ITEM_MIN_HEIGHT)
+    } else {
+        clearance.max(DROPPED_ITEM_MIN_HEIGHT)
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Systems
 // ─────────────────────────────────────────────────────────────────────────────
@@ -384,54 +432,12 @@ pub fn spawn_dropped_item_system(
             .map(|t| t.terrain)
             .unwrap_or(TERRAIN_GROUND);
 
-        let effective_floor_clearance =
-            if content.0.terrain.get_by_id(tile_terrain).is_some_and(|d| {
-                use crate::domain::world::terrain::TerrainVegetation;
-                d.vegetation != TerrainVegetation::None
-            }) {
-                DROPPED_ITEM_GRASS_FLOOR_CLEARANCE
-            } else {
-                DROPPED_ITEM_FLOOR_CLEARANCE
-            };
+        let has_vegetation = content.0.terrain.get_by_id(tile_terrain).is_some_and(|d| {
+            use crate::domain::world::terrain::TerrainVegetation;
+            d.vegetation != TerrainVegetation::None
+        });
 
-        // Compute the item's dynamic spawn Y so its lowest vertex clears the floor.
-        //
-        // For GLB-only definitions (glb_path set, meshes empty), the geometry is
-        // not available at spawn time since Bevy loads it asynchronously.  In that
-        // case, skip the min-Z fold and use effective_floor_clearance directly.
-        //
-        // Item geometry is authored on the XZ plane (all Y ≈ 0).  After the
-        // upright tilt (−π/2 around X), a vertex at (x, 0, z) becomes (x, z, 0)
-        // in child-local space and is then scaled by `creature_def.scale`.  The
-        // world-space Y of the item bottom is therefore:
-        //   spawn_y + min_z × scale
-        // We want that to be at least effective_floor_clearance:
-        //   spawn_y ≥ effective_floor_clearance − min_z × scale
-        // Shadow-quad meshes are excluded because they remain flat on the floor
-        // and their Z values are irrelevant to the upright geometry.
-        let item_spawn_y = if creature_def.glb_path.is_some() && creature_def.meshes.is_empty() {
-            // GLB-only definition: geometry unavailable at spawn time.
-            // Use effective floor clearance as the spawn Y floor.
-            effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT)
-        } else {
-            let item_min_z = creature_def
-                .meshes
-                .iter()
-                .filter(|m| m.name.as_deref() != Some("shadow_quad"))
-                .flat_map(|m| m.vertices.iter().map(|v| v[2]))
-                .fold(f32::INFINITY, f32::min);
-
-            if item_min_z.is_finite() && item_min_z < 0.0 {
-                // Raise the origin so the lowest vertex clears the floor, but never
-                // below DROPPED_ITEM_MIN_HEIGHT (keeps small items visible).
-                (effective_floor_clearance - item_min_z * creature_def.scale)
-                    .max(DROPPED_ITEM_MIN_HEIGHT)
-            } else {
-                // No negative-Z geometry: use effective clearance directly so even
-                // flat items (rings, scrolls) sit above grass blades.
-                effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT)
-            }
-        };
+        let item_spawn_y = dropped_item_spawn_y(&creature_def, has_vegetation);
 
         // World-space position: tile centre at the dynamically computed height.
         let world_pos = Vec3::new(
@@ -808,45 +814,40 @@ mod tests {
         assert!((TILE_CENTER_OFFSET - 0.5_f32).abs() < f32::EPSILON);
     }
 
-    // ===== Phase 3: GLB floor-clearance tests =====
+    // ===== GLB floor-clearance tests =====
 
-    /// A dropped item whose `CreatureDefinition` has `glb_path` set and an empty
-    /// `meshes` list must spawn at Y = `effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT)`
-    /// because the GLB geometry is unavailable at spawn time (async loading).
-    ///
-    /// This test verifies the computation logic used inside
-    /// `spawn_dropped_item_system` directly.
-    #[test]
-    fn test_spawn_dropped_item_glb_uses_floor_clearance_height() {
-        // Reproduce the floor-clearance calculation for a GLB-only definition.
-        let effective_floor_clearance = DROPPED_ITEM_FLOOR_CLEARANCE;
-
-        // GLB-only definition: glb_path set, meshes empty.
-        let glb_def = crate::domain::visual::CreatureDefinition {
+    fn glb_item(scale: f32, glb_y_offset: f32) -> CreatureDefinition {
+        CreatureDefinition {
             id: 999,
             name: "GlbItem".to_string(),
             meshes: vec![],
             mesh_transforms: vec![],
-            scale: 1.0,
+            scale,
             color_tint: None,
             glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
+            glb_y_offset,
             glb_scene_index: 0,
-        };
+        }
+    }
 
-        // Replicate the spawn Y logic from spawn_dropped_item_system
-        let item_spawn_y = if glb_def.glb_path.is_some() && glb_def.meshes.is_empty() {
-            effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT)
-        } else {
-            panic!("test precondition failed: expected GLB-only branch");
-        };
+    /// The scaled `glb_y_offset` lifts a GLB item so its bottom clears the floor.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_applies_scaled_y_offset() {
+        let y = dropped_item_spawn_y(&glb_item(2.0, 0.95), false);
+        assert!((y - (DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 1.9)).abs() < 1e-6);
+    }
 
-        let expected_y = DROPPED_ITEM_FLOOR_CLEARANCE.max(DROPPED_ITEM_MIN_HEIGHT);
-        assert!(
-            (item_spawn_y - expected_y).abs() < 1e-6,
-            "GLB item spawn Y should be effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT), \
-             got {} expected {}",
-            item_spawn_y,
-            expected_y
-        );
+    /// A GLB item whose origin is already at its base only gets the clearance.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_zero_offset_uses_clearance() {
+        let y = dropped_item_spawn_y(&glb_item(1.0, 0.0), false);
+        assert!((y - DROPPED_ITEM_GLB_FLOOR_CLEARANCE).abs() < 1e-6);
+    }
+
+    /// Vegetated tiles lift GLB items higher than flat tiles.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_on_vegetation_is_higher() {
+        let def = glb_item(0.5, 0.95);
+        assert!(dropped_item_spawn_y(&def, true) > dropped_item_spawn_y(&def, false));
     }
 }

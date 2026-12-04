@@ -923,8 +923,9 @@ impl<'a> Validator<'a> {
                 });
             }
 
-            // Check has at least one mesh
-            if creature.meshes.is_empty() {
+            // Check has at least one mesh (GLB-backed creatures carry their
+            // geometry in the referenced file, so inline meshes stay empty).
+            if creature.meshes.is_empty() && creature.glb_path.is_none() {
                 errors.push(CampaignValidationError::CreatureNoMeshes {
                     creature_id: creature.id,
                     name: creature.name.clone(),
@@ -3569,6 +3570,33 @@ mod tests {
         assert!(
             validator.validate_dice_rolls().is_empty(),
             "A valid 1d6 attack should produce no dice-roll errors"
+        );
+    }
+
+    #[test]
+    fn test_validate_creatures_glb_backed_creature_has_no_mesh_error() {
+        use crate::domain::visual::CreatureDefinition;
+
+        let mut db = ContentDatabase::new();
+        let glb_creature = CreatureDefinition {
+            id: 1,
+            name: "GlbGoblin".to_string(),
+            glb_path: Some("assets/meshes/creatures/goblin.glb".to_string()),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale: 1.0,
+            ..Default::default()
+        };
+        db.creatures.add_creature(glb_creature).unwrap();
+
+        let validator = Validator::new(&db);
+        let errors = validator.validate_creatures();
+        assert!(
+            !errors
+                .iter()
+                .any(|e| matches!(e, CampaignValidationError::CreatureNoMeshes { .. })),
+            "GLB-backed creature must not be flagged as having no meshes, got: {:?}",
+            errors
         );
     }
 }

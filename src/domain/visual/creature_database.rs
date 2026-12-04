@@ -729,6 +729,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         }
     }
@@ -863,6 +864,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -920,6 +922,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -1429,6 +1432,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         assert!(db.add_creature(creature).is_ok());
@@ -1463,6 +1467,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("meshes/foo.glb".to_string()), // missing "assets/" prefix
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         // add_creature() calls CreatureDefinition::validate(), which only checks

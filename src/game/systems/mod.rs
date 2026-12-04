@@ -45,6 +45,7 @@ pub mod progression;
 pub mod quest;
 pub mod recruitment_dialog;
 pub mod rest;
+pub mod sign_text;
 pub mod skill_training_ui;
 pub mod sky;
 pub mod sky_bodies;

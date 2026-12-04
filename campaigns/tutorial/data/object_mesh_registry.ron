@@ -6,8 +6,8 @@
     ),
     (
         id: 12003,
-        name: "Ironbound Treasurechest",
-        filepath: "assets/meshes/objects/ironbound_treasurechest.ron",
+        name: "Ironbound Treasure Chest",
+        filepath: "assets/meshes/objects/ironbound_treasure_chest.ron",
     ),
     (
         id: 12004,
@@ -21,8 +21,8 @@
     ),
     (
         id: 12006,
-        name: "Open Chest",
-        filepath: "assets/meshes/objects/open_chest.ron",
+        name: "Open Treasure Chest",
+        filepath: "assets/meshes/objects/open_treasure_chest.ron",
     ),
     (
         id: 12007,
@@ -36,7 +36,7 @@
     ),
     (
         id: 12009,
-        name: "Old Treasure Chest Small",
-        filepath: "assets/meshes/objects/old_treasure_chest_copy.ron",
+        name: "Tall Iron Gate",
+        filepath: "assets/meshes/objects/tall_iron_gate.ron",
     ),
 ]

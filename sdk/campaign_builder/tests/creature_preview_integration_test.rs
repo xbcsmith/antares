@@ -47,6 +47,7 @@ fn test_preview_updates_after_transform_edit_in_ui_frame() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     }];
 
@@ -75,6 +76,7 @@ fn test_preview_updates_after_color_edit_in_ui_frame() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     }];
 

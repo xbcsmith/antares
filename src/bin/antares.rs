@@ -70,6 +70,19 @@ struct Args {
 fn main() {
     let args = Args::parse();
 
+    // Pre-initialise the IoTaskPool with a 32 MiB per-thread stack before
+    // DefaultPlugins gets a chance to set it up with the default (~2 MiB on
+    // macOS/Linux).  The Bevy GLTF loader uses recursive descent JSON parsing
+    // which, for large landscape mesh GLBs (18–30 MB), can easily overflow a
+    // 2 MiB stack, crashing the IO Task Pool thread with "stack overflow".
+    // get_or_init is a no-op if the pool was already created.
+    bevy::tasks::IoTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::new()
+            .thread_name("IO Task Pool".to_string())
+            .stack_size(32 * 1024 * 1024) // 32 MiB
+            .build()
+    });
+
     if let Some(log_path) = &args.log {
         // Make log file path available to our LogPlugin custom layer
         std::env::set_var("ANTARES_LOG_FILE", log_path.to_string_lossy().to_string());

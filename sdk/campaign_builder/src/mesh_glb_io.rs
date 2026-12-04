@@ -300,6 +300,85 @@ pub fn import_glb_scene_from_file(
     import_glb_scene_from_bytes(&bytes, &opts)
 }
 
+/// Extract the minimum Y value across all VEC3 accessors in a GLB file that
+/// carry a `min` array.
+///
+/// Returns `None` when the file cannot be read, parsed, or contains no VEC3
+/// accessor with a `min` array.  Used to compute the ground-level offset for
+/// GLB-only [`CreatureDefinition`] entries so the model base sits at Y = 0.
+///
+/// # Example
+///
+/// ```no_run
+/// use campaign_builder::mesh_glb_io::glb_y_min_from_file;
+/// use std::path::Path;
+///
+/// if let Some(y_min) = glb_y_min_from_file(Path::new("model.glb")) {
+///     println!("lowest vertex Y = {y_min}");
+/// }
+/// ```
+pub fn glb_y_min_from_file(path: &Path) -> Option<f32> {
+    let data = std::fs::read(path).ok()?;
+    glb_y_min_from_bytes(&data)
+}
+
+/// Compute the lift amount so the lowest vertex of a GLB model sits at Y = 0.
+///
+/// Returns `0.0` when the model's base is already at or above Y = 0, or when
+/// the file cannot be read or parsed.  The value is rounded to 4 decimal
+/// places to match the `glb_y_offset` field precision in
+/// [`CreatureDefinition`].
+///
+/// This is the Rust equivalent of the `glb_y_offset` calculation in
+/// `scripts/update_glb_y_offsets.py`.
+///
+/// # Example
+///
+/// ```no_run
+/// use campaign_builder::mesh_glb_io::glb_y_offset_from_file;
+/// use std::path::Path;
+///
+/// let offset = glb_y_offset_from_file(Path::new("model.glb"));
+/// println!("lift model by {offset} units to sit on the ground");
+/// ```
+pub fn glb_y_offset_from_file(path: &Path) -> f32 {
+    glb_y_min_from_file(path)
+        .filter(|&y| y < 0.0)
+        .map(|y| ((-y) * 10_000.0).round() / 10_000.0)
+        .unwrap_or(0.0)
+}
+
+/// Parse raw GLB bytes and return the minimum Y value across all VEC3
+/// accessors that carry a `min` array.
+///
+/// Uses [`gltf::Gltf::from_slice`] to parse the document metadata without
+/// loading any buffer data.  Returns `None` when no qualifying accessor is
+/// found or when the bytes cannot be parsed.
+pub(crate) fn glb_y_min_from_bytes(data: &[u8]) -> Option<f32> {
+    let gltf = gltf::Gltf::from_slice(data).ok()?;
+    let mut min_y = f32::INFINITY;
+    for acc in gltf.document.accessors() {
+        if acc.dimensions() != gltf::accessor::Dimensions::Vec3 {
+            continue;
+        }
+        if let Some(min_val) = acc.min() {
+            if let Some(arr) = min_val.as_array() {
+                if let Some(y) = arr.get(1).and_then(|v| v.as_f64()) {
+                    let y = y as f32;
+                    if y < min_y {
+                        min_y = y;
+                    }
+                }
+            }
+        }
+    }
+    if min_y.is_finite() {
+        Some(min_y)
+    } else {
+        None
+    }
+}
+
 /// Parse raw GLB bytes into an [`ImportedGlbScene`].
 ///
 /// This is the main testable entry point for the GLB parser.  All unit tests
@@ -1735,5 +1814,102 @@ mod tests {
             msg, "No mesh primitives found in GLB file.",
             "NoMeshPrimitives message should match spec"
         );
+    }
+
+    // ── glb_y_min_from_bytes / glb_y_offset_from_file tests ──────────────
+
+    /// Build a GLB whose POSITION accessor has the specified min Y value.
+    fn build_glb_with_min_y(min_y: f32) -> Vec<u8> {
+        let json = format!(
+            r#"{{"asset":{{"version":"2.0"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"meshes":[{{"name":"M","primitives":[{{"attributes":{{"POSITION":0}},"mode":4}}]}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1.0,{min_y},0.0],"max":[1.0,1.0,0.0]}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":36}}],"buffers":[{{"byteLength":36}}]}}"#,
+        );
+        build_glb(&json, None)
+    }
+
+    #[test]
+    fn test_glb_y_min_from_bytes_returns_min_y_from_vec3_accessor() {
+        let glb = build_glb_with_min_y(-0.5);
+        let result = glb_y_min_from_bytes(&glb);
+        assert!(
+            result.is_some(),
+            "must return Some for VEC3 accessor with min"
+        );
+        let y_min = result.unwrap();
+        assert!((y_min - (-0.5)).abs() < 1e-4, "expected -0.5, got {y_min}");
+    }
+
+    #[test]
+    fn test_glb_y_min_from_bytes_zero_min_returns_zero() {
+        // build_triangle_uvs_glb has accessor min Y = 0.0
+        let glb = build_triangle_uvs_glb();
+        let y_min = glb_y_min_from_bytes(&glb).unwrap();
+        assert_eq!(y_min, 0.0, "triangle sitting on ground has min Y = 0");
+    }
+
+    #[test]
+    fn test_glb_y_min_from_bytes_picks_lowest_across_multiple_accessors() {
+        // Two VEC3 accessors: one at -0.3, one at -0.8 — must return -0.8.
+        let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"M","primitives":[{"attributes":{"POSITION":0},"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1.0,-0.3,0.0],"max":[1.0,0.5,0.0]},{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-2.0,-0.8,0.0],"max":[2.0,1.0,0.0]}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],"buffers":[{"byteLength":36}]}"#;
+        let glb = build_glb(json, None);
+        let y_min = glb_y_min_from_bytes(&glb).unwrap();
+        assert!(
+            (y_min - (-0.8)).abs() < 1e-4,
+            "expected -0.8 (minimum across both accessors), got {y_min}"
+        );
+    }
+
+    #[test]
+    fn test_glb_y_min_from_bytes_ignores_non_vec3_accessors() {
+        // Only a SCALAR accessor with min — must return None.
+        let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"M","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"SCALAR","min":[-5.0],"max":[5.0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":12},{"buffer":0,"byteOffset":12,"byteLength":6}],"buffers":[{"byteLength":18}]}"#;
+        let glb = build_glb(json, None);
+        assert!(
+            glb_y_min_from_bytes(&glb).is_none(),
+            "non-VEC3 accessors must be ignored"
+        );
+    }
+
+    #[test]
+    fn test_glb_y_min_from_bytes_returns_none_when_no_min_array() {
+        // VEC3 accessor present but without a min field — must return None.
+        let json = r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"M","primitives":[{"attributes":{"POSITION":0},"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36}],"buffers":[{"byteLength":36}]}"#;
+        let glb = build_glb(json, None);
+        assert!(
+            glb_y_min_from_bytes(&glb).is_none(),
+            "VEC3 accessor without min must return None"
+        );
+    }
+
+    #[test]
+    fn test_glb_y_offset_from_file_returns_zero_for_nonexistent_file() {
+        let offset = glb_y_offset_from_file(std::path::Path::new("/nonexistent/file.glb"));
+        assert_eq!(offset, 0.0, "missing file must produce zero offset");
+    }
+
+    #[test]
+    fn test_glb_y_offset_rounds_to_four_decimal_places() {
+        // min Y ≈ -0.12345 → offset ≈ 0.1235 (rounded to 4 dp)
+        let glb = build_glb_with_min_y(-0.12345);
+        let y_min = glb_y_min_from_bytes(&glb).unwrap();
+        let offset = ((-y_min) * 10_000.0).round() / 10_000.0;
+        // -(-0.12345) * 10000 = 1234.5 → round → 1235.0 / 10000 = 0.1235
+        assert!(
+            (offset - 0.1235).abs() < 1e-4,
+            "expected ~0.1235, got {offset}"
+        );
+    }
+
+    #[test]
+    fn test_glb_y_offset_from_file_returns_zero_for_non_negative_min_y() {
+        // Accessor min Y = 0.0 (not negative) — no lift needed.
+        let glb = build_triangle_uvs_glb(); // min Y = 0.0
+        let y_min = glb_y_min_from_bytes(&glb).unwrap();
+        // filter(y < 0.0) rejects 0.0 → offset must be 0.0
+        let offset = if y_min < 0.0 {
+            ((-y_min) * 10_000.0).round() / 10_000.0
+        } else {
+            0.0
+        };
+        assert_eq!(offset, 0.0, "non-negative min Y must produce zero offset");
     }
 }

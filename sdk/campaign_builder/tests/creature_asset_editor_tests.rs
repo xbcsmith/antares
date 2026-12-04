@@ -33,6 +33,7 @@ fn test_load_creature_asset() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -57,6 +58,7 @@ fn test_add_mesh_to_creature() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -98,6 +100,7 @@ fn test_remove_mesh_from_creature() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -132,6 +135,7 @@ fn test_duplicate_mesh() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -181,6 +185,7 @@ fn test_reorder_meshes() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -205,6 +210,7 @@ fn test_update_mesh_transform() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -239,6 +245,7 @@ fn test_update_mesh_color() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -264,6 +271,7 @@ fn test_creature_scale_multiplier() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -294,6 +302,7 @@ fn test_save_asset_to_file() {
         scale: 1.5,
         color_tint: Some([1.0, 1.0, 1.0, 1.0]),
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 
@@ -365,6 +374,7 @@ fn test_creature_color_tint_optional() {
         scale: 1.0,
         color_tint: None,
         glb_path: None,
+        glb_y_offset: 0.0,
         glb_scene_index: 0,
     };
 

@@ -1272,6 +1272,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         let mesh_path = mesh_dir.join("fixture.ron");

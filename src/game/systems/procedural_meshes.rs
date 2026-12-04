@@ -842,12 +842,13 @@ const PORTAL_FRAME_DEPTH: f32 = 0.04; // Depth of frame bars (thinner)
 const PORTAL_Y_POSITION: f32 = 0.9; // Bottom of frame at ground level (frame center)
 const _PORTAL_ROTATION_SPEED: f32 = 1.0; // radians/sec
 
-const SIGN_POST_RADIUS: f32 = 0.05;
-const SIGN_POST_HEIGHT: f32 = 1.5;
-const SIGN_BOARD_WIDTH: f32 = 0.6;
-const SIGN_BOARD_HEIGHT: f32 = 0.3;
-const SIGN_BOARD_DEPTH: f32 = 0.05;
-const SIGN_BOARD_Y_OFFSET: f32 = 1.5; // Eye height (approx 5 feet)
+const SIGN_POST_RADIUS: f32 = 0.035;
+const SIGN_BOARD_WIDTH: f32 = 0.9;
+const SIGN_BOARD_HEIGHT: f32 = 0.45;
+const SIGN_BOARD_DEPTH: f32 = 0.08;
+const SIGN_BOARD_Y_OFFSET: f32 = 1.2; // Board centre at party eye height
+/// The post stops at the bottom edge of the board so it never covers the text.
+const SIGN_POST_HEIGHT: f32 = SIGN_BOARD_Y_OFFSET - SIGN_BOARD_HEIGHT / 2.0;
 
 // Furniture dimensions - Bench
 const BENCH_LENGTH: f32 = 1.2;
@@ -1626,8 +1627,9 @@ pub fn spawn_portal(
 /// Spawns a procedural sign mesh with post and board
 ///
 /// Creates two child entities:
-/// - Post: Dark brown cylinder (0.05 radius, 1.5 height)
-/// - Board: Tan cuboid sign board (0.6 width, 0.3 height, 0.05 depth)
+/// - Post: Dark brown cylinder reaching the bottom edge of the board
+/// - Board: Tan cuboid sign board, tagged with
+///   [`SignText`](super::sign_text::SignText) so the text is painted on it
 ///
 /// Reuses cached meshes when available to avoid duplicate allocations.
 /// This significantly improves performance when spawning multiple signs
@@ -1638,6 +1640,7 @@ pub fn spawn_portal(
 /// * `ctx` - Mutable reference to [`MeshSpawnContext`] (commands, materials, meshes, cache)
 /// * `position` - Tile position in world coordinates
 /// * `event_name` - Event name for entity label
+/// * `text` - Text painted on both faces of the board
 /// * `map_id` - Map identifier for cleanup
 /// * `rotation_y` - Optional tile-level rotation in degrees around Y-axis (default: 0.0).
 ///   Applied first; if `facing` is also `Some`, the cardinal facing takes precedence.
@@ -1653,6 +1656,7 @@ pub fn spawn_sign(
     ctx: &mut MeshSpawnContext<'_, '_, '_>,
     position: types::Position,
     event_name: String,
+    text: &str,
     map_id: types::MapId,
     rotation_y: Option<f32>,
     facing: Option<types::Direction>,
@@ -1741,6 +1745,11 @@ pub fn spawn_sign(
             Transform::from_xyz(0.0, SIGN_BOARD_Y_OFFSET, 0.0),
             GlobalTransform::default(),
             Visibility::default(),
+            super::sign_text::SignText {
+                text: text.to_string(),
+                face_size: Vec2::new(SIGN_BOARD_WIDTH, SIGN_BOARD_HEIGHT),
+                board_depth: SIGN_BOARD_DEPTH,
+            },
         ))
         .id();
     ctx.commands.entity(parent).add_child(board);

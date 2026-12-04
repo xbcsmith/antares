@@ -358,8 +358,8 @@
     ),
     (
         id: 7,
-        name: "Kill Kobalds for Village Elder",
-        description: "Kill the Kobalds for the Village Elder",
+        name: "Kill Kobolds for Village Elder",
+        description: "Kill the Kobolds for the Village Elder",
         stages: [
             (
                 stage_number: 1,

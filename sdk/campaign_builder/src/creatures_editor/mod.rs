@@ -361,6 +361,7 @@ impl CreaturesEditorState {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         }
     }
@@ -3157,6 +3158,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
             CreatureDefinition {
@@ -3167,6 +3169,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
             CreatureDefinition {
@@ -3177,6 +3180,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
         ];
@@ -3207,6 +3211,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
             CreatureDefinition {
@@ -3217,6 +3222,7 @@ mod tests {
                 scale: 1.0,
                 color_tint: None,
                 glb_path: None,
+                glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
         ];
@@ -3355,6 +3361,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         }
     }
@@ -4127,6 +4134,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 
@@ -4161,6 +4169,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/totally_nonexistent_glb_file.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
 

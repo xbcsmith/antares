@@ -720,8 +720,9 @@ impl ObjectMeshDatabase {
     /// that has a `glb_path` set.
     ///
     /// Only entries in the primary `meshes` map are walked; legacy fallback
-    /// registries use lazy loading and are not included here (the Phase 3
-    /// pre-loader handles them separately).
+    /// registries use lazy loading and are not included here.  Use
+    /// [`all_glb_paths`](Self::all_glb_paths) to also include the lazy
+    /// landscape and furniture fallback registries.
     ///
     /// # Examples
     ///
@@ -735,6 +736,45 @@ impl ObjectMeshDatabase {
         self.meshes
             .values()
             .filter_map(|def| def.glb_path.as_deref())
+    }
+
+    /// Returns owned GLB paths from **all** sources: the primary `meshes` map plus
+    /// the lazy landscape and furniture fallback registries.
+    ///
+    /// Unlike [`glb_paths`](Self::glb_paths) (which only walks `self.meshes`),
+    /// this method triggers lazy loading of any unresolved landscape/furniture
+    /// mesh files so it can read their `glb_path` fields.  Call this only where
+    /// eager resolution is acceptable (e.g., the GLB startup pre-loader).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::object_mesh::ObjectMeshDatabase;
+    ///
+    /// let db = ObjectMeshDatabase::new();
+    /// assert_eq!(db.all_glb_paths().len(), 0);
+    /// ```
+    pub fn all_glb_paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        // Primary object mesh entries (already in `meshes` HashMap).
+        paths.extend(self.meshes.values().filter_map(|d| d.glb_path.clone()));
+        // Landscape fallback — triggers lazy I/O for any unread RON files.
+        if let Some(l) = &self.landscape_fallback {
+            paths.extend(
+                l.as_creature_database()
+                    .all_creatures()
+                    .filter_map(|d| d.glb_path.clone()),
+            );
+        }
+        // Furniture fallback — triggers lazy I/O for any unread RON files.
+        if let Some(f) = &self.furniture_fallback {
+            paths.extend(
+                f.as_creature_database()
+                    .all_creatures()
+                    .filter_map(|d| d.glb_path.clone()),
+            );
+        }
+        paths
     }
 }
 
@@ -1139,6 +1179,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: Some("assets/meshes/test.glb".to_string()),
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         db.meshes.insert("glb_key".to_string(), glb_def);
@@ -1164,6 +1205,7 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         db.meshes.insert("ron_key".to_string(), ron_def);
@@ -1199,10 +1241,53 @@ mod tests {
             scale: 1.0,
             color_tint: None,
             glb_path: None,
+            glb_y_offset: 0.0,
             glb_scene_index: 0,
         };
         db.meshes.insert("ron_key".to_string(), ron_def);
 
         assert_eq!(db.glb_paths().count(), 0);
+    }
+
+    #[test]
+    fn test_all_glb_paths_includes_fallbacks() {
+        use std::io::Write;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+
+        // ── landscape fallback with a GLB entry ───────────────────────────────
+        let landscape_ron_dir = tmp.path().join("assets/meshes/landscape/tree");
+        std::fs::create_dir_all(&landscape_ron_dir).unwrap();
+        let landscape_ron = landscape_ron_dir.join("pine_tree.ron");
+        let mut f = std::fs::File::create(&landscape_ron).unwrap();
+        writeln!(
+            f,
+            "(id:11001,name:\"Pine Tree\",meshes:[],mesh_transforms:[],scale:1.0,color_tint:None,glb_path:Some(\"assets/meshes/landscape/tree/pine_tree.glb\"),glb_scene_index:0)"
+        )
+        .unwrap();
+
+        let landscape_registry = tmp.path().join("landscape_registry.ron");
+        let mut f = std::fs::File::create(&landscape_registry).unwrap();
+        writeln!(
+            f,
+            "[(id:11001,name:\"Pine Tree\",filepath:\"assets/meshes/landscape/tree/pine_tree.ron\")]"
+        )
+        .unwrap();
+
+        let landscape_db =
+            crate::domain::world::landscape::LandscapeMeshDatabase::load_from_registry(
+                &landscape_registry,
+                tmp.path(),
+            )
+            .unwrap();
+
+        let mut db = ObjectMeshDatabase::new();
+        db.merge_landscape(&landscape_db);
+
+        let paths = db.all_glb_paths();
+        assert!(
+            paths.contains(&"assets/meshes/landscape/tree/pine_tree.glb".to_string()),
+            "landscape GLB path must appear in all_glb_paths()"
+        );
     }
 }
