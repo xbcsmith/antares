@@ -2255,6 +2255,7 @@ pub fn build_grass_chunks_system(
             base_color: material_color,
             perceptual_roughness: 0.8,
             double_sided: true,
+            cull_mode: None,
             ..default()
         });
 
@@ -2919,6 +2920,17 @@ mod tests {
         let mut q = app.world_mut().query_filtered::<Entity, With<GrassChunk>>();
         let count = q.iter(app.world()).count();
         assert!(count >= 2, "Expected at least 2 chunks, found {}", count);
+
+        // Blades are single quads, so both sides of a chunk must be drawn.
+        let mut handles = app
+            .world_mut()
+            .query_filtered::<&MeshMaterial3d<StandardMaterial>, With<GrassChunk>>();
+        let materials = app.world().resource::<Assets<StandardMaterial>>();
+        for handle in handles.iter(app.world()) {
+            let material = materials.get(&handle.0).expect("chunk material");
+            assert!(material.double_sided);
+            assert!(material.cull_mode.is_none());
+        }
     }
 
     #[test]

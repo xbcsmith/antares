@@ -305,11 +305,11 @@ Rasterizer tests assert on pixel values of the produced image.
 
 #### 3.5 Deliverables
 
-- [ ] D3.1 `mesh_preview/` module with tests
-- [ ] D3.2 `DEFAULT_WALL_HEIGHT` constant
-- [ ] D3.3 Objects tab shows the textured preview with all overlays
-- [ ] D3.4 How-to guide and `implementations.md` updated
-- [ ] D3.5 This checklist marked `(completed)` per finished item
+- [x] D3.1 `mesh_preview/` module with tests (completed)
+- [x] D3.2 `DEFAULT_WALL_HEIGHT` constant (completed)
+- [x] D3.3 Objects tab shows the textured preview with all overlays (completed)
+- [x] D3.4 How-to guide and `implementations.md` updated (completed)
+- [x] D3.5 This checklist marked `(completed)` per finished item (completed)
 
 #### 3.6 Success Criteria
 

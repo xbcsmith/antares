@@ -29,9 +29,9 @@ pub const FIT_TILE_TARGET: f32 = 0.9;
 const MIN_LANDSCAPE_SCALE: f32 = 0.0001;
 
 /// Column-major 4×4 transform, as stored by glTF.
-type Matrix = [[f32; 4]; 4];
+pub(crate) type Matrix = [[f32; 4]; 4];
 
-const IDENTITY: Matrix = [
+pub(crate) const IDENTITY: Matrix = [
     [1.0, 0.0, 0.0, 0.0],
     [0.0, 1.0, 0.0, 0.0],
     [0.0, 0.0, 1.0, 0.0],
@@ -107,7 +107,7 @@ impl MeshBounds {
         std::array::from_fn(|axis| self.max[axis] - self.min[axis])
     }
 
-    fn include(bounds: &mut Option<Self>, point: [f32; 3]) {
+    pub(crate) fn include(bounds: &mut Option<Self>, point: [f32; 3]) {
         let current = bounds.get_or_insert(Self {
             min: point,
             max: point,
@@ -238,13 +238,13 @@ fn position_bounds(primitive: &gltf::Primitive<'_>) -> Option<([f32; 3], [f32; 3
     Some((read(accessor.min()?)?, read(accessor.max()?)?))
 }
 
-fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
+pub(crate) fn multiply(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|column| {
         std::array::from_fn(|row| (0..4).map(|k| a[k][row] * b[column][k]).sum())
     })
 }
 
-fn transform_point(matrix: &Matrix, point: [f32; 3]) -> [f32; 3] {
+pub(crate) fn transform_point(matrix: &Matrix, point: [f32; 3]) -> [f32; 3] {
     std::array::from_fn(|row| {
         matrix[0][row] * point[0]
             + matrix[1][row] * point[1]
@@ -255,7 +255,7 @@ fn transform_point(matrix: &Matrix, point: [f32; 3]) -> [f32; 3] {
 
 /// Applies a mesh transform the way the game does: scale, then intrinsic XYZ
 /// Euler rotation (`Rx · Ry · Rz`), then translation.
-fn apply_transform(transform: &MeshTransform, point: [f32; 3]) -> [f32; 3] {
+pub(crate) fn apply_transform(transform: &MeshTransform, point: [f32; 3]) -> [f32; 3] {
     let [x, y, z]: [f32; 3] = std::array::from_fn(|axis| point[axis] * transform.scale[axis]);
     let [pitch, yaw, roll] = transform.rotation;
     let (sin, cos) = roll.sin_cos();

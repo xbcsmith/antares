@@ -1479,3 +1479,64 @@ lifted furniture by the offset at mesh scale. Procedural furniture is unchanged.
 
 New guide:
 [edit_meshes_in_campaign_builder.md](../how-to/edit_meshes_in_campaign_builder.md).
+
+## Campaign Builder: Mesh Editing Phase 3 - Preview With Size References
+
+Implements Phase 3 of
+[campaign_builder_mesh_editing_implementation_plan.md](campaign_builder_mesh_editing_implementation_plan.md).
+
+### `mesh_preview/`
+
+| Module       | Responsibility                                                           |
+| ------------ | ------------------------------------------------------------------------ |
+| `raster.rs`  | CPU rasterizer: depth buffer, perspective-correct nearest sampling, near |
+|              | plane clipping, flat directional light, depth-tested lines               |
+| `scene.rs`   | Triangles from a GLB scene (node transforms) or inline meshes, textures  |
+| `overlay.rs` | Floor, tile, wall height, eye height and front references                |
+| `panel.rs`   | egui widget: view presets, orbit, pan, zoom and caching                  |
+
+Geometry is reloaded only when the meshes, GLB path, scene or a referenced file
+changes. The image is redrawn only when something it shows changes, and at half
+resolution while dragging. Every triangle is drawn; there is no budget. Embedded
+textures are decoded once and kept at 512 pixels or less.
+
+### Matching the game
+
+The preview follows what the spawn code does, which differs from a generic model
+viewer:
+
+- `color_tint` is not applied to GLB meshes.
+- Inline meshes use the mesh color as vertex color on top of the material. Back
+  faces are culled except on masked meshes.
+- Creatures are not tinted, dropped items are neither textured nor tinted, and
+  furniture and landscape take their tint from the definition or placement.
+
+### Other changes
+
+- `DEFAULT_WALL_HEIGHT` in `src/domain/world/types.rs` is used by
+  `TileVisualMetadata::effective_height`.
+- The Objects tab shows the preview in the list view and beside the edit form.
+  The Creatures tab keeps the old renderer until Phase 4.
+- The GLB importer honors `GlbImportOptions::scene_index` (default 0, the scene
+  the game loads) instead of the file's default scene.
+
+### Measured performance
+
+On the development Mac, release build, a textured 150,152-triangle scene renders
+at 512 × 512 in 4 to 9 ms, well within the 100 ms limit. In a debug build,
+redraws of tutorial meshes (10,000 to 155,000 triangles) took 23 to 200 ms and
+the first load of one up to about 0.6 s.
+
+## Fix: Masked Foliage Culled From Behind
+
+`landscape_material` set `double_sided` on masked materials to draw foliage
+cards from both sides, but in Bevy that flag only flips the lighting normal on
+back faces. `cull_mode` stayed at its default of `Back`, so the back of every
+card was still discarded. The function now also sets `cull_mode` to `None`. This
+covers inline landscape, event and imported furniture meshes; GLB materials get
+their culling from Bevy's loader and were not affected. The Campaign Builder
+preview draws inline masked meshes from both sides to match.
+
+The merged material in `build_grass_chunks_system` had the same omission and now
+sets `cull_mode` to `None` too. The game does not currently insert
+`GrassChunkConfig`, so chunking is inactive.

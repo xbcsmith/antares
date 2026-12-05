@@ -102,11 +102,10 @@ pub struct GlbImportOptions {
     /// while the runtime expects a bottom-left origin (OpenGL convention).
     pub flip_uv_v: bool,
 
-    /// Reserved: index of the scene to import when the document has multiple scenes.
+    /// Index of the scene to import.
     ///
-    /// Currently unused.  The parser always imports
-    /// [`gltf::Document::default_scene`] when present, or the first scene
-    /// otherwise.  Multi-scene selection is deferred to a future phase.
+    /// Defaults to `0`, the scene the game loads for a definition whose
+    /// `glb_scene_index` is not set.
     pub scene_index: usize,
 
     /// Fallback base color used when a primitive has no material.
@@ -162,6 +161,15 @@ pub enum GlbImportError {
     /// The GLB document contains no scenes.
     #[error("GLB file contains no scenes")]
     EmptyScene,
+
+    /// The requested scene does not exist.
+    #[error("GLB scene {index} does not exist; the file has {count} scene(s)")]
+    SceneNotFound {
+        /// Requested scene index.
+        index: usize,
+        /// Number of scenes in the file.
+        count: usize,
+    },
 
     /// An accessor index is out of range.
     #[error("Invalid index in accessor")]
@@ -339,7 +347,7 @@ pub fn glb_y_offset_from_file(path: &Path, scene_index: usize) -> Result<f32, Me
 /// 1. Parse the document with [`gltf::Gltf::from_slice`].
 /// 2. Pre-validate: reject external URI buffers and images (all data must be
 ///    embedded).
-/// 3. Select the scene: `default_scene()` if present, else the first scene.
+/// 3. Select scene [`GlbImportOptions::scene_index`].
 ///    Return [`GlbImportError::EmptyScene`] when no scenes exist.
 /// 4. Traverse scene nodes depth-first and convert each primitive.
 ///
@@ -348,6 +356,7 @@ pub fn glb_y_offset_from_file(path: &Path, scene_index: usize) -> Result<f32, Me
 /// - [`GlbImportError::GltfError`] — malformed glTF document.
 /// - [`GlbImportError::MissingBuffer`] — external URI texture or buffer detected.
 /// - [`GlbImportError::EmptyScene`] — document has no scenes.
+/// - [`GlbImportError::SceneNotFound`] — the requested scene does not exist.
 /// - [`GlbImportError::MissingPositions`] — a primitive lacks a `POSITION` attribute.
 /// - [`GlbImportError::UnsupportedPrimitive`] — a primitive uses a non-triangle mode.
 pub(crate) fn import_glb_scene_from_bytes(
@@ -392,14 +401,20 @@ pub(crate) fn import_glb_scene_from_bytes(
     let blob: &[u8] = gltf.blob.as_deref().unwrap_or(&[]);
 
     // ── Step 4: select scene ──────────────────────────────────────────────
+    let scene_count = gltf.document.scenes().count();
     let scene = gltf
         .document
-        .default_scene()
-        .or_else(|| gltf.document.scenes().next())
-        .ok_or(GlbImportError::EmptyScene)?;
+        .scenes()
+        .nth(options.scene_index)
+        .ok_or(match scene_count {
+            0 => GlbImportError::EmptyScene,
+            count => GlbImportError::SceneNotFound {
+                index: options.scene_index,
+                count,
+            },
+        })?;
 
     // ── Document-level metadata ───────────────────────────────────────────
-    let scene_count = gltf.document.scenes().count();
     let material_count = gltf.document.materials().count();
     let embedded_image_count = gltf.document.images().count();
     let has_skinning = gltf.document.skins().count() > 0;
@@ -1764,6 +1779,32 @@ mod tests {
             msg, "No mesh primitives found in GLB file.",
             "NoMeshPrimitives message should match spec"
         );
+    }
+
+    #[test]
+    fn test_import_selects_the_requested_scene() {
+        let bytes = std::fs::read(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../data/test_campaign/assets/meshes/objects/two_scenes.glb"),
+        )
+        .unwrap();
+        let import = |scene_index| {
+            import_glb_scene_from_bytes(
+                &bytes,
+                &GlbImportOptions {
+                    scene_index,
+                    ..GlbImportOptions::default()
+                },
+            )
+        };
+
+        let node = |scene| import(scene).unwrap().meshes[0].node_name.clone();
+        assert_eq!(node(0).as_deref(), Some("Plain"));
+        assert_eq!(node(1).as_deref(), Some("Low"));
+        assert!(matches!(
+            import(2),
+            Err(GlbImportError::SceneNotFound { index: 2, count: 2 })
+        ));
     }
 
     // ── glb_y_offset_from_file tests ─────────────────────────────────────

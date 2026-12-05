@@ -6,8 +6,9 @@
 //! Scope: this editor manages registry-level, placement and material
 //! properties of an Object entry. The placement fields (mesh name, scale,
 //! ground offset, GLB file and scene, color tint) are edited with the shared
-//! [`crate::mesh_definition_editor`] panel; this module adds the registry name
-//! and the per-mesh PBR material values of inline meshes.
+//! [`crate::mesh_definition_editor`] panel, beside a
+//! [`crate::mesh_preview`] of the mesh at its in-game size; this module adds
+//! the registry name and the per-mesh PBR material values of inline meshes.
 //! It does **not** edit vertex/index/UV geometry or add/remove meshes; that
 //! stays the Importer's job. The "↻ Re-import in Importer" button in the edit
 //! form and the "📥 Import Object Mesh" button in the list view both hand off
@@ -55,6 +56,7 @@ use crate::mesh_bounds::PlacementContext;
 use crate::mesh_definition_editor::{
     validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
 };
+use crate::mesh_preview::{MeshPreview, PreviewRequest};
 use crate::mesh_store::{MeshEntry, MeshKind, MeshStore, MeshStoreError, SaveReport};
 use crate::ui_helpers::{
     show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
@@ -107,6 +109,12 @@ enum ObjectsEditorMode {
 /// ```
 pub type ObjectEntry = MeshEntry;
 
+/// Narrowest edit form shown beside the preview.
+const EDIT_FORM_MIN_WIDTH: f32 = 380.0;
+
+/// Narrowest preview column shown beside the edit form.
+const PREVIEW_COLUMN_MIN_WIDTH: f32 = 260.0;
+
 /// View state for the Objects editor tab.
 ///
 /// # Examples
@@ -151,6 +159,8 @@ pub struct ObjectsEditorState {
     edit_error: Option<String>,
     /// Shared mesh definition panel.
     mesh_panel: MeshDefinitionEditorState,
+    /// Preview shown beside the list and the edit form.
+    mesh_preview: MeshPreview,
 }
 
 impl Default for ObjectsEditorState {
@@ -167,6 +177,7 @@ impl Default for ObjectsEditorState {
             edit_buffer: None,
             edit_error: None,
             mesh_panel: MeshDefinitionEditorState::default(),
+            mesh_preview: MeshPreview::default(),
         }
     }
 }
@@ -285,6 +296,7 @@ impl ObjectsEditorState {
         self.name_buffer.clear();
         self.edit_error = None;
         self.mesh_panel.reset();
+        self.mesh_preview.reset();
         self.needs_initial_load = true;
         self.store.clear();
     }
@@ -394,7 +406,12 @@ impl ObjectsEditorState {
                 }
             },
             |right_ui| {
-                show_object_preview(right_ui, preview_snapshot.as_ref());
+                show_object_preview(
+                    right_ui,
+                    preview_snapshot.as_ref(),
+                    &mut self.mesh_preview,
+                    campaign_dir,
+                );
             },
         );
 
@@ -580,7 +597,8 @@ impl ObjectsEditorState {
         } else {
             44.0
         };
-        let scroll_max_height = (ui.available_height() - footer_reserved).max(80.0);
+        let available = ui.available_size();
+        let column_height = (available.y - footer_reserved).max(80.0);
         // Registry facts about the edited entry, read before the scroll area.
         let entry = self.edit_index.and_then(|i| entries.get(i));
         let entry_id = entry.map(|e| e.id).unwrap_or(0);
@@ -602,119 +620,180 @@ impl ObjectsEditorState {
             placement: PlacementContext::default(),
             users: &users,
         };
-        egui::ScrollArea::vertical()
-            .id_salt("objects_editor_edit_scroll")
-            .max_height(scroll_max_height)
-            .show(ui, |ui| {
-                egui::Grid::new("objects_editor_edit_grid")
-                    .num_columns(2)
-                    .spacing([12.0, 6.0])
-                    .show(ui, |ui| {
-                        ui.label("ID:");
-                        ui.label(format!("{}", entry_id));
-                        ui.end_row();
+        // Form and preview side by side when there is room, else stacked.
+        let side_by_side = available.x >= EDIT_FORM_MIN_WIDTH + PREVIEW_COLUMN_MIN_WIDTH;
+        let form_width = if side_by_side {
+            (available.x * 0.55).clamp(EDIT_FORM_MIN_WIDTH, available.x - PREVIEW_COLUMN_MIN_WIDTH)
+        } else {
+            available.x
+        };
+        // The separator and the spacing on both sides of it.
+        let separator_width = 1.0 + 2.0 * ui.spacing().item_spacing.x;
+        let preview_width = if side_by_side {
+            (available.x - form_width - separator_width).max(0.0)
+        } else {
+            available.x
+        };
+        let mesh_panel = &mut self.mesh_panel;
+        let mesh_preview = &mut self.mesh_preview;
+        let name_buffer = &mut self.name_buffer;
+        let requested_signal = &mut self.requested_signal;
+        let mut show_form = |ui: &mut egui::Ui, buf: &mut CreatureDefinition| {
+            egui::Grid::new("objects_editor_edit_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("ID:");
+                    ui.label(format!("{}", entry_id));
+                    ui.end_row();
 
-                        ui.label("Name:");
-                        ui.text_edit_singleline(&mut self.name_buffer);
-                        ui.end_row();
-                    });
-
-                ui.add_space(4.0);
-                self.mesh_panel.show(ui, buf, &panel_context);
-
-                ui.add_space(8.0);
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("Per-mesh material").strong());
-                    if ui.button("↻ Re-import in Importer").clicked() {
-                        self.requested_signal = Some(ObjectsEditorSignal::OpenInObjImporter);
-                        ui.ctx().request_repaint();
-                    }
+                    ui.label("Name:");
+                    ui.text_edit_singleline(name_buffer);
+                    ui.end_row();
                 });
-                ui.add_space(4.0);
 
-                if buf.meshes.is_empty() {
-                    ui.label(
-                        egui::RichText::new("No inline meshes; materials come from the GLB.")
-                            .weak()
-                            .italics(),
-                    );
-                }
+            ui.add_space(4.0);
+            mesh_panel.show(ui, buf, &panel_context);
 
-                // SDK Rule 1: loop body wrapped in push_id with a stable key
-                // (mesh index — stable for the lifetime of this edit session
-                // since meshes are never added/removed/reordered here).
-                //
-                // Deliberately NOT egui::Grid here, despite the plan's literal
-                // wording: each row has interactive widgets (checkbox,
-                // DragValue, color pickers), and push_id + Grid::end_row()
-                // inside the same closure is an untested combination in this
-                // codebase. obj_importer_ui.rs's per-mesh color editor solves
-                // this exact problem (interactive per-mesh rows) with
-                // push_id + group + horizontal_wrapped, which this mirrors.
-                let mesh_count = buf.meshes.len();
-                for i in 0..mesh_count {
-                    ui.push_id(i, |ui| {
-                        ui.group(|ui| {
-                            let mesh = &mut buf.meshes[i];
-                            // SDK plan note: MeshDefinition.material is
-                            // Option<MaterialDefinition> — a raw OBJ import
-                            // commonly leaves this None. Initialize it before
-                            // binding any widgets so the grid is never left
-                            // unenterable.
-                            mesh.material
-                                .get_or_insert_with(MaterialDefinition::default);
-                            // `get_or_insert_with` on the line above guarantees
-                            // `material` is `Some`, so this cannot panic.
-                            #[allow(clippy::expect_used)]
-                            let material = mesh.material.as_mut().expect("just inserted above");
-
-                            ui.horizontal_wrapped(|ui| {
-                                ui.label(format!(
-                                    "Mesh: {}",
-                                    mesh.name.as_deref().unwrap_or("(unnamed)")
-                                ));
-                                ui.separator();
-                                ui.label("Base color:");
-                                ui.color_edit_button_rgba_unmultiplied(&mut material.base_color);
-                                ui.separator();
-                                ui.label("Metallic:");
-                                ui.add(
-                                    egui::DragValue::new(&mut material.metallic)
-                                        .speed(0.01)
-                                        .range(0.0..=1.0),
-                                );
-                                ui.separator();
-                                ui.label("Roughness:");
-                                ui.add(
-                                    egui::DragValue::new(&mut material.roughness)
-                                        .speed(0.01)
-                                        .range(0.0..=1.0),
-                                );
-                            });
-                            ui.horizontal_wrapped(|ui| {
-                                let mut emissive_enabled = material.emissive.is_some();
-                                if ui.checkbox(&mut emissive_enabled, "Emissive").changed() {
-                                    if emissive_enabled {
-                                        material.emissive.get_or_insert([0.0, 0.0, 0.0]);
-                                    } else {
-                                        material.emissive = None;
-                                    }
-                                    ui.ctx().request_repaint();
-                                }
-                                if let Some(emissive) = material.emissive.as_mut() {
-                                    ui.color_edit_button_rgb(emissive);
-                                }
-                                ui.separator();
-                                ui.label(format!(
-                                    "Texture: {}",
-                                    mesh.texture_path.as_deref().unwrap_or("none")
-                                ));
-                            });
-                        });
-                    });
+            ui.add_space(8.0);
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.label(egui::RichText::new("Per-mesh material").strong());
+                if ui.button("↻ Re-import in Importer").clicked() {
+                    *requested_signal = Some(ObjectsEditorSignal::OpenInObjImporter);
+                    ui.ctx().request_repaint();
                 }
             });
+            ui.add_space(4.0);
+
+            if buf.meshes.is_empty() {
+                ui.label(
+                    egui::RichText::new("No inline meshes; materials come from the GLB.")
+                        .weak()
+                        .italics(),
+                );
+            }
+
+            // SDK Rule 1: loop body wrapped in push_id with a stable key
+            // (mesh index — stable for the lifetime of this edit session
+            // since meshes are never added/removed/reordered here).
+            //
+            // Deliberately NOT egui::Grid here, despite the plan's literal
+            // wording: each row has interactive widgets (checkbox,
+            // DragValue, color pickers), and push_id + Grid::end_row()
+            // inside the same closure is an untested combination in this
+            // codebase. obj_importer_ui.rs's per-mesh color editor solves
+            // this exact problem (interactive per-mesh rows) with
+            // push_id + group + horizontal_wrapped, which this mirrors.
+            let mesh_count = buf.meshes.len();
+            for i in 0..mesh_count {
+                ui.push_id(i, |ui| {
+                    ui.group(|ui| {
+                        let mesh = &mut buf.meshes[i];
+                        // SDK plan note: MeshDefinition.material is
+                        // Option<MaterialDefinition> — a raw OBJ import
+                        // commonly leaves this None. Initialize it before
+                        // binding any widgets so the grid is never left
+                        // unenterable.
+                        mesh.material
+                            .get_or_insert_with(MaterialDefinition::default);
+                        // `get_or_insert_with` on the line above guarantees
+                        // `material` is `Some`, so this cannot panic.
+                        #[allow(clippy::expect_used)]
+                        let material = mesh.material.as_mut().expect("just inserted above");
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(format!(
+                                "Mesh: {}",
+                                mesh.name.as_deref().unwrap_or("(unnamed)")
+                            ));
+                            ui.separator();
+                            ui.label("Base color:");
+                            ui.color_edit_button_rgba_unmultiplied(&mut material.base_color);
+                            ui.separator();
+                            ui.label("Metallic:");
+                            ui.add(
+                                egui::DragValue::new(&mut material.metallic)
+                                    .speed(0.01)
+                                    .range(0.0..=1.0),
+                            );
+                            ui.separator();
+                            ui.label("Roughness:");
+                            ui.add(
+                                egui::DragValue::new(&mut material.roughness)
+                                    .speed(0.01)
+                                    .range(0.0..=1.0),
+                            );
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            let mut emissive_enabled = material.emissive.is_some();
+                            if ui.checkbox(&mut emissive_enabled, "Emissive").changed() {
+                                if emissive_enabled {
+                                    material.emissive.get_or_insert([0.0, 0.0, 0.0]);
+                                } else {
+                                    material.emissive = None;
+                                }
+                                ui.ctx().request_repaint();
+                            }
+                            if let Some(emissive) = material.emissive.as_mut() {
+                                ui.color_edit_button_rgb(emissive);
+                            }
+                            ui.separator();
+                            ui.label(format!(
+                                "Texture: {}",
+                                mesh.texture_path.as_deref().unwrap_or("none")
+                            ));
+                        });
+                    });
+                });
+            }
+        };
+        let mut show_preview = |ui: &mut egui::Ui, definition: &CreatureDefinition| {
+            mesh_preview.show(
+                ui,
+                &PreviewRequest {
+                    campaign_dir,
+                    kind: MeshKind::Object,
+                    definition,
+                    placement: PlacementContext::default(),
+                    context_tint: None,
+                },
+            );
+        };
+
+        if side_by_side {
+            ui.horizontal(|ui| {
+                let top_down = egui::Layout::top_down(egui::Align::Min);
+                ui.allocate_ui_with_layout(egui::vec2(form_width, column_height), top_down, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_salt("objects_editor_edit_scroll")
+                        .max_height(column_height)
+                        .auto_shrink([true, false])
+                        .show(ui, |ui| show_form(ui, buf));
+                });
+                ui.separator();
+                ui.allocate_ui_with_layout(
+                    egui::vec2(preview_width, column_height),
+                    top_down,
+                    |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt("objects_editor_edit_preview_scroll")
+                            .max_height(column_height)
+                            .auto_shrink([true, false])
+                            .show(ui, |ui| show_preview(ui, buf));
+                    },
+                );
+            });
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("objects_editor_edit_scroll")
+                .max_height(column_height)
+                .show(ui, |ui| {
+                    show_form(ui, buf);
+                    ui.separator();
+                    show_preview(ui, buf);
+                });
+        }
 
         if let Some(error) = &self.edit_error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -758,10 +837,16 @@ impl ObjectsEditorState {
     }
 }
 
-/// Renders the read-only preview panel for a single Object entry.
+/// Renders the read-only preview panel for a single Object entry: its mesh at
+/// in-game size followed by its registry details.
 ///
 /// Shows a placeholder when `entry` is `None`.
-fn show_object_preview(ui: &mut egui::Ui, entry: Option<&ObjectEntry>) {
+fn show_object_preview(
+    ui: &mut egui::Ui,
+    entry: Option<&ObjectEntry>,
+    preview: &mut MeshPreview,
+    campaign_dir: Option<&Path>,
+) {
     let Some(entry) = entry else {
         ui.centered_and_justified(|ui| {
             ui.label(
@@ -775,6 +860,17 @@ fn show_object_preview(ui: &mut egui::Ui, entry: Option<&ObjectEntry>) {
 
     let def = &entry.definition;
     ui.heading(&def.name);
+    ui.separator();
+    preview.show(
+        ui,
+        &PreviewRequest {
+            campaign_dir,
+            kind: MeshKind::Object,
+            definition: def,
+            placement: PlacementContext::default(),
+            context_tint: None,
+        },
+    );
     ui.separator();
     ui.label(format!("ID: {}", entry.id));
     ui.label(format!("Name: {}", entry.name));
@@ -1276,6 +1372,47 @@ mod tests {
         assert_eq!(state.mode, ObjectsEditorMode::Edit);
         assert_eq!(entries[0].name, "oak_tree");
         assert!(entries[0].definition.meshes[0].material.is_none());
+    }
+
+    #[test]
+    fn test_edit_screen_with_preview_keeps_the_action_row_on_screen() {
+        let dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+        let mut entry = object_entry("two_scenes", "Two Scenes");
+        entry.definition.glb_path = Some("assets/meshes/objects/two_scenes.glb".to_string());
+        let mut entries = vec![entry];
+        // Wide enough for two columns, then narrow enough to stack them.
+        for size in [egui::vec2(1100.0, 720.0), egui::vec2(560.0, 600.0)] {
+            let mut state = ObjectsEditorState::new();
+            state.needs_initial_load = false;
+            state.enter_edit(0, &entries);
+            let (mut unsaved, mut merge) = (false, false);
+            let mut status = String::new();
+            let ctx = egui::Context::default();
+            let mut used = egui::Rect::NOTHING;
+            for _ in 0..3 {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let _ = ctx.run_ui(input, |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        let mut editor = EditorContext::new(
+                            Some(&dir),
+                            "data/object_mesh_registry.ron",
+                            &mut unsaved,
+                            &mut status,
+                            &mut merge,
+                        );
+                        state.show(ui, &mut entries, &mut editor);
+                        used = ui.min_rect();
+                    });
+                });
+            }
+
+            assert!(used.max.y <= size.y, "{used:?} exceeds {size:?}");
+            assert!(used.max.x <= size.x, "{used:?} exceeds {size:?}");
+        }
     }
 
     // =========================================================================

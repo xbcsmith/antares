@@ -71,6 +71,7 @@ pub mod mesh_bounds;
 pub mod mesh_definition_editor;
 pub mod mesh_glb_io;
 pub mod mesh_obj_io;
+pub mod mesh_preview;
 pub mod mesh_store;
 pub mod mesh_validation;
 pub mod monsters_editor;

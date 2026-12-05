@@ -12,6 +12,36 @@ will use it in a later release.
 2. Select **Objects** in the editors sidebar.
 3. Right-click an object and choose **Edit**.
 
+## Preview
+
+The list view previews the selected object, and the edit screen shows a preview
+beside the form (below it in a narrow window). The edit preview includes unsaved
+changes.
+
+| Reference       | Meaning                                                        |
+| --------------- | -------------------------------------------------------------- |
+| White square    | The tile the mesh stands on, 1.0 × 1.0                         |
+| Tinted floor    | Ground level; anything seen through the tint is below it       |
+| Orange frame    | Wall height, 2.5                                               |
+| Blue square     | Eye height, from `camera.eye_height` in the saved `config.ron` |
+| Green arrow     | South: the direction the front faces at rotation 0             |
+| Thin grey lines | Neighbouring tiles                                             |
+
+- **Front**, **Side** and **Top** show the mesh without perspective, which is
+  best for comparing sizes. **Orbit** is a perspective view.
+- Drag to orbit, hold Shift and drag to pan, and scroll to zoom. **Reset view**
+  restores the starting camera.
+- The preview is drawn at half resolution while you drag.
+
+The preview shows base color textures with simple lighting. It does not show
+normal, roughness or emissive maps, and blended transparency appears solid. As in
+the game, the color tint has no effect on GLB meshes.
+
+If a GLB file is missing or cannot be read, the preview says why.
+
+Large meshes redraw noticeably faster in a release build:
+`cargo run --release -p campaign_builder`.
+
 ## Fields
 
 | Field        | Effect                                                              |

@@ -2032,9 +2032,11 @@ fn landscape_material(
     }
 
     // Foliage cards must render from both sides — without this, back-face culling
-    // discards half the visible surface based on camera angle.
+    // discards half the visible surface based on camera angle. `double_sided`
+    // only flips the lighting normal on back faces; `cull_mode` keeps them.
     if matches!(material.alpha_mode, bevy::prelude::AlphaMode::Mask(_)) {
         material.double_sided = true;
+        material.cull_mode = None;
     }
 
     material
@@ -3414,6 +3416,38 @@ mod tests {
     use crate::domain::world::SpriteAnimation;
     use crate::game::components::dialogue::NpcDialogue;
     use crate::game::resources::GlobalState;
+
+    #[test]
+    fn test_landscape_material_disables_culling_only_for_masked_meshes() {
+        use crate::domain::visual::{AlphaMode, MaterialDefinition, MeshDefinition};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        let asset_server = app.world().resource::<AssetServer>();
+        let material = |alpha_mode| {
+            let mesh = MeshDefinition {
+                material: Some(MaterialDefinition {
+                    alpha_mode,
+                    ..MaterialDefinition::default()
+                }),
+                ..MeshDefinition::default()
+            };
+            landscape_material(&mesh, None, asset_server)
+        };
+
+        let masked = material(AlphaMode::Mask);
+        assert!(masked.double_sided);
+        assert_eq!(masked.cull_mode, None);
+
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            let solid = material(alpha_mode);
+            assert!(!solid.double_sided);
+            assert_eq!(
+                solid.cull_mode,
+                Some(bevy::render::render_resource::Face::Back)
+            );
+        }
+    }
 
     #[test]
     fn test_starting_tile_marked_on_map_load() {
