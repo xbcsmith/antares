@@ -399,7 +399,8 @@ fn render_export_category_control(
                 });
             if state.category != category_before {
                 let new_cat = creature_category_from_str(&state.category);
-                state.creature_id = suggest_next_creature_id_from_dir(campaign_dir, new_cat);
+                state.creature_id =
+                    suggest_next_creature_id_from_dir(campaign_dir, &state.creatures_file, new_cat);
                 ui.ctx().request_repaint();
             }
         }
@@ -490,12 +491,14 @@ fn render_export_category_control(
 /// - Every ID in the range is already taken.
 fn suggest_next_creature_id_from_dir(
     campaign_dir: Option<&Path>,
+    creatures_file: &str,
     category: CreatureCategory,
 ) -> u32 {
     let range = category.id_range();
     let used_ids: std::collections::HashSet<u32> = campaign_dir
         .map(|dir| {
             CreatureAssetManager::new(dir.to_path_buf())
+                .with_registry_path(creatures_file)
                 .list_creature_stubs()
                 .unwrap_or_default()
         })
@@ -751,6 +754,7 @@ fn render_idle_mode(
                     let current_cat = creature_category_from_str(&state.category);
                     state.creature_id = suggest_next_creature_id_from_dir(
                         campaign_dir.map(|p| p.as_path()),
+                        &state.creatures_file,
                         current_cat,
                     );
                 }
@@ -1054,6 +1058,7 @@ fn render_loaded_mode(
                             let current_cat = creature_category_from_str(&state.category);
                             state.creature_id = suggest_next_creature_id_from_dir(
                                 campaign_dir.map(|p| p.as_path()),
+                                &state.creatures_file,
                                 current_cat,
                             );
                         }
@@ -2085,7 +2090,8 @@ fn export_raw_glb(
     // Update registries (same logic as the RON export path).
     match state.export_type {
         ExportType::Creature => {
-            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf());
+            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf())
+                .with_registry_path(&state.creatures_file);
             manager.save_creature_at_path(&ron_relative, &creature)?;
         }
         ExportType::Item => {
@@ -2183,7 +2189,8 @@ fn export_state_to_campaign_with_landscape_file(
 
     match state.export_type {
         ExportType::Creature => {
-            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf());
+            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf())
+                .with_registry_path(&state.creatures_file);
             manager.save_creature_at_path(&relative_path, &creature)?;
         }
         ExportType::Item => {
@@ -3905,13 +3912,16 @@ mod tests {
 
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("textures/body.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "body.png".to_string(),
-            file_name_hint: "body.png".to_string(),
-            bytes: None,                             // OBJ: no embedded bytes
-            source_path: Some(body_texture.clone()), // OBJ: resolved filesystem path
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "body.png".to_string(),
+                file_name_hint: "body.png".to_string(),
+                bytes: None,                             // OBJ: no embedded bytes
+                source_path: Some(body_texture.clone()), // OBJ: resolved filesystem path
+                mime_type: None,
+            },
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3953,7 +3963,7 @@ mod tests {
         let mut state = triangle_mesh_state();
         state.creature_name = "Dragon".to_string();
         state.meshes[0].mesh_def.texture_path = Some(original_path.to_string());
-        state.meshes[0].texture_payload = None; // already campaign-relative, no copy needed
+        state.meshes[0].texture_payloads = Vec::new(); // already campaign-relative, no copy needed
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3977,8 +3987,10 @@ mod tests {
         state.export_type = ExportType::Item;
         state.creature_name = "Magic Sword".to_string();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("sword_albedo.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("sword_albedo.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4933,8 +4945,10 @@ mod tests {
         state.creature_name = "Oak Tree".to_string();
         state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN + 42;
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("oak_leaves.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("oak_leaves.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4965,13 +4979,16 @@ mod tests {
         state.category = "Tree".to_string();
         state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN + 77;
         state.meshes[0].mesh_def.texture_path = Some("textures/bark.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "Bark Texture.PNG".to_string(),
-            file_name_hint: "Bark Texture.PNG".to_string(),
-            bytes: None,
-            source_path: Some(bark_texture),
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "Bark Texture.PNG".to_string(),
+                file_name_hint: "Bark Texture.PNG".to_string(),
+                bytes: None,
+                source_path: Some(bark_texture),
+                mime_type: None,
+            },
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -5002,8 +5019,10 @@ mod tests {
         state.creature_name = "Oak Table".to_string();
         state.furniture_id = 10042;
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("table_wood.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("table_wood.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -5121,23 +5140,23 @@ mod tests {
         // Without a campaign directory every category should fall back to the
         // first ID in its range.
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Monsters),
             1
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Npcs),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Npcs),
             1000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Templates),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Templates),
             2000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Variants),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Variants),
             3000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Custom),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Custom),
             4000
         );
     }
@@ -5168,14 +5187,18 @@ mod tests {
 
         // The next available monster ID should be 3, skipping 1 and 2.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(
+                Some(temp_dir.path()),
+                "",
+                CreatureCategory::Monsters
+            ),
             3
         );
 
         // NPCs and other categories are untouched, so should still return
         // their respective range starts.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Npcs),
+            suggest_next_creature_id_from_dir(Some(temp_dir.path()), "", CreatureCategory::Npcs),
             1000
         );
     }
@@ -5185,11 +5208,15 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         // No creatures saved — should return the first ID of each range.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(
+                Some(temp_dir.path()),
+                "",
+                CreatureCategory::Monsters
+            ),
             1
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Custom),
+            suggest_next_creature_id_from_dir(Some(temp_dir.path()), "", CreatureCategory::Custom),
             4000
         );
     }
@@ -5207,7 +5234,7 @@ mod tests {
 
         // User switches to Monsters.
         let new_cat = creature_category_from_str("Monsters");
-        state.creature_id = suggest_next_creature_id_from_dir(None, new_cat);
+        state.creature_id = suggest_next_creature_id_from_dir(None, "", new_cat);
         state.category = "Monsters".to_string();
 
         assert!(
@@ -5230,7 +5257,7 @@ mod tests {
         // (No campaign_dir, so disk I/O is skipped and range-start is returned.)
         if state.export_type == ExportType::Creature {
             let current_cat = creature_category_from_str(&state.category);
-            state.creature_id = suggest_next_creature_id_from_dir(None, current_cat);
+            state.creature_id = suggest_next_creature_id_from_dir(None, "", current_cat);
         }
 
         // With no campaign dir, suggest_next_creature_id_from_dir returns the
@@ -5254,13 +5281,13 @@ mod tests {
 
         // User switches category to Monsters in idle mode.
         let new_cat = creature_category_from_str("Monsters");
-        state.creature_id = suggest_next_creature_id_from_dir(None, new_cat);
+        state.creature_id = suggest_next_creature_id_from_dir(None, "", new_cat);
         state.category = "Monsters".to_string();
 
         // Then loads a model; the load also re-suggests (same result when no campaign).
         if state.export_type == ExportType::Creature {
             let current_cat = creature_category_from_str(&state.category);
-            state.creature_id = suggest_next_creature_id_from_dir(None, current_cat);
+            state.creature_id = suggest_next_creature_id_from_dir(None, "", current_cat);
         }
 
         let monster_range = CreatureCategory::Monsters.id_range();

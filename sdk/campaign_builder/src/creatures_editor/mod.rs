@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::context_menu::ContextMenuManager;
-use crate::creature_assets::CreatureAssetManager;
+use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::{CreatureCategory, CreatureIdManager};
 use crate::creature_undo_redo::CreatureUndoRedoManager;
 use crate::creatures_workflow::CreatureWorkflowState;
 use crate::keyboard_shortcuts::ShortcutManager;
+use crate::mesh_store::{MeshKind, MeshStore};
 use crate::preview_features::PreviewState;
 use crate::preview_features::PreviewStatistics;
 use crate::preview_renderer::PreviewRenderer;
@@ -20,7 +21,7 @@ use antares::domain::visual::{CreatureDefinition, CreatureReference, MeshDefinit
 use eframe::egui;
 use std::collections::{hash_map::DefaultHasher, HashMap};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
@@ -43,12 +44,10 @@ pub enum CreatureEditorError {
     MissingRonExtension,
     #[error("Save As filename cannot be empty")]
     EmptyFilename,
-    #[error("Failed to create Save As directory '{0}': {1}")]
-    DirectoryCreationError(String, String),
-    #[error("Failed to serialize creature for Save As: {0}")]
-    SerializationError(String),
+    #[error("Save As will not overwrite the existing file '{0}'")]
+    SavePathExists(String),
     #[error("Failed to write Save As asset '{0}': {1}")]
-    WriteError(String, String),
+    SaveFailed(String, String),
     #[error("Cannot revert: selected creature is no longer available")]
     RevertCreatureUnavailable,
     #[error("Cannot revert while in registry mode")]
@@ -151,6 +150,11 @@ pub struct CreaturesEditorState {
     /// so that a new-campaign or app-restart state never triggers a premature
     /// save.
     pub loaded_from_file: bool,
+    /// Loads and saves creature meshes, tracking what is on disk so external
+    /// changes are never overwritten by stale definitions.
+    pub mesh_store: MeshStore,
+    /// Asset path of the creature currently validated for registration.
+    register_asset_validated_path: Option<String>,
 
     /// Set to `true` whenever a creature is added, updated, deleted, or
     /// duplicated in the in-memory list.
@@ -321,6 +325,8 @@ impl Default for CreaturesEditorState {
             save_as_path_buffer: String::new(),
 
             loaded_from_file: false,
+            mesh_store: MeshStore::new(MeshKind::Creature),
+            register_asset_validated_path: None,
             registry_dirty: false,
             registry_delete_confirm_pending: false,
 
@@ -373,7 +379,7 @@ impl CreaturesEditorState {
     /// * `ui` - The egui UI context
     /// * `creatures` - Mutable reference to the creatures list for editing
     /// * `campaign_dir` - Optional campaign directory path for file operations
-    /// * `creatures_file` - Name of the creatures file
+    /// * `creatures_file` - Campaign-relative path of the creature registry
     /// * `unsaved_changes` - Flag to track if there are unsaved changes
     ///
     /// # Returns
@@ -384,9 +390,12 @@ impl CreaturesEditorState {
         ui: &mut egui::Ui,
         creatures: &mut Vec<CreatureDefinition>,
         campaign_dir: &Option<PathBuf>,
-        _creatures_file: &str,
+        creatures_file: &str,
         unsaved_changes: &mut bool,
     ) -> Option<String> {
+        if !creatures_file.is_empty() {
+            self.mesh_store.set_registry_path(creatures_file);
+        }
         match self.mode {
             CreaturesEditorMode::List => {
                 self.show_registry_mode(ui, creatures, campaign_dir, unsaved_changes)
@@ -394,6 +403,21 @@ impl CreaturesEditorState {
             CreaturesEditorMode::Add | CreaturesEditorMode::Edit => {
                 self.show_edit_mode(ui, creatures, campaign_dir, unsaved_changes)
             }
+        }
+    }
+
+    /// Removes a deleted creature's files. Returns a description of what went
+    /// wrong; a creature that was never written to disk is not a failure.
+    fn delete_creature_files(
+        &self,
+        campaign_dir: Option<&Path>,
+        creature_id: CreatureId,
+    ) -> Option<String> {
+        let manager = CreatureAssetManager::new(campaign_dir?.to_path_buf())
+            .with_registry_path(self.mesh_store.registry_path());
+        match manager.delete_creature(creature_id) {
+            Ok(()) | Err(CreatureAssetError::CreatureNotFound(_)) => None,
+            Err(error) => Some(format!("its files were not fully removed: {error}")),
         }
     }
 
@@ -787,20 +811,17 @@ impl CreaturesEditorState {
                         let creature_id = creatures[idx].id;
                         let name = creatures[idx].name.clone();
                         // Clean up the .ron file and any exclusive textures from disk.
-                        // Ignore errors — the creature may not have been saved to disk yet.
-                        if let Some(ref dir) = *campaign_dir {
-                            let asset_manager = CreatureAssetManager::new(dir.clone());
-                            // Delete is best-effort: the creature may not have
-                            // been saved to disk yet, so a failure is expected.
-                            #[allow(clippy::let_underscore_must_use)]
-                            let _ = asset_manager.delete_creature(creature_id);
-                        }
+                        let cleanup_error =
+                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
                         creatures.remove(idx);
                         self.selected_registry_entry = None;
                         self.registry_delete_confirm_pending = false;
                         *unsaved_changes = true;
                         self.registry_dirty = true;
-                        result_message = Some(format!("Deleted creature '{}'", name));
+                        result_message = Some(match cleanup_error {
+                            Some(error) => format!("Deleted creature '{name}', but {error}"),
+                            None => format!("Deleted creature '{name}'"),
+                        });
                     }
                 }
             }
@@ -1017,6 +1038,9 @@ impl CreaturesEditorState {
             if let Some(creature) = self.register_asset_validated_creature.take() {
                 let name = creature.name.clone();
                 let id = creature.id;
+                if let Some(path) = self.register_asset_validated_path.take() {
+                    self.mesh_store.assign_path(id, &path);
+                }
                 creatures.push(creature);
                 *unsaved_changes = true;
                 self.show_register_asset_dialog = false;
@@ -1095,6 +1119,7 @@ impl CreaturesEditorState {
 
         match Self::validate_creature_asset_file(full_path, existing_creatures) {
             Ok(creature) => {
+                self.register_asset_validated_path = Some(normalized);
                 self.register_asset_validated_creature = Some(creature);
                 self.register_asset_error = None;
             }
@@ -1187,6 +1212,7 @@ impl CreaturesEditorState {
 
                 match validation_result.result {
                     Ok(creature) => {
+                        self.register_asset_validated_path = Some(current_path);
                         self.register_asset_validated_creature = Some(creature);
                         self.register_asset_error = None;
                     }
@@ -1638,20 +1664,17 @@ impl CreaturesEditorState {
                         let creature_id = creatures[idx].id;
                         let name = creatures[idx].name.clone();
                         // Clean up the .ron file and any exclusive textures from disk.
-                        // Ignore errors — the creature may not have been saved to disk yet.
-                        if let Some(ref dir) = *campaign_dir {
-                            let asset_manager = CreatureAssetManager::new(dir.clone());
-                            // Delete is best-effort: the creature may not have
-                            // been saved to disk yet, so a failure is expected.
-                            #[allow(clippy::let_underscore_must_use)]
-                            let _ = asset_manager.delete_creature(creature_id);
-                        }
+                        let cleanup_error =
+                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
                         creatures.remove(idx);
                         self.selected_creature = None;
                         self.mode = CreaturesEditorMode::List;
                         *unsaved_changes = true;
                         self.registry_dirty = true;
-                        result_message = Some(format!("Deleted creature: {}", name));
+                        result_message = Some(match cleanup_error {
+                            Some(error) => format!("Deleted creature: {name}, but {error}"),
+                            None => format!("Deleted creature: {name}"),
+                        });
                     }
                 }
             }
@@ -1703,6 +1726,8 @@ impl CreaturesEditorState {
                             CreaturesEditorMode::Edit => {
                                 if let Some(idx) = self.selected_creature {
                                     if idx < creatures.len() {
+                                        self.mesh_store
+                                            .change_id(creatures[idx].id, self.edit_buffer.id);
                                         creatures[idx] = self.edit_buffer.clone();
                                         *unsaved_changes = true;
                                         self.registry_dirty = true;
@@ -2350,10 +2375,9 @@ impl CreaturesEditorState {
         new_creature.id = self.next_available_id(creatures);
         new_creature.name = stem.replace('_', " ");
 
-        self.write_creature_asset_file(campaign_dir, &normalized, &new_creature)?;
+        let new_idx =
+            self.save_new_creature(creatures, campaign_dir, &normalized, &new_creature)?;
 
-        creatures.push(new_creature.clone());
-        let new_idx = creatures.len() - 1;
         self.selected_creature = Some(new_idx);
         self.mode = CreaturesEditorMode::Edit;
         self.edit_buffer = new_creature.clone();
@@ -2370,36 +2394,49 @@ impl CreaturesEditorState {
         ))
     }
 
-    fn write_creature_asset_file(
-        &self,
+    /// Adds `creature` and immediately writes it to `relative_path`, which must
+    /// not exist yet. Returns the creature's index. On failure `creatures` is
+    /// left without it.
+    fn save_new_creature(
+        &mut self,
+        creatures: &mut Vec<CreatureDefinition>,
         campaign_dir: &Option<PathBuf>,
         relative_path: &str,
         creature: &CreatureDefinition,
-    ) -> Result<(), CreatureEditorError> {
+    ) -> Result<usize, CreatureEditorError> {
         let base_dir = campaign_dir
             .as_ref()
             .ok_or(CreatureEditorError::NoCampaignDirectory)?;
-        let absolute_path = base_dir.join(relative_path);
+        if base_dir.join(relative_path).exists() {
+            return Err(CreatureEditorError::SavePathExists(
+                relative_path.to_string(),
+            ));
+        }
+        let failed =
+            |message: String| CreatureEditorError::SaveFailed(relative_path.to_string(), message);
 
-        if let Some(parent) = absolute_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CreatureEditorError::DirectoryCreationError(
-                    parent.display().to_string(),
-                    error.to_string(),
-                )
-            })?;
+        self.mesh_store.assign_path(creature.id, relative_path);
+        let mut with_new = creatures.clone();
+        with_new.push(creature.clone());
+        let mut entries = self.mesh_store.entries_for(&with_new);
+        let failure = match self
+            .mesh_store
+            .save_entry(base_dir, &mut entries, creature.id)
+        {
+            Ok(report) if report.errors.is_empty() => None,
+            Ok(report) => Some(report.problems().join("; ")),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(message) = failure {
+            self.mesh_store.unassign_path(creature.id);
+            return Err(failed(message));
         }
 
-        let ron_config = ron::ser::PrettyConfig::new()
-            .struct_names(false)
-            .enumerate_arrays(false)
-            .depth_limit(3);
-        let contents = ron::ser::to_string_pretty(creature, ron_config)
-            .map_err(|error| CreatureEditorError::SerializationError(error.to_string()))?;
-
-        std::fs::write(&absolute_path, contents).map_err(|error| {
-            CreatureEditorError::WriteError(absolute_path.display().to_string(), error.to_string())
-        })
+        *creatures = entries.into_iter().map(|e| e.definition).collect();
+        creatures
+            .iter()
+            .position(|c| c.id == creature.id)
+            .ok_or_else(|| failed("the saved creature disappeared".to_string()))
     }
 
     fn show_save_as_dialog_window(
@@ -2493,6 +2530,7 @@ impl CreaturesEditorState {
     ///     scale: 1.0,
     ///     color_tint: None,
     ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
     /// };
     /// let creatures = vec![creature];
@@ -3538,9 +3576,39 @@ mod tests {
 
         assert!(result.is_err());
         let error = result.err().unwrap().to_string();
-        assert!(error.contains("Failed to create Save As directory"));
+        assert!(error.contains("Failed to write Save As asset"));
         assert_eq!(creatures.len(), 1, "failed write must not mutate registry");
         assert!(!unsaved_changes, "failed write must not set unsaved flag");
+        assert_eq!(state.mesh_store.known_path(2), None);
+    }
+
+    #[test]
+    fn test_perform_save_as_with_path_refuses_to_overwrite_a_file() {
+        let mut state = CreaturesEditorState::new();
+        let mut creatures = vec![make_creature(1, "Goblin")];
+        let mut unsaved_changes = false;
+        let root = tempfile::tempdir().expect("tempdir");
+        let existing = root.path().join("assets/creatures/goblin_elite.ron");
+        std::fs::create_dir_all(root.path().join("assets/creatures")).expect("dirs");
+        std::fs::write(&existing, "hand written").expect("existing file");
+        state.edit_buffer = creatures[0].clone();
+
+        let result = state.perform_save_as_with_path(
+            &mut creatures,
+            "assets/creatures/goblin_elite.ron",
+            &Some(root.path().to_path_buf()),
+            &mut unsaved_changes,
+        );
+
+        assert!(matches!(
+            result,
+            Err(CreatureEditorError::SavePathExists(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(existing).expect("read"),
+            "hand written"
+        );
+        assert_eq!(creatures.len(), 1);
     }
 
     #[test]

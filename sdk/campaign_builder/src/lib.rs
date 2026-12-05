@@ -33,6 +33,7 @@ pub mod advanced_validation;
 pub mod animation_editor;
 pub mod app_dialogs;
 pub mod asset_manager;
+pub mod asset_refs;
 pub mod audio_editor;
 pub mod auto_save;
 pub mod campaign_editor;
@@ -56,6 +57,7 @@ pub mod editor_state;
 pub mod furniture_editor;
 pub mod icon;
 
+pub mod editor_sidebar;
 pub mod items_editor;
 pub mod keyboard_shortcuts;
 pub mod landscape_editor;
@@ -67,13 +69,13 @@ pub mod map_editor;
 pub mod material_editor;
 pub mod mesh_glb_io;
 pub mod mesh_obj_io;
+pub mod mesh_store;
 pub mod mesh_validation;
 pub mod monsters_editor;
 pub mod npc_editor;
 pub mod obj_importer;
 pub mod obj_importer_ui;
 pub mod objects_editor;
-pub mod objects_sync;
 pub mod packager;
 pub mod preview_features;
 pub mod preview_renderer;
@@ -1146,97 +1148,12 @@ impl eframe::App for CampaignBuilderApp {
         }
 
         // Left sidebar with tabs
-        egui::Panel::left("tab_panel")
-            .resizable(false)
-            .exact_size(150.0)
-            .show(ui, |ui| {
-                ui.heading("Editors");
-                ui.separator();
-
-                let tabs = [
-                    EditorTab::Metadata,
-                    EditorTab::Config,
-                    EditorTab::Audio,
-                    EditorTab::Items,
-                    EditorTab::Spells,
-                    EditorTab::Conditions,
-                    EditorTab::Monsters,
-                    EditorTab::Creatures,
-                    EditorTab::Furniture,
-                    EditorTab::Landscape,
-                    EditorTab::Terrain,
-                    EditorTab::Objects,
-                    EditorTab::Importer,
-                    EditorTab::Maps,
-                    EditorTab::Quests,
-                    EditorTab::Classes,
-                    EditorTab::Levels,
-                    EditorTab::Races,
-                    EditorTab::Characters,
-                    EditorTab::Dialogues,
-                    EditorTab::NPCs,
-                    EditorTab::Proficiencies,
-                    EditorTab::Skills,
-                    EditorTab::StockTemplates,
-                    EditorTab::Assets,
-                    EditorTab::Validation,
-                ];
-
-                for tab in &tabs {
-                    ui.push_id(tab.name(), |ui| {
-                        let is_selected = self.ui_state.active_tab == *tab;
-                        if ui.selectable_label(is_selected, tab.name()).clicked() {
-                            let previous_tab = self.ui_state.active_tab;
-                            self.ui_state.active_tab = *tab;
-                            self.logger.debug(
-                                category::EDITOR,
-                                &format!("Tab changed: {} -> {}", previous_tab.name(), tab.name()),
-                            );
-                            ui.ctx().request_repaint();
-                        }
-                    });
-                }
-
-                ui.separator();
-
-                ui.label("Antares RPG");
-                ui.label("Campaign Builder");
-                ui.label("Foundation v0.2.0");
-
-                // Pin the logo to the very bottom of the sidebar using a
-                // bottom-up layout so it never overlaps the tab list above.
-                ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-                    // Lazily decode and upload the logo PNG on first render,
-                    // then reuse the cached TextureHandle every subsequent frame.
-                    let logo_bytes: &[u8] = include_bytes!("../assets/antares_logo.png");
-                    let texture = self.logo_texture.get_or_insert_with(|| {
-                        // The logo is embedded at compile time via include_bytes!,
-                        // so it is always a valid PNG and decoding cannot fail.
-                        #[allow(clippy::expect_used)]
-                        let img = image::load_from_memory(logo_bytes)
-                            .expect("antares_logo.png is a valid PNG");
-                        let rgba = img.to_rgba8();
-                        let (w, h) = rgba.dimensions();
-                        let pixels: Vec<egui::Color32> = rgba
-                            .pixels()
-                            .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
-                            .collect();
-                        ctx.load_texture(
-                            "antares_logo",
-                            egui::ColorImage::new([w as usize, h as usize], pixels),
-                            egui::TextureOptions::LINEAR,
-                        )
-                    });
-
-                    // Fill the sidebar width; image is square so aspect ratio holds.
-                    let available_width = ui.available_width();
-                    let logo_size = egui::vec2(available_width, available_width);
-                    ui.add(
-                        egui::Image::new(egui::load::SizedTexture::new(texture.id(), logo_size))
-                            .maintain_aspect_ratio(true),
-                    );
-                });
-            });
+        editor_sidebar::show_editor_sidebar(
+            ui,
+            &mut self.ui_state.active_tab,
+            &mut self.logger,
+            &mut self.logo_texture,
+        );
 
         // Bottom status bar
         egui::Panel::bottom("status_bar").show(ui, |ui| {
@@ -1328,7 +1245,10 @@ impl eframe::App for CampaignBuilderApp {
                 let monster_creature_manager = self
                     .campaign_dir
                     .as_ref()
-                    .map(|d| crate::creature_assets::CreatureAssetManager::new(d.clone()));
+                    .map(|d| {
+                        crate::creature_assets::CreatureAssetManager::new(d.clone())
+                            .with_registry_path(&self.campaign.creatures_file)
+                    });
                 let mut monsters_ctx = EditorContext {
                     campaign_dir: self.campaign_dir.as_ref(),
                     data_file: &self.campaign.monsters_file,
@@ -1359,10 +1279,19 @@ impl eframe::App for CampaignBuilderApp {
                 // requiring a separate manual campaign save.
                 if self.editor_registry.creatures_editor_state.registry_dirty {
                     self.editor_registry.creatures_editor_state.registry_dirty = false;
-                    if let Err(e) = self.save_creatures() {
-                        self.ui_state.status_message =
-                            format!("Failed to save creatures: {}", e);
-                    } else {
+                    let saved = self.save_creatures();
+                    match &saved {
+                        Err(e) => {
+                            self.ui_state.status_message =
+                                format!("Failed to save creatures: {}", e);
+                        }
+                        Ok(notes) if !notes.is_empty() => {
+                            self.ui_state.status_message =
+                                format!("Creatures saved: {}", notes.join("; "));
+                        }
+                        Ok(_) => {}
+                    }
+                    if saved.is_ok() {
                         self.editor_registry
                             .characters_editor_state
                             .invalidate_creature_cache();
@@ -1513,6 +1442,9 @@ impl eframe::App for CampaignBuilderApp {
                 }
             }
             EditorTab::Importer => {
+                self.obj_importer_state
+                    .creatures_file
+                    .clone_from(&self.campaign.creatures_file);
                 if let Some(signal) = obj_importer_ui::show_obj_importer_tab(
                     ui,
                     &mut self.obj_importer_state,
@@ -1523,7 +1455,8 @@ impl eframe::App for CampaignBuilderApp {
                     self.ui_state.status_message = self.obj_importer_state.status_message.clone();
                     match signal {
                         obj_importer_ui::ObjImporterUiSignal::Creature => {
-                            self.load_creatures();
+                            // Merge, so unsaved creature edits survive the import.
+                            self.refresh_creatures();
                             self.sync_obj_importer_campaign_state();
                             // Invalidate the creature autocomplete caches in both editors
                             // so the newly-exported creature is available for assignment
@@ -1582,8 +1515,10 @@ impl eframe::App for CampaignBuilderApp {
                         obj_importer_ui::ObjImporterUiSignal::ObjectMesh => {
                             let importer_status = self.obj_importer_state.status_message.clone();
                             self.editor_registry.maps_editor_state.invalidate_mesh_cache();
-                            self.load_objects();
                             self.ui_state.status_message = importer_status;
+                            // Merge, so unsaved object edits survive the import.
+                            // Conflicts replace the importer status.
+                            self.refresh_objects();
                             self.ui_state.active_tab = EditorTab::Objects;
                             ui.ctx().request_repaint();
                         }
@@ -1694,7 +1629,10 @@ impl eframe::App for CampaignBuilderApp {
                 let char_creature_manager = self
                     .campaign_dir
                     .as_ref()
-                    .map(|d| crate::creature_assets::CreatureAssetManager::new(d.clone()));
+                    .map(|d| {
+                        crate::creature_assets::CreatureAssetManager::new(d.clone())
+                            .with_registry_path(&self.campaign.creatures_file)
+                    });
                 let mut chars_ctx = EditorContext {
                     campaign_dir: self.campaign_dir.as_ref(),
                     data_file: &self.campaign.characters_file,
@@ -1773,7 +1711,10 @@ impl eframe::App for CampaignBuilderApp {
                 let npc_creature_manager = self
                     .campaign_dir
                     .as_ref()
-                    .map(|d| crate::creature_assets::CreatureAssetManager::new(d.clone()));
+                    .map(|d| {
+                        crate::creature_assets::CreatureAssetManager::new(d.clone())
+                            .with_registry_path(&self.campaign.creatures_file)
+                    });
 
                 let npc_ctx = npc_editor::NpcEditorContext {
                     campaign_dir: self.campaign_dir.as_ref(),
@@ -3496,32 +3437,22 @@ impl CampaignBuilderApp {
                                             format!("{:.1} MB", total_size as f64 / (1024.0 * 1024.0))
                                         };
 
-                                        // Perform deletion
-                                        let mut deleted_count = 0;
-                                        let mut failed_deletions = Vec::new();
-
-                                        for path in self.ui_state.cleanup_candidates_selected.iter() {
-                                            match manager.remove_asset(path) {
-                                                Ok(_) => deleted_count += 1,
-                                                Err(e) => failed_deletions.push(format!("{}: {}", path.display(), e)),
-                                            }
-                                        }
-
-                                        // Update status message
-                                        if failed_deletions.is_empty() {
-                                            self.ui_state.status_message = format!(
-                                                "✅ Successfully deleted {} files ({})",
-                                                deleted_count,
-                                                size_str
-                                            );
-                                        } else {
-                                            self.ui_state.status_message = format!(
-                                                "⚠️ Deleted {} files, {} failed: {}",
-                                                deleted_count,
-                                                failed_deletions.len(),
-                                                failed_deletions.join(", ")
-                                            );
-                                        }
+                                        // Perform deletion. References are
+                                        // read again first, because files may
+                                        // have changed since the last scan.
+                                        let selected: Vec<PathBuf> = self
+                                            .ui_state
+                                            .cleanup_candidates_selected
+                                            .iter()
+                                            .cloned()
+                                            .collect();
+                                        self.ui_state.status_message =
+                                            match manager.delete_unreferenced(&selected) {
+                                                Ok(outcome) => outcome.summary(&size_str),
+                                                Err(error) => format!(
+                                                    "⚠️ Nothing deleted: could not check references: {error}"
+                                                ),
+                                            };
 
                                         // Clear selection after deletion
                                         self.ui_state.cleanup_candidates_selected.clear();
@@ -3534,6 +3465,7 @@ impl CampaignBuilderApp {
                             ui.add_space(5.0);
 
                             egui::ScrollArea::vertical()
+                                .id_salt("asset_cleanup_candidates_scroll")
                                 .max_height(200.0)
                                 .show(ui, |ui| {
                                     for candidate_path in &candidates {
@@ -3960,39 +3892,9 @@ mod tests {
 
     #[test]
     fn test_audio_tab_appears_in_sidebar_tabs_array() {
-        // The sidebar tabs array is local to the ui() method; verify via name mapping.
-        let all_tabs = [
-            EditorTab::Metadata,
-            EditorTab::Config,
-            EditorTab::Audio,
-            EditorTab::Items,
-            EditorTab::Spells,
-            EditorTab::Conditions,
-            EditorTab::Monsters,
-            EditorTab::Creatures,
-            EditorTab::Furniture,
-            EditorTab::Landscape,
-            EditorTab::Terrain,
-            EditorTab::Objects,
-            EditorTab::Importer,
-            EditorTab::Maps,
-            EditorTab::Quests,
-            EditorTab::Classes,
-            EditorTab::Levels,
-            EditorTab::Races,
-            EditorTab::Characters,
-            EditorTab::Dialogues,
-            EditorTab::NPCs,
-            EditorTab::Proficiencies,
-            EditorTab::Skills,
-            EditorTab::StockTemplates,
-            EditorTab::Assets,
-            EditorTab::Validation,
-        ];
-        let names: Vec<&str> = all_tabs.iter().map(|t| t.name()).collect();
         assert!(
-            names.contains(&"Audio"),
-            "Audio tab must appear in name list"
+            editor_sidebar::SIDEBAR_TABS.contains(&EditorTab::Audio),
+            "Audio tab must appear in the sidebar"
         );
     }
 

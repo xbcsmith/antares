@@ -78,10 +78,11 @@ than zero. Phase 2 changes the furniture row: the applied scale becomes
 | I10 | Furniture and item mesh files cannot be edited after import                                                                            | `furniture_editor.rs`, `items_editor.rs`                      | 4     |
 | I11 | A mesh file cannot store a yaw correction or separate axis scales                                                                      | `CreatureDefinition` fields                                   | 5     |
 | I12 | The game ignores a furniture mesh's own `scale`                                                                                        | `spawn_imported_furniture_mesh`, `map.rs` line 1300           | 2     |
+| I13 | At the default window size (1280 × 720) the bottom of the 26-entry editors menu is cut off; there is no scroll bar                     | `lib.rs` line 163 (window size) and line 1149 (`tab_panel`)   | 1     |
 
 ## Implementation Phases
 
-### Phase 1: Core Implementation - Safe Saving
+### Phase 1: Core Implementation - Safe Saving And Sidebar Fix
 
 #### 1.1 Foundation Work
 
@@ -90,6 +91,9 @@ than zero. Phase 2 changes the furniture row: the applied scale becomes
 | 1.1.1 | Fix I1: update the six tests to populate `texture_payloads` with a `TextureKind::BaseColor` entry, or an empty vector where they assigned `None`                                                                                                                                                        |
 | 1.1.2 | Run the workspace test suite; record any further `campaign_builder` failures this unmasks and fix them before continuing                                                                                                                                                                                |
 | 1.1.3 | Audit every writer of mesh files and mesh registries: `campaign_io.rs`, `creature_assets.rs`, `creatures_manager.rs`, `creatures_editor/mod.rs`, `landscape_editor.rs`, `objects_editor.rs`, `obj_importer_ui.rs`, `characters_editor.rs`. List the results in the phase's `implementations.md` section |
+| 1.1.4 | Fix I13: move the editors sidebar from `lib.rs` into a new `editor_sidebar.rs` module                                                                                                                                                                                                                   |
+| 1.1.5 | Keep the "Editors" heading fixed and put the tab list in `egui::ScrollArea::vertical()` with `id_salt("editor_sidebar_scroll")` and `auto_shrink([true, false])`, keeping each entry's `push_id`                                                                                                        |
+| 1.1.6 | Pin the version labels and logo in a bottom panel inside the sidebar, registered every frame (sdk Rule 6); omit only the logo when the sidebar is shorter than the named constant `SIDEBAR_LOGO_MIN_HEIGHT`, so the tab list keeps the space                                                            |
 
 #### 1.2 Add Foundation Functionality
 
@@ -133,35 +137,39 @@ files.
 
 #### 1.4 Testing Requirements
 
-| Test                                                   | Fails if                      |
-| ------------------------------------------------------ | ----------------------------- |
-| External creature `scale` change survives a stale save | I2 regresses                  |
-| Registry `filepath` not matching the name is preserved | I3 regresses                  |
-| Shared file edited through one entry keeps the edit    | Last-write-wins returns       |
-| Shared file with differing edits is not written        | Conflict silently resolved    |
-| Unchanged file keeps its bytes, including a comment    | Untouched files are rewritten |
-| Unparsable registry is left byte-identical             | Data loss on parse failure    |
-| Untouched landscape scale does not overwrite disk      | I5 regresses                  |
-| Existing `objects_sync` merge tests, ported            | Object protection regresses   |
+| Test                                                                                  | Fails if                       |
+| ------------------------------------------------------------------------------------- | ------------------------------ |
+| External creature `scale` change survives a stale save                                | I2 regresses                   |
+| Registry `filepath` not matching the name is preserved                                | I3 regresses                   |
+| Shared file edited through one entry keeps the edit                                   | Last-write-wins returns        |
+| Shared file with differing edits is not written                                       | Conflict silently resolved     |
+| Unchanged file keeps its bytes, including a comment                                   | Untouched files are rewritten  |
+| Unparsable registry is left byte-identical                                            | Data loss on parse failure     |
+| Untouched landscape scale does not overwrite disk                                     | I5 regresses                   |
+| Existing `objects_sync` merge tests, ported                                           | Object protection regresses    |
+| Sidebar at 800 × 600: tab list viewport stays on screen and its content is scrollable | I13 regresses                  |
+| Logo visibility below and above `SIDEBAR_LOGO_MIN_HEIGHT`                             | Footer crowds out the tab list |
 
 #### 1.5 Deliverables
 
-- [ ] D1.1 `campaign_builder` tests compile and pass
-- [ ] D1.2 Writer audit recorded
-- [ ] D1.3 `mesh_store.rs` with doc comments and tests; `objects_sync.rs`
-      removed
-- [ ] D1.4 Objects and Creatures load and save through `MeshStore`
-- [ ] D1.5 Landscape scale write is change-only
-- [ ] D1.6 `implementations.md` updated
-- [ ] D1.7 This checklist marked `(completed)` per finished item
+- [x] D1.1 `campaign_builder` tests compile and pass (completed)
+- [x] D1.2 Writer audit recorded (completed)
+- [x] D1.3 `mesh_store.rs` with doc comments and tests; `objects_sync.rs`
+      removed (completed)
+- [x] D1.4 Objects and Creatures load and save through `MeshStore` (completed)
+- [x] D1.5 Landscape scale write is change-only (completed)
+- [x] D1.6 Editors sidebar scrolls; every editor is reachable (completed)
+- [x] D1.7 `implementations.md` updated (completed)
+- [x] D1.8 This checklist marked `(completed)` per finished item (completed)
 
 #### 1.6 Success Criteria
 
-| Criterion                                                                                   | Verification              |
-| ------------------------------------------------------------------------------------------- | ------------------------- |
-| All workspace quality gates pass with zero warnings                                         | Gate commands             |
-| Load then save of `data/test_campaign` copied to a temporary directory changes no mesh file | Automated byte comparison |
-| No creature or object writer bypasses `MeshStore` or leaves its baseline stale              | Audit list from D1.2      |
+| Criterion                                                                                   | Verification               |
+| ------------------------------------------------------------------------------------------- | -------------------------- |
+| All workspace quality gates pass with zero warnings                                         | Gate commands              |
+| Load then save of `data/test_campaign` copied to a temporary directory changes no mesh file | Automated byte comparison  |
+| No creature or object writer bypasses `MeshStore` or leaves its baseline stale              | Audit list from D1.2       |
+| All 26 editors are reachable at the minimum window size (800 × 600)                         | Automated egui layout test |
 
 ### Phase 2: Feature Implementation - Shared Mesh Editor Panel
 

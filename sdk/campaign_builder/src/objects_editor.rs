@@ -39,23 +39,22 @@
 //! `EditorRegistry::objects_editor_state` and the data it renders lives at
 //! `CampaignData::objects: Vec<ObjectEntry>` (both in `editor_state.rs`); this
 //! module never owns that `Vec` itself — [`ObjectsEditorState::show`] only
-//! ever receives `&mut Vec<ObjectEntry>` from the caller. Loading and saving
-//! `data/object_mesh_registry.ron` happens via `CampaignBuilderApp::load_objects`
-//! and `save_objects` in `campaign_io.rs`, wired into the same campaign
-//! new/open/save lifecycle as every other data type. `lib.rs`'s
-//! `EditorTab::Objects` arm is the sole caller of `show()`; when the OBJ
-//! Importer reports an `ObjectMesh` export, that same handler calls
-//! `load_objects()` again and switches to `EditorTab::Objects`, so a freshly
-//! imported mesh shows up here immediately, with no save-and-reopen cycle.
+//! ever receives `&mut Vec<ObjectEntry>` from the caller. All disk access goes
+//! through the [`MeshStore`] held in [`ObjectsEditorState::store`], so external
+//! file changes are never overwritten by stale entries. `campaign_io.rs` wires
+//! `load_objects` and `save_objects` into the campaign new/open/save lifecycle.
+//! `lib.rs`'s `EditorTab::Objects` arm is the sole caller of `show()`; when the
+//! OBJ Importer reports an `ObjectMesh` export, that handler calls
+//! `refresh_objects()` and switches to `EditorTab::Objects`, so a freshly
+//! imported mesh shows up here immediately without discarding unsaved edits.
 
 use crate::editor_context::EditorContext;
-use crate::objects_sync::reconcile_with_disk;
+use crate::mesh_store::{MeshEntry, MeshKind, MeshStore, MeshStoreError, SaveReport};
 use crate::ui_helpers::{
     show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
     ToolbarAction, TwoColumnLayout,
 };
 use antares::domain::visual::{CreatureDefinition, MaterialDefinition};
-use antares::domain::world::object_mesh::ObjectMeshRegistryFile;
 use eframe::egui;
 use std::path::Path;
 
@@ -82,7 +81,7 @@ enum ObjectsEditorMode {
     Edit,
 }
 
-/// One row in the Objects registry — a numeric ID and display name paired with
+/// One row in the Objects registry: a numeric ID and display name paired with
 /// the [`CreatureDefinition`] loaded from `file_path`.
 ///
 /// # Examples
@@ -100,17 +99,7 @@ enum ObjectsEditorMode {
 /// assert_eq!(entry.id, 12002);
 /// assert_eq!(entry.name, "Barred Passage");
 /// ```
-#[derive(Debug, Clone, PartialEq)]
-pub struct ObjectEntry {
-    /// Numeric registry ID matching `ObjectMeshEntry::id` (e.g. `12002`).
-    pub id: u32,
-    /// Human-readable display name from the registry entry (e.g. `"Barred Passage"`).
-    pub name: String,
-    /// Path to the `CreatureDefinition` RON file, relative to the campaign root.
-    pub file_path: String,
-    /// The mesh definition loaded from (or about to be saved to) `file_path`.
-    pub definition: CreatureDefinition,
-}
+pub type ObjectEntry = MeshEntry;
 
 /// View state for the Objects editor tab.
 ///
@@ -123,7 +112,7 @@ pub struct ObjectEntry {
 /// assert!(state.search_query.is_empty());
 /// assert!(state.needs_initial_load);
 /// ```
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ObjectsEditorState {
     /// Search text used to filter entries by key or resolved name.
     pub search_query: String,
@@ -140,10 +129,9 @@ pub struct ObjectsEditorState {
     /// file-not-found — never retried every frame). See `sdk/AGENTS.md`
     /// Rule 13.
     pub needs_initial_load: bool,
-    /// Entries as last read from or written to disk. Used by
-    /// [`reconcile_with_disk`](crate::objects_sync::reconcile_with_disk) to
-    /// tell Builder edits apart from external file changes.
-    pub disk_baseline: Vec<ObjectEntry>,
+    /// Loads and saves object meshes, tracking what is on disk so external
+    /// changes are never overwritten by stale entries.
+    pub store: MeshStore,
 
     // Edit mode fields.
     mode: ObjectsEditorMode,
@@ -162,6 +150,24 @@ pub struct ObjectsEditorState {
     /// Set when a rename collides with an existing key; rendered inline above
     /// the action row instead of saving.
     key_error: Option<String>,
+}
+
+impl Default for ObjectsEditorState {
+    fn default() -> Self {
+        Self {
+            search_query: String::new(),
+            selected: None,
+            requested_signal: None,
+            needs_initial_load: false,
+            store: MeshStore::new(MeshKind::Object),
+            mode: ObjectsEditorMode::default(),
+            edit_index: None,
+            name_buffer: String::new(),
+            edit_buffer: None,
+            color_tint_enabled: false,
+            key_error: None,
+        }
+    }
 }
 
 impl ObjectsEditorState {
@@ -210,8 +216,9 @@ impl ObjectsEditorState {
     ) {
         if self.needs_initial_load {
             if let Some(dir) = ctx.campaign_dir {
-                *entries = load_object_entries_from_registry(dir);
-                self.disk_baseline = entries.clone();
+                if let Err(error) = self.reload_entries(dir, entries) {
+                    *ctx.status_message = format!("Failed to load objects: {error}");
+                }
             }
             self.needs_initial_load = false;
         }
@@ -229,10 +236,11 @@ impl ObjectsEditorState {
             }
             ToolbarAction::Reload => {
                 if let Some(dir) = ctx.campaign_dir {
-                    *entries = load_object_entries_from_registry(dir);
-                    self.disk_baseline = entries.clone();
+                    *ctx.status_message = match self.reload_entries(dir, entries) {
+                        Ok(()) => format!("Reloaded {} objects", entries.len()),
+                        Err(error) => format!("Failed to reload objects: {error}"),
+                    };
                     self.reset_selection();
-                    *ctx.status_message = format!("Reloaded {} objects", entries.len());
                 }
             }
             ToolbarAction::Save => {
@@ -277,7 +285,7 @@ impl ObjectsEditorState {
         self.color_tint_enabled = false;
         self.key_error = None;
         self.needs_initial_load = true;
-        self.disk_baseline.clear();
+        self.store.clear();
     }
 
     /// Reset transient selection/edit state without touching
@@ -398,8 +406,13 @@ impl ObjectsEditorState {
             // starts from (and later saves) a stale definition.
             let id = entries.get(idx).map(|e| e.id);
             if let Some(dir) = campaign_dir {
-                if reconcile_with_disk(dir, entries, &self.disk_baseline) {
-                    self.disk_baseline = load_object_entries_from_registry(dir);
+                match self.store.refresh(dir, entries) {
+                    Ok(report) => {
+                        if let Some(message) = report_message(&report) {
+                            *ctx.status_message = message;
+                        }
+                    }
+                    Err(error) => *ctx.status_message = error.to_string(),
                 }
             }
             if let Some(idx) = entries.iter().position(|e| Some(e.id) == id) {
@@ -430,7 +443,8 @@ impl ObjectsEditorState {
                 new_entry.id = next_object_id(entries);
                 new_entry.name = format!("{} (Copy)", new_entry.name);
                 new_entry.definition.name = format!("{} (Copy)", new_entry.definition.name);
-                new_entry.file_path = derive_copy_file_path(&entries[idx].file_path, entries);
+                // The store allocates an unused path when the copy is saved.
+                new_entry.file_path = String::new();
                 let new_idx = entries.len();
                 entries.push(new_entry);
                 self.selected = Some(new_idx);
@@ -443,6 +457,31 @@ impl ObjectsEditorState {
     // =========================================================================
     // Edit view
     // =========================================================================
+
+    /// Replaces `entries` with the contents of the campaign on disk.
+    fn reload_entries(
+        &mut self,
+        campaign_dir: &Path,
+        entries: &mut Vec<ObjectEntry>,
+    ) -> Result<(), MeshStoreError> {
+        let (loaded, _) = self.store.load(campaign_dir)?;
+        *entries = loaded;
+        Ok(())
+    }
+
+    /// Writes the entry `id` immediately. Returns a message for the status bar
+    /// when something needs the user's attention.
+    fn save_one(
+        &mut self,
+        campaign_dir: &Path,
+        entries: &mut Vec<ObjectEntry>,
+        id: u32,
+    ) -> Option<String> {
+        match self.store.save_entry(campaign_dir, entries, id) {
+            Ok(report) => report_message(&report),
+            Err(error) => Some(format!("Object not saved: {error}")),
+        }
+    }
 
     fn enter_edit(&mut self, idx: usize, entries: &[ObjectEntry]) {
         if idx >= entries.len() {
@@ -491,7 +530,7 @@ impl ObjectsEditorState {
     fn show_edit(
         &mut self,
         ui: &mut egui::Ui,
-        entries: &mut [ObjectEntry],
+        entries: &mut Vec<ObjectEntry>,
         ctx: &mut EditorContext<'_>,
     ) {
         let campaign_dir = ctx.campaign_dir.map(|p| p.as_path());
@@ -677,21 +716,14 @@ impl ObjectsEditorState {
                 ui.ctx().request_repaint();
             }
             if ui.button("💾 Save").clicked() {
-                let idx_before = self.edit_index;
-                let entry_id = idx_before.and_then(|i| entries.get(i)).map(|e| e.id);
-                let file_path = idx_before
-                    .and_then(|i| entries.get(i))
-                    .map(|e| e.file_path.clone());
+                let entry_id = self.edit_index.and_then(|i| entries.get(i)).map(|e| e.id);
 
                 if self.apply_edit(entries) {
                     *ctx.unsaved_changes = true;
-                    if let (Some(dir), Some(idx), Some(path), Some(id)) =
-                        (campaign_dir, idx_before, &file_path, entry_id)
-                    {
-                        write_object_definition(dir, path, &entries[idx].definition);
-                        sync_object_mesh_registry_entry(dir, id, &entries[idx].name, path);
-                        self.disk_baseline.retain(|e| e.id != id);
-                        self.disk_baseline.push(entries[idx].clone());
+                    if let (Some(dir), Some(id)) = (campaign_dir, entry_id) {
+                        if let Some(message) = self.save_one(dir, entries, id) {
+                            *ctx.status_message = message;
+                        }
                     }
                     self.mode = ObjectsEditorMode::List;
                 }
@@ -804,99 +836,10 @@ fn next_object_id(entries: &[ObjectEntry]) -> u32 {
         .saturating_add(1)
 }
 
-/// Derives a unique campaign-relative file path for a duplicated object.
-///
-/// Strips the `.ron` suffix from `file_path`, appends `_copy` (or `_copy2`,
-/// `_copy3`, … incrementing until the candidate is not already used by any
-/// entry in `entries`), then re-appends `.ron`.
-fn derive_copy_file_path(file_path: &str, entries: &[ObjectEntry]) -> String {
-    let stem = file_path.strip_suffix(".ron").unwrap_or(file_path);
-    let mut candidate = format!("{stem}_copy.ron");
-    let mut n = 2u32;
-    while entries.iter().any(|e| e.file_path == candidate) {
-        candidate = format!("{stem}_copy{n}.ron");
-        n += 1;
-    }
-    candidate
-}
-
-pub(crate) fn load_object_entries_from_registry(campaign_dir: &Path) -> Vec<ObjectEntry> {
-    let registry_path = campaign_dir.join("data/object_mesh_registry.ron");
-    if !registry_path.exists() {
-        return Vec::new();
-    }
-    let Ok(registry) = ObjectMeshRegistryFile::load(&registry_path) else {
-        return Vec::new();
-    };
-
-    let mut entries = Vec::new();
-    for entry_ref in registry.entries {
-        let path = entry_ref.filepath.clone();
-        let asset_path = campaign_dir.join(&path);
-        let Ok(contents) = std::fs::read_to_string(&asset_path) else {
-            continue;
-        };
-        let Ok(definition) = ron::from_str::<CreatureDefinition>(&contents) else {
-            continue;
-        };
-        entries.push(ObjectEntry {
-            id: entry_ref.id,
-            name: entry_ref.name.clone(),
-            file_path: path,
-            definition,
-        });
-    }
-    entries
-}
-
-/// Writes `definition` back to `campaign_dir.join(file_path)`, creating
-/// parent directories if needed.
-///
-/// Errors are intentionally swallowed — a write failure here must never block
-/// the in-memory edit from applying or crash the editor, matching the
-/// established convention in `landscape_editor.rs`'s `save_mesh_scale`.
-// Directory-create and file-write failures are intentionally swallowed (see
-// doc comment); the discards must never block the in-memory edit or crash.
-#[allow(clippy::let_underscore_must_use)]
-fn write_object_definition(campaign_dir: &Path, file_path: &str, definition: &CreatureDefinition) {
-    let full_path = campaign_dir.join(file_path);
-    if let Some(parent) = full_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Ok(contents) = ron::ser::to_string_pretty(definition, ron::ser::PrettyConfig::new()) {
-        let _ = std::fs::write(&full_path, contents);
-    }
-}
-
-/// Renames (if the key changed) and/or upserts the registry entry for an
-/// edited Object so the on-disk registry reflects the new key/path
-/// immediately, without requiring a full "Save Campaign".
-///
-/// Errors are intentionally swallowed: `save_objects` (Phase 3) rewrites the
-/// registry wholesale from the in-memory `Vec<ObjectEntry>` on every campaign
-/// save, so a failure here is self-healing and must never block the in-memory
-/// edit or crash the editor.
-/// Sync a single object mesh registry entry after an in-place edit.
-///
-/// Writes `upsert(id, new_name, file_path)` into the registry file.
-/// Load/save failures are intentionally swallowed: `save_objects` rewrites
-/// the registry wholesale on every campaign save, so this is self-healing.
-fn sync_object_mesh_registry_entry(campaign_dir: &Path, id: u32, new_name: &str, file_path: &str) {
-    let registry_path = campaign_dir.join("data/object_mesh_registry.ron");
-    let mut registry = if registry_path.exists() {
-        match ObjectMeshRegistryFile::load(&registry_path) {
-            Ok(registry) => registry,
-            Err(_) => return,
-        }
-    } else {
-        ObjectMeshRegistryFile::default()
-    };
-
-    registry.upsert(id, new_name, file_path);
-    // Registry save failure is self-healing: `save_objects` rewrites the whole
-    // registry on the next campaign save, so this discard is intentional.
-    #[allow(clippy::let_underscore_must_use)]
-    let _ = registry.save(&registry_path);
+/// Status text for the conflicts and errors of a save, if there are any.
+fn report_message(report: &SaveReport) -> Option<String> {
+    let problems = report.problems();
+    (!problems.is_empty()).then(|| problems.join("; "))
 }
 
 #[cfg(test)]
@@ -1328,96 +1271,6 @@ mod tests {
         assert!(entries[0].definition.meshes[0].material.is_none());
     }
 
-    #[test]
-    fn test_load_object_entries_from_registry_missing_file_returns_empty() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        let entries = load_object_entries_from_registry(tmp.path());
-        assert!(entries.is_empty());
-    }
-
-    #[test]
-    fn test_load_object_entries_from_registry_skips_unreadable_entry_but_keeps_others() {
-        use std::io::Write;
-
-        let tmp = tempfile::TempDir::new().unwrap();
-        let asset_dir = tmp.path().join("assets/meshes/objects");
-        std::fs::create_dir_all(&asset_dir).unwrap();
-        std::fs::File::create(asset_dir.join("good.ron"))
-            .unwrap()
-            .write_all(
-                br#"(
-    id: 1,
-    name: "Good Entry",
-    meshes: [],
-    mesh_transforms: [],
-)"#,
-            )
-            .unwrap();
-
-        let mut registry = ObjectMeshRegistryFile::default();
-        registry.upsert(12001, "Good Entry", "assets/meshes/objects/good.ron");
-        registry.upsert(12002, "Bad Entry", "assets/meshes/objects/missing.ron");
-        std::fs::create_dir_all(tmp.path().join("data")).unwrap();
-        registry
-            .save(&tmp.path().join("data/object_mesh_registry.ron"))
-            .unwrap();
-
-        let entries = load_object_entries_from_registry(tmp.path());
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "Good Entry");
-        assert_eq!(entries[0].id, 12001);
-        assert_eq!(entries[0].definition.name, "Good Entry");
-    }
-
-    #[test]
-    fn test_write_and_sync_round_trip() {
-        let tmp = tempfile::TempDir::new().unwrap();
-        std::fs::create_dir_all(tmp.path().join("data")).unwrap();
-
-        let definition = CreatureDefinition {
-            id: 1,
-            name: "Renamed Chest".to_string(),
-            meshes: Vec::new(),
-            mesh_transforms: Vec::new(),
-            scale: 2.0,
-            color_tint: None,
-            glb_path: None,
-            glb_y_offset: 0.0,
-            glb_scene_index: 0,
-        };
-        write_object_definition(
-            tmp.path(),
-            "assets/meshes/objects/old_chest.ron",
-            &definition,
-        );
-        sync_object_mesh_registry_entry(
-            tmp.path(),
-            12001,
-            "new_chest",
-            "assets/meshes/objects/old_chest.ron",
-        );
-
-        let registry =
-            ObjectMeshRegistryFile::load(&tmp.path().join("data/object_mesh_registry.ron"))
-                .unwrap();
-        assert!(!registry.entries.iter().any(|e| e.name == "old_chest"));
-        assert_eq!(
-            registry
-                .entries
-                .iter()
-                .find(|e| e.name == "new_chest")
-                .map(|e| e.filepath.as_str()),
-            Some("assets/meshes/objects/old_chest.ron")
-        );
-
-        let written =
-            std::fs::read_to_string(tmp.path().join("assets/meshes/objects/old_chest.ron"))
-                .unwrap();
-        let parsed: CreatureDefinition = ron::from_str(&written).unwrap();
-        assert_eq!(parsed.name, "Renamed Chest");
-        assert_eq!(parsed.scale, 2.0);
-    }
-
     // =========================================================================
     // Duplicate helpers
     // =========================================================================
@@ -1443,37 +1296,6 @@ mod tests {
     }
 
     #[test]
-    fn test_derive_copy_file_path_basic() {
-        let path = derive_copy_file_path("assets/meshes/objects/old_chest.ron", &[]);
-        assert_eq!(path, "assets/meshes/objects/old_chest_copy.ron");
-    }
-
-    #[test]
-    fn test_derive_copy_file_path_avoids_collision() {
-        let existing = ObjectEntry {
-            file_path: "assets/meshes/objects/old_chest_copy.ron".to_string(),
-            ..object_entry("old_chest_copy", "Old Chest Copy")
-        };
-        let path = derive_copy_file_path("assets/meshes/objects/old_chest.ron", &[existing]);
-        assert_eq!(path, "assets/meshes/objects/old_chest_copy2.ron");
-    }
-
-    #[test]
-    fn test_derive_copy_file_path_avoids_multiple_collisions() {
-        let existing1 = ObjectEntry {
-            file_path: "assets/meshes/objects/chest_copy.ron".to_string(),
-            ..object_entry("chest_copy", "Chest Copy")
-        };
-        let existing2 = ObjectEntry {
-            file_path: "assets/meshes/objects/chest_copy2.ron".to_string(),
-            ..object_entry("chest_copy2", "Chest Copy 2")
-        };
-        let path =
-            derive_copy_file_path("assets/meshes/objects/chest.ron", &[existing1, existing2]);
-        assert_eq!(path, "assets/meshes/objects/chest_copy3.ron");
-    }
-
-    #[test]
     fn test_duplicate_entry_clones_definition_with_new_id_and_copy_suffix() {
         let mut base = object_entry("old_chest", "Old Treasure Chest");
         base.id = 12001;
@@ -1486,17 +1308,14 @@ mod tests {
         new_entry.id = next_object_id(&entries);
         new_entry.name = format!("{} (Copy)", new_entry.name);
         new_entry.definition.name = format!("{} (Copy)", new_entry.definition.name);
-        new_entry.file_path = derive_copy_file_path(&entries[idx].file_path, &entries);
+        new_entry.file_path = String::new();
         entries.push(new_entry);
 
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[1].id, 12002);
         assert_eq!(entries[1].name, "old_chest (Copy)");
         assert_eq!(entries[1].definition.name, "Old Treasure Chest (Copy)");
-        assert_eq!(
-            entries[1].file_path,
-            "assets/meshes/objects/old_chest_copy.ron"
-        );
+        assert!(entries[1].file_path.is_empty(), "path allocated on save");
         // Scale (and all other definition fields) are preserved in the copy.
         assert_eq!(entries[1].definition.scale, 2.5);
         // Original is unchanged.
@@ -1518,12 +1337,49 @@ mod tests {
         new_entry.id = next_object_id(&entries);
         new_entry.name = format!("{} (Copy)", new_entry.name);
         new_entry.definition.name = format!("{} (Copy)", new_entry.definition.name);
-        new_entry.file_path = derive_copy_file_path(&entries[idx].file_path, &entries);
+        new_entry.file_path = String::new();
         entries.push(new_entry);
 
         assert_eq!(entries[0].id, orig_id);
         assert_eq!(entries[0].file_path, orig_path);
         assert_ne!(entries[1].id, orig_id);
         assert_ne!(entries[1].file_path, orig_path);
+    }
+
+    #[test]
+    fn test_save_one_writes_the_edited_object_and_keeps_external_changes() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let entry = |id: u32, name: &str| ObjectEntry {
+            id,
+            definition: CreatureDefinition {
+                id,
+                ..CreatureDefinition::default()
+            },
+            ..object_entry(name, name)
+        };
+        let mut state = ObjectsEditorState::new();
+        let mut entries = vec![entry(1, "chest"), entry(2, "door")];
+        state.store.save(tmp.path(), &mut entries).unwrap();
+
+        // Another tool rescales the door after the Builder loaded it.
+        let mut other = ObjectsEditorState::new();
+        let mut theirs = Vec::new();
+        other.reload_entries(tmp.path(), &mut theirs).unwrap();
+        theirs[1].definition.scale = 0.5;
+        other.store.save(tmp.path(), &mut theirs).unwrap();
+
+        entries[0].definition.scale = 2.0;
+        assert_eq!(state.save_one(tmp.path(), &mut entries, 1), None);
+
+        let mut saved = Vec::new();
+        other.reload_entries(tmp.path(), &mut saved).unwrap();
+        assert_eq!(saved[0].definition.scale, 2.0);
+        assert_eq!(saved[1].definition.scale, 0.5);
+    }
+
+    #[test]
+    fn test_default_state_manages_object_meshes() {
+        assert_eq!(ObjectsEditorState::default().store.kind(), MeshKind::Object);
+        assert_eq!(ObjectsEditorState::new().store.kind(), MeshKind::Object);
     }
 }

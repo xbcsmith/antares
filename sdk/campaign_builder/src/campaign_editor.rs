@@ -425,6 +425,8 @@ impl CampaignMetadataEditorState {
     ///     skill_training_fee_base: None,
     ///     skill_training_fee_multiplier: None,
     ///     skill_training_max_rank: None,
+    ///     combat_switch: None,
+    ///     suppress_flag: None,
     /// };
     /// let npcs = [npc];
     /// let filtered = state.visible_innkeepers(&npcs);

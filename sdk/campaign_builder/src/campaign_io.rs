@@ -11,7 +11,7 @@
 
 use super::*;
 
-use antares::domain::world::object_mesh::ObjectMeshRegistryFile;
+use crate::mesh_store::{MeshStoreError, SaveReport};
 
 /// Errors produced by campaign I/O operations (save/write to the filesystem).
 #[derive(Debug, thiserror::Error)]
@@ -1928,6 +1928,10 @@ impl CampaignBuilderApp {
             self.campaign_data.landscape_definitions = defs;
             self.editor_registry.landscape_editor_state =
                 landscape_editor::LandscapeEditorState::new();
+            self.editor_registry
+                .landscape_editor_state
+                .needs_initial_load = false;
+            self.editor_registry.landscape_editor_state.loaded_from_file = true;
             self.logger.info(
                 category::FILE_IO,
                 &format!("Loaded {} landscape definitions", count),
@@ -2199,134 +2203,157 @@ impl CampaignBuilderApp {
     /// Load creatures from RON file
     pub fn load_creatures(&mut self) {
         let creatures_file = self.campaign.creatures_file.clone();
-        if let Some(ref dir) = self.campaign_dir {
-            let creatures_path = dir.join(&creatures_file);
-            if creatures_path.exists() {
-                match fs::read_to_string(&creatures_path) {
-                    Ok(contents) => {
-                        // Step 1: Parse registry file as Vec<CreatureReference>
-                        match ron::from_str::<Vec<CreatureReference>>(&contents) {
-                            Ok(references) => {
-                                // Step 2: Load full definitions for each reference.
-                                // Entries whose asset file is missing or fails to parse
-                                // are skipped with a warning rather than aborting the
-                                // whole load — one bad reference must not prevent the
-                                // rest from loading.
-                                let mut creatures = Vec::new();
-                                let mut skip_count = 0usize;
-
-                                for reference in references {
-                                    let creature_path = dir.join(&reference.filepath);
-
-                                    match fs::read_to_string(&creature_path) {
-                                        Ok(creature_contents) => {
-                                            match ron::from_str::<
-                                                antares::domain::visual::CreatureDefinition,
-                                            >(
-                                                &creature_contents
-                                            ) {
-                                                Ok(mut creature) => {
-                                                    // Registry metadata is authoritative in
-                                                    // registry-driven loads so one asset file can
-                                                    // back multiple creature IDs.
-                                                    creature.id = reference.id;
-                                                    creature.name = reference.name.clone();
-                                                    creatures.push(creature);
-                                                }
-                                                Err(e) => {
-                                                    skip_count += 1;
-                                                    self.logger.warn(
-                                                        category::FILE_IO,
-                                                        &format!(
-                                                            "Skipping creature '{}': parse error: {}",
-                                                            reference.name, e
-                                                        ),
-                                                    );
-                                                }
-                                            }
-                                        }
-                                        Err(e) => {
-                                            skip_count += 1;
-                                            self.logger.warn(
-                                                category::FILE_IO,
-                                                &format!(
-                                                    "Skipping creature '{}': file not found: {}",
-                                                    reference.name, e
-                                                ),
-                                            );
-                                        }
-                                    }
-                                }
-
-                                // Always update creatures even if some entries were
-                                // skipped — a partial load is better than no load.
-                                let count = creatures.len();
-                                self.campaign_data.creatures = creatures;
-                                self.editor_registry.creatures_editor_state.loaded_from_file = true;
-
-                                if let Some(ref mut manager) = self.asset_manager {
-                                    manager.mark_data_file_loaded(&creatures_file, count);
-                                }
-
-                                if skip_count == 0 {
-                                    self.ui_state.status_message =
-                                        format!("Loaded {} creatures", count);
-                                } else {
-                                    self.ui_state.status_message = format!(
-                                        "Loaded {} creatures ({} skipped — see log)",
-                                        count, skip_count
-                                    );
-                                    self.logger.warn(
-                                        category::FILE_IO,
-                                        &format!(
-                                            "Loaded {} creatures, skipped {} due to errors",
-                                            count, skip_count
-                                        ),
-                                    );
-                                }
-                            }
-                            Err(e) => {
-                                if let Some(ref mut manager) = self.asset_manager {
-                                    manager.mark_data_file_error(&creatures_file, &e.to_string());
-                                }
-                                self.ui_state.status_message =
-                                    format!("Failed to parse creatures registry: {}", e);
-                                self.logger.error(
-                                    category::FILE_IO,
-                                    &format!(
-                                        "Failed to parse creatures registry {:?}: {}",
-                                        creatures_path, e
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(ref mut manager) = self.asset_manager {
-                            manager.mark_data_file_error(&creatures_file, &e.to_string());
-                        }
-                        self.ui_state.status_message =
-                            format!("Failed to read creatures registry: {}", e);
-                        self.logger.error(
-                            category::FILE_IO,
-                            &format!(
-                                "Failed to read creatures registry {:?}: {}",
-                                creatures_path, e
-                            ),
-                        );
-                    }
-                }
-            } else {
-                self.logger.debug(
-                    category::FILE_IO,
-                    &format!("Creatures file does not exist: {:?}", creatures_path),
-                );
-            }
-        } else {
+        let Some(dir) = self.campaign_dir.clone() else {
             self.logger.warn(
                 category::FILE_IO,
                 "No campaign directory set when trying to load creatures",
             );
+            return;
+        };
+        let creatures_path = dir.join(&creatures_file);
+        let store = &mut self.editor_registry.creatures_editor_state.mesh_store;
+        store.set_registry_path(&creatures_file);
+        if !creatures_path.exists() {
+            self.logger.debug(
+                category::FILE_IO,
+                &format!("Creatures file does not exist: {:?}", creatures_path),
+            );
+            return;
+        }
+
+        match store.load(&dir) {
+            Ok((entries, report)) => {
+                for warning in &report.warnings {
+                    self.logger.warn(category::FILE_IO, warning);
+                }
+                // Partial loads are kept: skipped entries stay registered on
+                // disk and must not stop the rest from loading.
+                self.campaign_data.creatures = entries.into_iter().map(|e| e.definition).collect();
+                self.editor_registry.creatures_editor_state.loaded_from_file = true;
+
+                let count = self.campaign_data.creatures.len();
+                if let Some(ref mut manager) = self.asset_manager {
+                    manager.mark_data_file_loaded(&creatures_file, count);
+                }
+                self.ui_state.status_message = if report.warnings.is_empty() {
+                    format!("Loaded {} creatures", count)
+                } else {
+                    format!(
+                        "Loaded {} creatures ({} skipped — see log)",
+                        count,
+                        report.warnings.len()
+                    )
+                };
+            }
+            Err(e) => {
+                if let Some(ref mut manager) = self.asset_manager {
+                    manager.mark_data_file_error(&creatures_file, &e.to_string());
+                }
+                self.ui_state.status_message = format!("Failed to parse creatures registry: {}", e);
+                self.logger.error(
+                    category::FILE_IO,
+                    &format!(
+                        "Failed to parse creatures registry {:?}: {}",
+                        creatures_path, e
+                    ),
+                );
+            }
+        }
+    }
+
+    /// Adopts creature changes made on disk, for example by the importer,
+    /// without discarding unsaved Builder edits.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// use campaign_builder::CampaignBuilderApp;
+    ///
+    /// let mut app = CampaignBuilderApp::default();
+    /// app.refresh_creatures();
+    /// ```
+    pub fn refresh_creatures(&mut self) {
+        let Some(dir) = self.campaign_dir.clone() else {
+            return;
+        };
+        let store = &mut self.editor_registry.creatures_editor_state.mesh_store;
+        store.set_registry_path(&self.campaign.creatures_file);
+        let mut entries = store.entries_for(&self.campaign_data.creatures);
+        match store.refresh(&dir, &mut entries) {
+            Ok(report) => {
+                self.campaign_data.creatures = entries.into_iter().map(|e| e.definition).collect();
+                if dir.join(&self.campaign.creatures_file).exists() {
+                    self.editor_registry.creatures_editor_state.loaded_from_file = true;
+                }
+                self.report_mesh_refresh("Creatures", &report);
+            }
+            Err(e) => self.report_mesh_refresh_error("Creatures", &e),
+        }
+    }
+
+    /// Adopts object mesh changes made on disk, for example by the importer,
+    /// without discarding unsaved Builder edits.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// use campaign_builder::CampaignBuilderApp;
+    ///
+    /// let mut app = CampaignBuilderApp::default();
+    /// app.refresh_objects();
+    /// ```
+    pub fn refresh_objects(&mut self) {
+        let Some(dir) = self.campaign_dir.clone() else {
+            return;
+        };
+        let state = &mut self.editor_registry.objects_editor_state;
+        match state.store.refresh(&dir, &mut self.campaign_data.objects) {
+            Ok(report) => {
+                state.needs_initial_load = false;
+                state.reset_selection();
+                self.report_mesh_refresh("Objects", &report);
+            }
+            Err(e) => self.report_mesh_refresh_error("Objects", &e),
+        }
+    }
+
+    fn report_mesh_refresh(&mut self, label: &str, report: &SaveReport) {
+        let conflicts = report.conflict_messages();
+        for conflict in &conflicts {
+            self.logger
+                .warn(category::FILE_IO, &format!("{label}: {conflict}"));
+        }
+        if !conflicts.is_empty() {
+            self.ui_state.status_message = format!("{label}: {}", conflicts.join("; "));
+        }
+    }
+
+    fn report_mesh_refresh_error(&mut self, label: &str, error: &MeshStoreError) {
+        let message = format!("{label}: {error}");
+        self.logger.error(category::FILE_IO, &message);
+        self.ui_state.status_message = message;
+    }
+
+    /// Logs the outcome of a mesh save. Conflicts are returned as warnings for
+    /// the caller to show; anything left unwritten is an error.
+    fn report_mesh_save(
+        &mut self,
+        label: &str,
+        report: &SaveReport,
+    ) -> Result<Vec<String>, CampaignIoError> {
+        for path in &report.written {
+            self.logger
+                .debug(category::FILE_IO, &format!("{label}: wrote {path}"));
+        }
+        let problems = report.problems();
+        for problem in &problems {
+            self.logger
+                .warn(category::FILE_IO, &format!("{label}: {problem}"));
+        }
+        if report.errors.is_empty() {
+            Ok(problems)
+        } else {
+            Err(CampaignIoError::WriteFileFailed(problems.join("; ")))
         }
     }
 
@@ -2356,72 +2383,33 @@ impl CampaignBuilderApp {
     /// app.load_objects();
     /// ```
     pub fn load_objects(&mut self) {
-        if let Some(dir) = &self.campaign_dir {
-            let registry_path = dir.join("data/object_mesh_registry.ron");
+        if let Some(dir) = self.campaign_dir.clone() {
+            let state = &mut self.editor_registry.objects_editor_state;
+            let registry_path = dir.join(state.store.registry_path());
             if registry_path.exists() {
-                match ObjectMeshRegistryFile::load(&registry_path) {
-                    Ok(registry) => {
-                        let mut entries = Vec::new();
-                        for entry in registry.entries {
-                            let path = entry.filepath.clone();
-                            let asset_path = dir.join(&path);
-                            match fs::read_to_string(&asset_path) {
-                                Ok(contents) => {
-                                    match ron::from_str::<antares::domain::visual::CreatureDefinition>(
-                                        &contents,
-                                    ) {
-                                        Ok(definition) => {
-                                            entries.push(objects_editor::ObjectEntry {
-                                                id: entry.id,
-                                                name: entry.name.clone(),
-                                                file_path: path,
-                                                definition,
-                                            });
-                                        }
-                                        Err(e) => {
-                                            self.logger.warn(
-                                                category::FILE_IO,
-                                                &format!("Skipping object '{}': {}", entry.name, e),
-                                            );
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    self.logger.warn(
-                                        category::FILE_IO,
-                                        &format!("Skipping object '{}': {}", entry.name, e),
-                                    );
-                                }
-                            }
+                match state.store.load(&dir) {
+                    Ok((entries, report)) => {
+                        // Clear the lazy-load flag so show() does not re-read
+                        // the file redundantly on the first tab render.
+                        state.needs_initial_load = false;
+                        for warning in &report.warnings {
+                            self.logger.warn(category::FILE_IO, warning);
                         }
-                        self.editor_registry.objects_editor_state.disk_baseline = entries.clone();
                         self.campaign_data.objects = entries;
                         self.logger.info(
                             category::FILE_IO,
                             &format!("Loaded {} object(s)", self.campaign_data.objects.len()),
                         );
-                        // Clear the lazy-load flag so show() does not re-read
-                        // the file redundantly on the first tab render.
-                        self.editor_registry.objects_editor_state.needs_initial_load = false;
                     }
                     Err(e) => {
-                        self.logger.warn(
-                            category::FILE_IO,
-                            &format!("Failed to parse object mesh registry: {}", e),
-                        );
+                        state.store.clear();
                         self.campaign_data.objects.clear();
-                        self.editor_registry
-                            .objects_editor_state
-                            .disk_baseline
-                            .clear();
+                        self.logger.warn(category::FILE_IO, &e.to_string());
                     }
                 }
             } else {
+                state.store.clear();
                 self.campaign_data.objects.clear();
-                self.editor_registry
-                    .objects_editor_state
-                    .disk_baseline
-                    .clear();
                 self.logger.debug(
                     category::FILE_IO,
                     &format!(
@@ -2436,19 +2424,16 @@ impl CampaignBuilderApp {
 
     /// Save unified objects to the campaign object mesh registry.
     ///
-    /// External file changes are merged in first (see
-    /// [`reconcile_with_disk`](crate::objects_sync::reconcile_with_disk)), so
-    /// only entries edited in the Builder overwrite what is on disk.
+    /// Saves through [`MeshStore`](crate::mesh_store::MeshStore): external file
+    /// changes are merged in and only changed files are written.
     ///
-    /// Writes each [`objects_editor::ObjectEntry::definition`] back to its
-    /// `file_path`, then rewrites `data/object_mesh_registry.ron` wholesale
-    /// from the current `Vec<ObjectEntry>` ids, names, and paths.
+    /// Returns warnings about entries changed both here and on disk.
     ///
     /// # Errors
     ///
     /// Returns [`CampaignIoError::NoCampaignDir`] if no campaign directory is
-    /// set, or another [`CampaignIoError`] variant if an asset or the
-    /// registry file cannot be written.
+    /// set, or [`CampaignIoError::WriteFileFailed`] if anything could not be
+    /// written.
     ///
     /// # Examples
     ///
@@ -2459,135 +2444,67 @@ impl CampaignBuilderApp {
     /// app.save_objects()?;
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
-    pub fn save_objects(&mut self) -> Result<(), CampaignIoError> {
+    pub fn save_objects(&mut self) -> Result<Vec<String>, CampaignIoError> {
         let dir = self
             .campaign_dir
             .clone()
             .ok_or(CampaignIoError::NoCampaignDir)?;
 
-        if crate::objects_sync::reconcile_with_disk(
-            &dir,
-            &mut self.campaign_data.objects,
-            &self.editor_registry.objects_editor_state.disk_baseline,
-        ) {
-            self.editor_registry.objects_editor_state.reset_selection();
-            self.logger.info(
-                category::FILE_IO,
-                "Kept object changes made on disk since the campaign was loaded",
-            );
+        let state = &mut self.editor_registry.objects_editor_state;
+        let report = state
+            .store
+            .save(&dir, &mut self.campaign_data.objects)
+            .map_err(|e| CampaignIoError::WriteFileFailed(e.to_string()))?;
+        if !report.adopted.is_empty() {
+            state.reset_selection();
         }
-
-        let mut registry = ObjectMeshRegistryFile::default();
-        for entry in &self.campaign_data.objects {
-            let full_path = dir.join(&entry.file_path);
-            write_ron_to_path(&full_path, &entry.definition, "object")?;
-            registry.upsert(entry.id, &entry.name, &entry.file_path);
-        }
-
-        let registry_path = dir.join("data/object_mesh_registry.ron");
-        registry
-            .save(&registry_path)
-            .map_err(|e| CampaignIoError::WriteFileFailed(format!("object registry: {}", e)))?;
-        self.editor_registry.objects_editor_state.disk_baseline =
-            self.campaign_data.objects.clone();
-
-        self.logger.info(
-            category::FILE_IO,
-            &format!("Saved {} object(s)", self.campaign_data.objects.len()),
-        );
-        Ok(())
+        self.report_mesh_save("Objects", &report)
     }
 
-    /// Save creatures to RON file
-    pub fn save_creatures(&mut self) -> Result<(), CampaignIoError> {
-        if let Some(ref dir) = self.campaign_dir {
-            // Step 1: Create registry entries from creatures
-            let references: Vec<CreatureReference> = self
-                .campaign_data
-                .creatures
-                .iter()
-                .map(|creature| {
-                    let filename = creature
-                        .name
-                        .to_lowercase()
-                        .replace(" ", "_")
-                        .replace("'", "")
-                        .replace("-", "_");
+    /// Save creatures to the creature registry and their asset files.
+    ///
+    /// Saves through [`MeshStore`](crate::mesh_store::MeshStore): registered
+    /// file paths are kept, external changes are merged in and only changed
+    /// files are written.
+    ///
+    /// Returns warnings about creatures changed both here and on disk.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CampaignIoError::NoCampaignDir`] if no campaign directory is
+    /// set, or [`CampaignIoError::WriteFileFailed`] if anything could not be
+    /// written.
+    ///
+    /// # Examples
+    ///
+    /// ```ignore
+    /// use campaign_builder::CampaignBuilderApp;
+    ///
+    /// let mut app = CampaignBuilderApp::default();
+    /// app.save_creatures()?;
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn save_creatures(&mut self) -> Result<Vec<String>, CampaignIoError> {
+        let dir = self
+            .campaign_dir
+            .clone()
+            .ok_or(CampaignIoError::NoCampaignDir)?;
 
-                    CreatureReference {
-                        id: creature.id,
-                        name: creature.name.clone(),
-                        filepath: format!("assets/creatures/{}.ron", filename),
-                    }
-                })
-                .collect();
+        let store = &mut self.editor_registry.creatures_editor_state.mesh_store;
+        store.set_registry_path(&self.campaign.creatures_file);
+        let mut entries = store.entries_for(&self.campaign_data.creatures);
+        let report = store
+            .save(&dir, &mut entries)
+            .map_err(|e| CampaignIoError::WriteFileFailed(e.to_string()))?;
+        self.campaign_data.creatures = entries.into_iter().map(|e| e.definition).collect();
 
-            // Step 2: Save registry file (creatures.ron)
-            let creatures_path = dir.join(&self.campaign.creatures_file);
-            if let Some(parent) = creatures_path.parent() {
-                fs::create_dir_all(parent).map_err(|e| {
-                    CampaignIoError::CreateDirectoryFailed(format!("creatures: {}", e))
-                })?;
-            }
-
-            let registry_ron_config = ron::ser::PrettyConfig::new()
-                .struct_names(false)
-                .enumerate_arrays(false)
-                .separate_tuple_members(true)
-                .depth_limit(2);
-
-            let registry_contents = ron::ser::to_string_pretty(&references, registry_ron_config)
-                .map_err(|e| {
-                    CampaignIoError::SerializationFailed(format!("creatures registry: {}", e))
-                })?;
-
-            fs::write(&creatures_path, registry_contents).map_err(|e| {
-                CampaignIoError::WriteFileFailed(format!("creatures registry: {}", e))
-            })?;
-
-            // Step 3: Save individual creature files (assets/creatures/*.ron)
-            let creatures_dir = dir.join("assets/creatures");
-            fs::create_dir_all(&creatures_dir).map_err(|e| {
-                CampaignIoError::CreateDirectoryFailed(format!("creatures assets: {}", e))
-            })?;
-
-            let creature_ron_config = ron::ser::PrettyConfig::new()
-                .struct_names(false)
-                .enumerate_arrays(false)
-                .depth_limit(3);
-
-            for (reference, creature) in references.iter().zip(self.campaign_data.creatures.iter())
-            {
-                let creature_path = dir.join(&reference.filepath);
-
-                let creature_contents =
-                    ron::ser::to_string_pretty(creature, creature_ron_config.clone()).map_err(
-                        |e| {
-                            CampaignIoError::SerializationFailed(format!(
-                                "creature {}: {}",
-                                reference.name, e
-                            ))
-                        },
-                    )?;
-
-                fs::write(&creature_path, creature_contents).map_err(|e| {
-                    CampaignIoError::WriteFileFailed(format!(
-                        "creature file {}: {}",
-                        reference.filepath, e
-                    ))
-                })?;
-            }
-
-            self.ui_state.status_message = format!(
-                "Saved {} creatures (registry + {} individual files)",
-                self.campaign_data.creatures.len(),
-                self.campaign_data.creatures.len()
-            );
-            self.unsaved_changes = true;
-            Ok(())
-        } else {
-            Err(CampaignIoError::NoCampaignDir)
-        }
+        self.ui_state.status_message = format!(
+            "Saved {} creatures ({} file(s) written)",
+            self.campaign_data.creatures.len(),
+            report.written.len()
+        );
+        self.unsaved_changes = true;
+        self.report_mesh_save("Creatures", &report)
     }
 
     /// Load maps from the maps directory
@@ -3341,13 +3258,17 @@ impl CampaignBuilderApp {
         // an existing file with `[]` — same root cause as the stock-template
         // and levels wipe bugs.
         let should_save_creatures = self.editor_registry.creatures_editor_state.loaded_from_file
+            || !self.campaign_data.creatures.is_empty()
             || self
                 .editor_registry
                 .creatures_editor_state
                 .has_unsaved_changes();
         if should_save_creatures {
-            if let Err(e) = self.save_creatures() {
-                save_warnings.push(format!("Creatures: {}", e));
+            match self.save_creatures() {
+                Ok(notes) => {
+                    save_warnings.extend(notes.iter().map(|n| format!("Creatures: {}", n)))
+                }
+                Err(e) => save_warnings.push(format!("Creatures: {}", e)),
             }
         }
 
@@ -3436,8 +3357,14 @@ impl CampaignBuilderApp {
             }
         }
 
-        if let Err(e) = self.save_landscape() {
-            save_warnings.push(format!("Landscape: {}", e));
+        // Guard: an empty list that was never backed by a real file must not
+        // overwrite a landscape file that failed to load.
+        if self.editor_registry.landscape_editor_state.loaded_from_file
+            || !self.campaign_data.landscape_definitions.is_empty()
+        {
+            if let Err(e) = self.save_landscape() {
+                save_warnings.push(format!("Landscape: {}", e));
+            }
         }
 
         // Guard: only write terrain if it was successfully loaded from disk
@@ -3454,8 +3381,9 @@ impl CampaignBuilderApp {
             }
         }
 
-        if let Err(e) = self.save_objects() {
-            save_warnings.push(format!("Objects: {}", e));
+        match self.save_objects() {
+            Ok(notes) => save_warnings.extend(notes.iter().map(|n| format!("Objects: {}", n))),
+            Err(e) => save_warnings.push(format!("Objects: {}", e)),
         }
 
         if let Err(e) = self.save_quests() {
@@ -3631,6 +3559,10 @@ impl CampaignBuilderApp {
                     self.campaign_data.skills.clear();
                     self.load_skills();
                     self.load_monsters();
+                    // Never carry the previous campaign's creatures over.
+                    self.campaign_data.creatures.clear();
+                    self.editor_registry.creatures_editor_state =
+                        creatures_editor::CreaturesEditorState::new();
                     self.load_creatures();
                     self.load_classes_from_campaign();
                     self.load_races_from_campaign();
@@ -4120,6 +4052,7 @@ impl CampaignBuilderApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use antares::domain::world::object_mesh::ObjectMeshRegistryFile;
 
     #[test]
     fn validate_level_thresholds_reports_invalid_entries() {
@@ -4343,6 +4276,121 @@ mod tests {
         assert_eq!(builder.campaign_data.objects[0].definition.scale, 0.47);
     }
 
+    /// Copies a directory tree.
+    fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for item in std::fs::read_dir(from).unwrap() {
+            let item = item.unwrap();
+            let target = to.join(item.file_name());
+            if item.file_type().unwrap().is_dir() {
+                copy_tree(&item.path(), &target);
+            } else {
+                std::fs::copy(item.path(), target).unwrap();
+            }
+        }
+    }
+
+    /// Reads every mesh definition file and mesh registry of a campaign.
+    fn mesh_files(
+        root: &std::path::Path,
+    ) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
+        let mut pending = vec![root.join("assets"), root.join("data")];
+        let mut files = std::collections::BTreeMap::new();
+        while let Some(dir) = pending.pop() {
+            for item in std::fs::read_dir(dir).unwrap() {
+                let path = item.unwrap().path();
+                let name = path.to_string_lossy().into_owned();
+                if path.is_dir() {
+                    pending.push(path);
+                } else if name.ends_with(".ron")
+                    && (name.contains("/assets/")
+                        || name.ends_with("creatures.ron")
+                        || name.ends_with("mesh_registry.ron"))
+                {
+                    files.insert(path.clone(), std::fs::read(path).unwrap());
+                }
+            }
+        }
+        files
+    }
+
+    fn builder_for(dir: &std::path::Path) -> CampaignBuilderApp {
+        CampaignBuilderApp {
+            campaign_dir: Some(dir.to_path_buf()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_load_then_save_of_test_campaign_changes_no_mesh_file() {
+        let fixture =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/test_campaign");
+        let tmp = tempfile::tempdir().unwrap();
+        copy_tree(&fixture, tmp.path());
+        let before = mesh_files(tmp.path());
+        let mut app = builder_for(tmp.path());
+        app.load_creatures();
+        app.load_objects();
+        assert!(!app.campaign_data.creatures.is_empty());
+        assert!(!app.campaign_data.objects.is_empty());
+
+        app.save_creatures().unwrap();
+        app.save_objects().unwrap();
+
+        let after = mesh_files(tmp.path());
+        let changed: Vec<_> = before
+            .keys()
+            .chain(after.keys())
+            .filter(|path| before.get(*path) != after.get(*path))
+            .collect();
+        assert!(changed.is_empty(), "changed: {changed:?}");
+    }
+
+    #[test]
+    fn test_refresh_creatures_adopts_import_and_keeps_unsaved_edit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let creature = |id: u32, name: &str| antares::domain::visual::CreatureDefinition {
+            id,
+            name: name.to_string(),
+            ..Default::default()
+        };
+        let mut app = builder_for(tmp.path());
+        app.campaign_data.creatures = vec![creature(1, "Wolf")];
+        app.save_creatures().unwrap();
+        app.campaign_data.creatures[0].scale = 2.0;
+
+        // The importer registers another creature behind the Builder's back.
+        crate::creature_assets::CreatureAssetManager::new(tmp.path().to_path_buf())
+            .save_creature(&creature(2, "Bear"))
+            .unwrap();
+        app.refresh_creatures();
+
+        assert_eq!(app.campaign_data.creatures.len(), 2);
+        assert_eq!(app.campaign_data.creatures[0].scale, 2.0);
+        app.save_creatures().unwrap();
+        app.load_creatures();
+        assert_eq!(app.campaign_data.creatures.len(), 2);
+        assert_eq!(app.campaign_data.creatures[0].scale, 2.0);
+    }
+
+    #[test]
+    fn test_save_creatures_reports_unwritable_shared_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut app = builder_for(tmp.path());
+        app.campaign_data.creatures = vec![antares::domain::visual::CreatureDefinition {
+            id: 1,
+            name: "Wolf".to_string(),
+            ..Default::default()
+        }];
+        app.save_creatures().unwrap();
+        std::fs::write(tmp.path().join("assets/creatures/wolf.ron"), "( broken").unwrap();
+        app.campaign_data.creatures[0].scale = 2.0;
+
+        let error = app.save_creatures().unwrap_err().to_string();
+
+        assert!(error.contains("assets/creatures/wolf.ron"), "{error}");
+    }
+
     #[test]
     fn test_load_objects_success_sets_needs_initial_load_false() {
         let tmp = tempfile::tempdir().unwrap();
@@ -4444,7 +4492,7 @@ mod tests {
 
         assert!(app.campaign_data.objects.is_empty());
 
-        app.load_objects();
+        app.refresh_objects();
 
         assert_eq!(app.campaign_data.objects.len(), 1);
         assert_eq!(app.campaign_data.objects[0].name, "NewChest");

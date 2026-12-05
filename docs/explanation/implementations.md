@@ -1308,3 +1308,122 @@ Builder data types still save their in-memory copy.
 Reapplied the tutorial object scales: ironbound, open and ancient treasure
 chests 0.47, old treasure chest 0.45, weathered wooden hutch 0.68, barred door
 0.58.
+
+## Campaign Builder Mesh Editing: Phase 1, Safe Saving And Sidebar Fix
+
+Implements Phase 1 of
+[campaign_builder_mesh_editing_implementation_plan.md](campaign_builder_mesh_editing_implementation_plan.md).
+The previous section's `objects_sync` module is replaced.
+
+### Safe saving
+
+`sdk/campaign_builder/src/mesh_store.rs` provides `MeshKind`, `MeshEntry`,
+`MeshStore`, `SaveReport` and `MeshStoreError`. Saving merges memory, the last
+loaded or saved baseline and disk, then writes only files and registries whose
+parsed value changed.
+
+- Registered file paths are kept; new entries get an unused path.
+- A change to a shared file is written once and propagated. Differing changes
+  are reported and the file is not written.
+- Unparsable files and registries are never overwritten. Entries that cannot be
+  loaded stay registered.
+- Duplicate IDs and paths leaving the campaign directory are rejected.
+- Conflicts and errors appear in the status bar and log.
+
+Two points differ from or refine the plan:
+
+- `MeshStore` holds only the baseline. The current entries stay in
+  `CampaignData` and are passed in, so there is one copy of them.
+- Keeping the on-disk `id` and `name` of a shared file applies to creatures
+  only. For other kinds those fields are mesh data and are editable.
+
+Related fixes:
+
+- Opening a campaign now clears the previous campaign's creatures.
+- "Save Campaign" saves creatures added by templates or registration even when
+  no creature registry was loaded.
+- Importer exports are merged, so they no longer discard unsaved creature or
+  object edits. If the importer overwrites an entry that has an unsaved edit,
+  the Builder edit wins and a conflict is shown.
+- "Register Asset" keeps the registered file as the creature's path.
+- "Save As" writes the file and registry entry immediately and refuses to
+  overwrite an existing file.
+- Duplicated objects get a path that no existing file uses.
+
+### Writer audit
+
+| Writer                                                                                      | Handling                                                       |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `save_creatures`, `save_objects` (`campaign_io.rs`)                                         | Through `MeshStore`                                            |
+| Object edit "Save" (`objects_editor.rs`)                                                    | `MeshStore::save_entry`                                        |
+| Creature "Save As" (`creatures_editor/mod.rs`)                                              | `MeshStore::save_entry`                                        |
+| Creature delete (`CreatureAssetManager::delete_creature`)                                   | Writes directly; the save that follows updates the baseline    |
+| Importer creature and object exports (`obj_importer_ui.rs`)                                 | Write directly; `refresh_creatures` / `refresh_objects` follow |
+| Landscape mesh `scale` (`landscape_editor.rs`)                                              | Change-only write; moves to `MeshStore` in phase 4             |
+| Importer item, furniture and landscape exports                                              | Not creature or object writers; unchanged                      |
+| `CreaturesManager`, `save_creature`, `duplicate_creature`, `migrate_legacy_inline_registry` | No production caller                                           |
+| `characters_editor.rs`                                                                      | Reads mesh data only                                           |
+
+`CreatureAssetManager` (importer and delete) still assumes `data/creatures.ron`
+even if a campaign sets a different `creatures_file`.
+
+### Landscape scale
+
+The landscape editor writes a mesh `scale` only when the user changed it,
+re-reads the file first, reloads the value when another mesh is selected, and
+reports write failures.
+
+### Editors sidebar
+
+The sidebar moved to `editor_sidebar.rs`. The editor list scrolls, the version
+labels and logo are pinned below it, and the logo is hidden when the sidebar is
+shorter than `SIDEBAR_LOGO_MIN_HEIGHT` (600 points).
+
+### Verification
+
+The six tests that used the removed `texture_payload` field were updated. The
+workspace gates pass (8254 tests, 8 skipped). Loading and saving a temporary
+copy of the tutorial campaign changed no file. The GUI was not exercised by
+hand. Five `campaign_builder` doctests fail, in `campaign_editor.rs`,
+`creatures_editor/mod.rs`, `preview_renderer.rs` and `template_metadata.rs`;
+doctests are not part of the quality gates and these were not changed.
+
+## Campaign Builder: Fixes Before Mesh Editing Phase 2
+
+Clears the problems found while implementing Phase 1.
+
+### Landscape editor
+
+- The edit form locates its definition by ID. A toolbar Reload or Load that
+  changes or removes that definition closes the form, so stale values cannot
+  overwrite another entry.
+- A failed save keeps the form open with the author's values. The list changes
+  only after `landscape.ron` has been written.
+- Auto-load failures are shown in the status bar, and an empty list is not saved
+  over a file that failed to load. `do_save_campaign` follows the SDK Rule 17
+  `loaded_from_file` guard; before this, an unparsable `landscape.ron` could be
+  replaced with `[]`.
+- Delete now writes `landscape.ron` immediately, as Save does, then removes the
+  mesh registry entry only if no other definition uses the mesh. Registry
+  failures are reported.
+- Writing a mesh scale preserves CRLF line endings.
+
+### Asset references
+
+- New `asset_refs.rs` collects quoted `assets/...` paths from every campaign RON
+  file. The search is textual so that it also covers files that do not parse.
+- Deleting a creature keeps its mesh file and textures while any other file
+  mentions them. Failures are reported instead of ignored.
+- Asset cleanup counts those references, protects the shader and texture
+  directories the game loads by fixed path, re-reads references before deleting,
+  and offers nothing when campaign files cannot be read.
+
+### Creature registry path
+
+`CreatureAssetManager::with_registry_path` makes the importer, creature deletion
+and the editors' creature lookups honor the campaign `creatures_file`.
+
+### Doc examples
+
+The five failing Campaign Builder doctests were updated for the current
+`CreatureDefinition` and `NpcDefinition` fields.

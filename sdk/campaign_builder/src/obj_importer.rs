@@ -243,6 +243,10 @@ pub struct ObjImporterState {
     pub export_type: ExportType,
     /// Suggested next creature ID for export.
     pub creature_id: CreatureId,
+    /// The campaign's `creatures_file`, the registry creature exports are
+    /// added to; empty means the default. Survives
+    /// [`ObjImporterState::clear`].
+    pub creatures_file: String,
     /// Suggested next furniture mesh ID for export.
     pub furniture_id: FurnitureMeshId,
     /// Suggested next landscape mesh ID for export.
@@ -533,6 +537,7 @@ impl Default for ObjImporterState {
             meshes: Vec::new(),
             export_type: ExportType::Creature,
             creature_id: 4000,
+            creatures_file: String::new(),
             furniture_id: 10001,
             landscape_mesh_id: LANDSCAPE_MESH_ID_MIN,
             creature_name: String::new(),
@@ -580,6 +585,7 @@ impl ObjImporterState {
         let scale = self.scale;
         let custom_palette = self.custom_palette.clone();
         let creature_id = self.creature_id;
+        let creatures_file = std::mem::take(&mut self.creatures_file);
         let furniture_id = self.furniture_id;
         let landscape_mesh_id = self.landscape_mesh_id;
         let export_type = self.export_type;
@@ -592,6 +598,7 @@ impl ObjImporterState {
             scale,
             custom_palette,
             creature_id,
+            creatures_file,
             furniture_id,
             landscape_mesh_id,
             export_type,
