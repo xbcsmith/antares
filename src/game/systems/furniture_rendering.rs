@@ -10,6 +10,7 @@
 //! - FurnitureEntity and Interactable components
 //! - Proper blocking and interaction setup
 
+use crate::domain::visual::CreatureDefinition;
 use bevy::prelude::*;
 
 use crate::domain::types::{self, FurnitureId};
@@ -125,6 +126,25 @@ pub fn resolve_furniture_fields(
         def.flags.clone(),
         resolved_color,
     )
+}
+
+/// World scale applied to an imported (mesh-backed) furniture instance: the
+/// resolved furniture scale multiplied by the mesh definition's own `scale`.
+///
+/// Procedural furniture has no mesh definition and uses the furniture scale
+/// alone.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use antares::game::systems::furniture_rendering::imported_furniture_scale;
+///
+/// let mesh = CreatureDefinition { scale: 0.5, ..CreatureDefinition::default() };
+/// assert_eq!(imported_furniture_scale(3.0, &mesh), 1.5);
+/// ```
+pub fn imported_furniture_scale(furniture_scale: f32, creature_def: &CreatureDefinition) -> f32 {
+    furniture_scale * creature_def.scale
 }
 
 /// Enhanced furniture spawning with material and interaction support

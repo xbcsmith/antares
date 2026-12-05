@@ -800,8 +800,7 @@ fn handle_events(
                     .map(|creature_def| {
                         let x = trigger.position.x as f32;
                         let z = trigger.position.y as f32;
-                        let world_pos =
-                            Vec3::new(x + 0.5, creature_def.foot_ground_offset(), z + 0.5);
+                        let floor_pos = Vec3::new(x + 0.5, 0.0, z + 0.5);
                         let default_glb_cache = GlbHandleCache::default();
                         let effective_glb_cache = &default_glb_cache;
                         spawn_imported_furniture_mesh(
@@ -809,7 +808,7 @@ fn handle_events(
                             meshes_res,
                             materials_res,
                             asset_server,
-                            world_pos,
+                            floor_pos,
                             *rotation_y,
                             resolved_scale,
                             map_id,

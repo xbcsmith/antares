@@ -235,14 +235,14 @@ New fixtures (node transform, two scenes) go under
 
 #### 2.5 Deliverables
 
-- [ ] D2.1 `mesh_bounds.rs` with doc comments and tests
-- [ ] D2.2 Importer uses transform-aware offsets
-- [ ] D2.3 `mesh_definition_editor.rs`
-- [ ] D2.4 Objects tab uses the shared panel
-- [ ] D2.5 GLB fixtures added to `data/test_campaign`
-- [ ] D2.6 How-to guide and `implementations.md` updated
-- [ ] D2.7 Imported furniture applies mesh `scale` in game
-- [ ] D2.8 This checklist marked `(completed)` per finished item
+- [x] D2.1 `mesh_bounds.rs` with doc comments and tests (completed)
+- [x] D2.2 Importer uses transform-aware offsets (completed)
+- [x] D2.3 `mesh_definition_editor.rs` (completed)
+- [x] D2.4 Objects tab uses the shared panel (completed)
+- [x] D2.5 GLB fixtures added to `data/test_campaign` (completed)
+- [x] D2.6 How-to guide and `implementations.md` updated (completed)
+- [x] D2.7 Imported furniture applies mesh `scale` in game (completed)
+- [x] D2.8 This checklist marked `(completed)` per finished item (completed)
 
 #### 2.6 Success Criteria
 

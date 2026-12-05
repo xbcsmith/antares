@@ -36,6 +36,7 @@ use crate::color_palette::{palette_entries, PaletteEntry};
 use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::CreatureCategory;
 use crate::logging::{category, Logger};
+use crate::mesh_bounds::MeshBoundsError;
 use crate::mesh_glb_io::{glb_y_offset_from_file, TextureKind};
 use crate::obj_importer::{
     ExportType, GlbExportMode, ImportSourceFormat, ImportedMaterialSwatch, ImportedMesh,
@@ -156,6 +157,9 @@ enum ObjImporterExportError {
 
     #[error("Failed to save creature asset: {0}")]
     CreatureAsset(#[from] CreatureAssetError),
+
+    #[error("Cannot measure the GLB ground offset: {0}")]
+    GroundOffset(#[from] MeshBoundsError),
 
     #[error("Failed to serialize RON asset: {0}")]
     Serialization(#[from] ron::Error),
@@ -2053,6 +2057,11 @@ fn export_raw_glb(
     let ron_relative = glb_relative.replace(".glb", ".ron");
     let ron_absolute = campaign_dir.join(&ron_relative);
 
+    // Ground offset so the base of the scene the game loads (index 0) sits at
+    // Y = 0. Measured before anything is written, so a failure leaves no files.
+    let glb_scene_index = 0;
+    let glb_y_offset = glb_y_offset_from_file(source_glb, glb_scene_index)?;
+
     // Create destination directory (same for both .glb and .ron).
     if let Some(parent) = glb_absolute.parent() {
         fs::create_dir_all(parent).map_err(|e| ObjImporterExportError::GlbCopy(e.to_string()))?;
@@ -2061,11 +2070,6 @@ fn export_raw_glb(
     // Copy source .glb to campaign assets.
     fs::copy(source_glb, &glb_absolute)
         .map_err(|e| ObjImporterExportError::GlbCopy(format!("copy failed: {}", e)))?;
-
-    // Compute ground offset so the model's base sits at Y=0 in the game world.
-    // Reads the accessor min Y from the source GLB (same algorithm as
-    // `scripts/update_glb_y_offsets.py`).
-    let glb_y_offset = glb_y_offset_from_file(source_glb);
 
     // Build a GLB-only CreatureDefinition (no inline vertex data).
     let creature = CreatureDefinition {
@@ -2077,7 +2081,7 @@ fn export_raw_glb(
         color_tint: None,
         glb_path: Some(glb_relative.clone()),
         glb_y_offset,
-        glb_scene_index: 0,
+        glb_scene_index,
     };
 
     // Write companion .ron file.

@@ -67,6 +67,8 @@ pub mod lod_editor;
 pub mod logging;
 pub mod map_editor;
 pub mod material_editor;
+pub mod mesh_bounds;
+pub mod mesh_definition_editor;
 pub mod mesh_glb_io;
 pub mod mesh_obj_io;
 pub mod mesh_store;

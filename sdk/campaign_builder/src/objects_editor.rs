@@ -3,9 +3,11 @@
 
 //! Objects editor tab — registry list and edit form for `object_mesh_registry.ron`.
 //!
-//! Scope: this editor manages registry-level and material-level properties of
-//! an Object entry — its string key, display name, scale, color tint, and
-//! per-mesh PBR material values (base color, metallic, roughness, emissive).
+//! Scope: this editor manages registry-level, placement and material
+//! properties of an Object entry. The placement fields (mesh name, scale,
+//! ground offset, GLB file and scene, color tint) are edited with the shared
+//! [`crate::mesh_definition_editor`] panel; this module adds the registry name
+//! and the per-mesh PBR material values of inline meshes.
 //! It does **not** edit vertex/index/UV geometry or add/remove meshes; that
 //! stays the Importer's job. The "↻ Re-import in Importer" button in the edit
 //! form and the "📥 Import Object Mesh" button in the list view both hand off
@@ -49,6 +51,10 @@
 //! imported mesh shows up here immediately without discarding unsaved edits.
 
 use crate::editor_context::EditorContext;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_definition_editor::{
+    validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
+};
 use crate::mesh_store::{MeshEntry, MeshKind, MeshStore, MeshStoreError, SaveReport};
 use crate::ui_helpers::{
     show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
@@ -141,15 +147,10 @@ pub struct ObjectsEditorState {
     /// is immutable and shown read-only in the edit form.
     name_buffer: String,
     edit_buffer: Option<CreatureDefinition>,
-    /// Mirrors whether `edit_buffer.color_tint` is `Some`. Toggling this on
-    /// initializes `color_tint` to opaque white; toggling it off clears it to
-    /// `None` (same empty-means-None convention as `landscape_editor.rs`'s
-    /// `description_buffer`/`icon_buffer`, applied to a boolean + array
-    /// instead of a string).
-    color_tint_enabled: bool,
-    /// Set when a rename collides with an existing key; rendered inline above
-    /// the action row instead of saving.
-    key_error: Option<String>,
+    /// Why the last Save failed; rendered above the action row.
+    edit_error: Option<String>,
+    /// Shared mesh definition panel.
+    mesh_panel: MeshDefinitionEditorState,
 }
 
 impl Default for ObjectsEditorState {
@@ -164,8 +165,8 @@ impl Default for ObjectsEditorState {
             edit_index: None,
             name_buffer: String::new(),
             edit_buffer: None,
-            color_tint_enabled: false,
-            key_error: None,
+            edit_error: None,
+            mesh_panel: MeshDefinitionEditorState::default(),
         }
     }
 }
@@ -282,8 +283,8 @@ impl ObjectsEditorState {
         self.edit_index = None;
         self.edit_buffer = None;
         self.name_buffer.clear();
-        self.color_tint_enabled = false;
-        self.key_error = None;
+        self.edit_error = None;
+        self.mesh_panel.reset();
         self.needs_initial_load = true;
         self.store.clear();
     }
@@ -320,8 +321,8 @@ impl ObjectsEditorState {
         self.edit_index = None;
         self.edit_buffer = None;
         self.name_buffer.clear();
-        self.color_tint_enabled = false;
-        self.key_error = None;
+        self.edit_error = None;
+        self.mesh_panel.reset();
     }
 
     // =========================================================================
@@ -469,20 +470,6 @@ impl ObjectsEditorState {
         Ok(())
     }
 
-    /// Writes the entry `id` immediately. Returns a message for the status bar
-    /// when something needs the user's attention.
-    fn save_one(
-        &mut self,
-        campaign_dir: &Path,
-        entries: &mut Vec<ObjectEntry>,
-        id: u32,
-    ) -> Option<String> {
-        match self.store.save_entry(campaign_dir, entries, id) {
-            Ok(report) => report_message(&report),
-            Err(error) => Some(format!("Object not saved: {error}")),
-        }
-    }
-
     fn enter_edit(&mut self, idx: usize, entries: &[ObjectEntry]) {
         if idx >= entries.len() {
             return;
@@ -490,40 +477,85 @@ impl ObjectsEditorState {
         let entry = &entries[idx];
         self.edit_index = Some(idx);
         self.name_buffer = entry.name.clone();
-        self.color_tint_enabled = entry.definition.color_tint.is_some();
-        self.key_error = None;
+        self.edit_error = None;
+        self.mesh_panel.reset();
         self.edit_buffer = Some(entry.definition.clone());
         self.mode = ObjectsEditorMode::Edit;
     }
 
-    /// Validates the name and, if valid, writes `edit_buffer` back into
-    /// `entries[edit_index]` (updating the name too, if it changed).
-    ///
-    /// Returns `true` on success (and clears `edit_index`/`edit_buffer`).
-    /// Returns `false` and sets `key_error` — leaving `entries` and the edit
-    /// buffer untouched — when the name is empty.
-    fn apply_edit(&mut self, entries: &mut [ObjectEntry]) -> bool {
-        let Some(idx) = self.edit_index else {
-            return false;
-        };
-        let Some(buf) = self.edit_buffer.as_ref() else {
-            return false;
-        };
-        if idx >= entries.len() {
-            return false;
-        }
+    /// Leaves the edit form, discarding the edit buffer.
+    fn close_edit(&mut self) {
+        self.edit_buffer = None;
+        self.edit_index = None;
+        self.edit_error = None;
+        self.mode = ObjectsEditorMode::List;
+    }
 
+    /// Validates the edit, applies it to `entries` and, with a campaign open,
+    /// writes it through the [`MeshStore`].
+    ///
+    /// Returns `true` and leaves the edit form on success; conflicts are
+    /// reported in `status`. On failure the form stays open with the reason in
+    /// `edit_error`, and the edited entry keeps its previous value.
+    fn save_edit(
+        &mut self,
+        entries: &mut Vec<ObjectEntry>,
+        campaign_dir: Option<&Path>,
+        status: &mut String,
+    ) -> bool {
+        let (Some(idx), Some(buf)) = (self.edit_index, self.edit_buffer.as_ref()) else {
+            return false;
+        };
+        let Some(original) = entries.get(idx).cloned() else {
+            return false;
+        };
         let new_name = self.name_buffer.trim().to_string();
         if new_name.is_empty() {
-            self.key_error = Some("Name cannot be empty.".to_string());
+            self.edit_error = Some("Name cannot be empty.".to_string());
+            return false;
+        }
+        if let Err(error) = validate_mesh_edit(buf, campaign_dir) {
+            self.edit_error = Some(error.to_string());
             return false;
         }
 
-        entries[idx].name = new_name;
-        entries[idx].definition = buf.clone();
-        self.key_error = None;
-        self.edit_index = None;
-        self.edit_buffer = None;
+        let id = original.id;
+        let mut candidate = entries.clone();
+        candidate[idx].name = new_name;
+        candidate[idx].definition = buf.clone();
+
+        if let Some(dir) = campaign_dir {
+            match self.store.save_entry(dir, &mut candidate, id) {
+                Ok(report) if report.errors.is_empty() => {
+                    if let Some(message) = report_message(&report) {
+                        *status = message;
+                    }
+                }
+                Ok(report) => {
+                    // Keep the external changes the merge adopted, but not the
+                    // edit that failed to reach disk.
+                    *entries = candidate;
+                    if let Some(position) = entries.iter().position(|e| e.id == id) {
+                        entries[position] = original;
+                        self.edit_index = Some(position);
+                        self.selected = Some(position);
+                    }
+                    self.edit_error = Some(format!(
+                        "Object not saved: {}",
+                        report.problems().join("; ")
+                    ));
+                    return false;
+                }
+                Err(error) => {
+                    self.edit_error = Some(format!("Object not saved: {error}"));
+                    return false;
+                }
+            }
+        }
+
+        *entries = candidate;
+        self.selected = entries.iter().position(|e| e.id == id);
+        self.close_edit();
         true
     }
 
@@ -543,15 +575,33 @@ impl ObjectsEditorState {
         ui.heading(format!("Edit: {}", buf.name));
         ui.separator();
 
-        let footer_reserved = 44.0;
+        let footer_reserved = if self.edit_error.is_some() {
+            88.0
+        } else {
+            44.0
+        };
         let scroll_max_height = (ui.available_height() - footer_reserved).max(80.0);
-        // Capture the numeric ID before entering the scroll area — entries is &mut but
-        // we only read it here for display purposes.
-        let entry_id = self
-            .edit_index
-            .and_then(|i| entries.get(i))
-            .map(|e| e.id)
-            .unwrap_or(0);
+        // Registry facts about the edited entry, read before the scroll area.
+        let entry = self.edit_index.and_then(|i| entries.get(i));
+        let entry_id = entry.map(|e| e.id).unwrap_or(0);
+        let users: Vec<(u32, String)> = entry
+            .map(|edited| {
+                entries
+                    .iter()
+                    .filter(|e| {
+                        e.id == edited.id
+                            || (!edited.file_path.is_empty() && e.file_path == edited.file_path)
+                    })
+                    .map(|e| (e.id, e.name.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let panel_context = MeshPanelContext {
+            campaign_dir,
+            kind: MeshKind::Object,
+            placement: PlacementContext::default(),
+            users: &users,
+        };
         egui::ScrollArea::vertical()
             .id_salt("objects_editor_edit_scroll")
             .max_height(scroll_max_height)
@@ -567,39 +617,10 @@ impl ObjectsEditorState {
                         ui.label("Name:");
                         ui.text_edit_singleline(&mut self.name_buffer);
                         ui.end_row();
-
-                        ui.label("Mesh Name:");
-                        ui.text_edit_singleline(&mut buf.name);
-                        ui.end_row();
-
-                        ui.label("Scale:");
-                        ui.add(
-                            egui::DragValue::new(&mut buf.scale)
-                                .speed(0.01)
-                                .range(0.001..=100.0),
-                        );
-                        ui.end_row();
-
-                        ui.label("Color tint:");
-                        ui.horizontal(|ui| {
-                            let mut enabled = self.color_tint_enabled;
-                            if ui.checkbox(&mut enabled, "").changed() {
-                                self.color_tint_enabled = enabled;
-                                if enabled {
-                                    buf.color_tint.get_or_insert([1.0, 1.0, 1.0, 1.0]);
-                                } else {
-                                    buf.color_tint = None;
-                                }
-                                ui.ctx().request_repaint();
-                            }
-                            if self.color_tint_enabled {
-                                if let Some(tint) = buf.color_tint.as_mut() {
-                                    ui.color_edit_button_rgba_unmultiplied(tint);
-                                }
-                            }
-                        });
-                        ui.end_row();
                     });
+
+                ui.add_space(4.0);
+                self.mesh_panel.show(ui, buf, &panel_context);
 
                 ui.add_space(8.0);
                 ui.separator();
@@ -613,15 +634,11 @@ impl ObjectsEditorState {
                 ui.add_space(4.0);
 
                 if buf.meshes.is_empty() {
-                    if let Some(glb) = &buf.glb_path {
-                        ui.label(egui::RichText::new(format!("GLB: {glb}")).weak().italics());
-                    } else {
-                        ui.label(
-                            egui::RichText::new("This object has no meshes.")
-                                .weak()
-                                .italics(),
-                        );
-                    }
+                    ui.label(
+                        egui::RichText::new("No inline meshes; materials come from the GLB.")
+                            .weak()
+                            .italics(),
+                    );
                 }
 
                 // SDK Rule 1: loop body wrapped in push_id with a stable key
@@ -699,8 +716,8 @@ impl ObjectsEditorState {
                 }
             });
 
-        if let Some(error) = &self.key_error {
-            ui.colored_label(egui::Color32::RED, error);
+        if let Some(error) = &self.edit_error {
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
 
         ui.separator();
@@ -709,36 +726,18 @@ impl ObjectsEditorState {
         // SDK Rule 12: use horizontal_wrapped so buttons don't clip.
         ui.horizontal_wrapped(|ui| {
             if ui.button("⬅ Back to List").clicked() {
-                self.edit_buffer = None;
-                self.edit_index = None;
-                self.key_error = None;
-                self.mode = ObjectsEditorMode::List;
+                self.close_edit();
                 ui.ctx().request_repaint();
             }
             if ui.button("💾 Save").clicked() {
-                let entry_id = self.edit_index.and_then(|i| entries.get(i)).map(|e| e.id);
-
-                if self.apply_edit(entries) {
+                if self.save_edit(entries, campaign_dir, ctx.status_message) {
                     *ctx.unsaved_changes = true;
-                    if let (Some(dir), Some(id)) = (campaign_dir, entry_id) {
-                        if let Some(message) = self.save_one(dir, entries, id) {
-                            *ctx.status_message = message;
-                        }
-                    }
-                    self.mode = ObjectsEditorMode::List;
                 }
-                // Rule 7: repaint unconditionally — on failure this is what
-                // makes the newly-set `key_error` message visible without
-                // requiring an extra mouse move (the error label renders
-                // earlier in this same function, before this button, so it
-                // reflects the *previous* frame's state until a repaint).
+                // Rule 7: repaint on failure too, so the error appears.
                 ui.ctx().request_repaint();
             }
             if ui.button("✕ Cancel").clicked() {
-                self.edit_buffer = None;
-                self.edit_index = None;
-                self.key_error = None;
-                self.mode = ObjectsEditorMode::List;
+                self.close_edit();
                 ui.ctx().request_repaint();
             }
         });
@@ -859,11 +858,16 @@ mod tests {
                 mesh_transforms: Vec::new(),
                 scale: 1.0,
                 color_tint: None,
-                glb_path: None,
+                glb_path: Some(format!("assets/meshes/objects/{name}.glb")),
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
             },
         }
+    }
+
+    /// Saves the open edit without a campaign directory.
+    fn apply(state: &mut ObjectsEditorState, entries: &mut Vec<ObjectEntry>) -> bool {
+        state.save_edit(entries, None, &mut String::new())
     }
 
     #[test]
@@ -905,19 +909,21 @@ mod tests {
         assert_eq!(state.edit_index, Some(0));
         assert_eq!(state.name_buffer, "barred_door");
         assert!(state.edit_buffer.is_some());
-        assert!(!state.color_tint_enabled);
-        assert!(state.key_error.is_none());
+        assert!(state.edit_error.is_none());
     }
 
     #[test]
-    fn test_enter_edit_detects_existing_color_tint() {
+    fn test_enter_edit_keeps_existing_color_tint() {
         let mut entry = object_entry("oak_tree", "Oak Tree");
         entry.definition.color_tint = Some([0.5, 0.5, 0.5, 1.0]);
         let entries = vec![entry];
         let mut state = ObjectsEditorState::new();
         state.enter_edit(0, &entries);
 
-        assert!(state.color_tint_enabled);
+        assert_eq!(
+            state.edit_buffer.and_then(|b| b.color_tint),
+            Some([0.5, 0.5, 0.5, 1.0])
+        );
     }
 
     #[test]
@@ -934,7 +940,7 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_edit_renames_key_and_updates_definition() {
+    fn test_save_edit_renames_key_and_updates_definition() {
         let mut entries = vec![object_entry("old_chest", "Old Chest")];
         let mut state = ObjectsEditorState::new();
         state.enter_edit(0, &entries);
@@ -942,16 +948,16 @@ mod tests {
         state.name_buffer = "new_chest".to_string();
         state.edit_buffer.as_mut().unwrap().name = "New Chest".to_string();
 
-        assert!(state.apply_edit(&mut entries));
+        assert!(apply(&mut state, &mut entries));
         assert_eq!(entries[0].name, "new_chest");
         assert_eq!(entries[0].definition.name, "New Chest");
         assert!(state.edit_buffer.is_none());
         assert!(state.edit_index.is_none());
-        assert!(state.key_error.is_none());
+        assert!(state.edit_error.is_none());
     }
 
     #[test]
-    fn test_apply_edit_rejects_rename_to_existing_key() {
+    fn test_save_edit_allows_rename_to_existing_name() {
         let mut entries = vec![
             object_entry("old_chest", "Old Chest"),
             object_entry("other_key", "Other"),
@@ -961,8 +967,8 @@ mod tests {
         state.name_buffer = "other_key".to_string();
 
         // After Phase 4, duplicate names are allowed (IDs are the unique key).
-        assert!(state.apply_edit(&mut entries));
-        assert!(state.key_error.is_none());
+        assert!(apply(&mut state, &mut entries));
+        assert!(state.edit_error.is_none());
         // After successful apply, entry 0 now has name "other_key" (duplicate is allowed).
         assert_eq!(entries[0].name, "other_key");
         // Edit session cleared on success.
@@ -970,19 +976,19 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_edit_rejects_empty_key() {
+    fn test_save_edit_rejects_empty_key() {
         let mut entries = vec![object_entry("old_chest", "Old Chest")];
         let mut state = ObjectsEditorState::new();
         state.enter_edit(0, &entries);
         state.name_buffer = "   ".to_string();
 
-        assert!(!state.apply_edit(&mut entries));
-        assert!(state.key_error.is_some());
+        assert!(!apply(&mut state, &mut entries));
+        assert!(state.edit_error.is_some());
         assert_eq!(entries[0].name, "old_chest");
     }
 
     #[test]
-    fn test_apply_edit_allows_duplicate_names() {
+    fn test_save_edit_allows_duplicate_names() {
         // After Phase 4, duplicate names are allowed (IDs are the unique key).
         let mut entries = vec![
             object_entry("old_chest", "Old Chest"),
@@ -993,14 +999,14 @@ mod tests {
         state.name_buffer = "other_key".to_string(); // same name as entries[1]
 
         // Must succeed — duplicate names are now allowed
-        assert!(state.apply_edit(&mut entries));
+        assert!(apply(&mut state, &mut entries));
         assert_eq!(entries[0].name, "other_key");
-        assert!(state.key_error.is_none());
+        assert!(state.edit_error.is_none());
         assert!(state.edit_buffer.is_none());
     }
 
     #[test]
-    fn test_apply_edit_renames_name_and_updates_registry() {
+    fn test_save_edit_renames_name_and_updates_registry() {
         // Phase 4.7: name uniqueness is no longer enforced — only IDs are unique.
         // Renaming an entry's name to an already-used name must succeed and
         // write the new name into the entry (registry sync is caller-side via
@@ -1015,15 +1021,15 @@ mod tests {
         state.name_buffer = "Treasure Chest".to_string();
 
         // Must succeed — duplicate names are allowed (IDs are the unique key).
-        assert!(state.apply_edit(&mut entries));
+        assert!(apply(&mut state, &mut entries));
         assert_eq!(entries[0].name, "Treasure Chest");
-        assert!(state.key_error.is_none());
+        assert!(state.edit_error.is_none());
         assert!(state.edit_buffer.is_none());
         assert!(state.edit_index.is_none());
     }
 
     #[test]
-    fn test_apply_edit_accepts_rename_to_unique_key() {
+    fn test_save_edit_accepts_rename_to_unique_key() {
         let mut entries = vec![
             object_entry("old_chest", "Old Chest"),
             object_entry("other_key", "Other"),
@@ -1032,7 +1038,7 @@ mod tests {
         state.enter_edit(0, &entries);
         state.name_buffer = "brand_new_key".to_string();
 
-        assert!(state.apply_edit(&mut entries));
+        assert!(apply(&mut state, &mut entries));
         assert_eq!(entries[0].name, "brand_new_key");
         assert_eq!(entries[1].name, "other_key");
     }
@@ -1225,6 +1231,7 @@ mod tests {
         let mut state = ObjectsEditorState::new();
         state.needs_initial_load = false;
         let mut entry = object_entry("oak_tree", "Oak Tree");
+        entry.definition.glb_path = None;
         entry
             .definition
             .meshes
@@ -1346,20 +1353,32 @@ mod tests {
         assert_ne!(entries[1].file_path, orig_path);
     }
 
-    #[test]
-    fn test_save_one_writes_the_edited_object_and_keeps_external_changes() {
+    /// Two saved GLB objects in a temporary campaign, loaded into `state`.
+    fn saved_campaign(state: &mut ObjectsEditorState) -> (tempfile::TempDir, Vec<ObjectEntry>) {
         let tmp = tempfile::TempDir::new().unwrap();
-        let entry = |id: u32, name: &str| ObjectEntry {
-            id,
-            definition: CreatureDefinition {
-                id,
-                ..CreatureDefinition::default()
-            },
-            ..object_entry(name, name)
+        let entry = |id: u32, name: &str| {
+            let mut entry = object_entry(name, name);
+            entry.id = id;
+            entry.definition.id = id;
+            entry
         };
-        let mut state = ObjectsEditorState::new();
         let mut entries = vec![entry(1, "chest"), entry(2, "door")];
         state.store.save(tmp.path(), &mut entries).unwrap();
+        (tmp, entries)
+    }
+
+    fn reload(dir: &Path) -> Vec<ObjectEntry> {
+        let mut entries = Vec::new();
+        ObjectsEditorState::new()
+            .reload_entries(dir, &mut entries)
+            .unwrap();
+        entries
+    }
+
+    #[test]
+    fn test_save_edit_writes_the_edited_object_and_keeps_external_changes() {
+        let mut state = ObjectsEditorState::new();
+        let (tmp, mut entries) = saved_campaign(&mut state);
 
         // Another tool rescales the door after the Builder loaded it.
         let mut other = ObjectsEditorState::new();
@@ -1368,13 +1387,48 @@ mod tests {
         theirs[1].definition.scale = 0.5;
         other.store.save(tmp.path(), &mut theirs).unwrap();
 
-        entries[0].definition.scale = 2.0;
-        assert_eq!(state.save_one(tmp.path(), &mut entries, 1), None);
+        state.enter_edit(0, &entries);
+        state.edit_buffer.as_mut().unwrap().scale = 2.0;
+        let mut status = String::new();
+        assert!(state.save_edit(&mut entries, Some(tmp.path()), &mut status));
 
-        let mut saved = Vec::new();
-        other.reload_entries(tmp.path(), &mut saved).unwrap();
+        assert_eq!(status, "");
+        assert_eq!(state.mode, ObjectsEditorMode::List);
+        let saved = reload(tmp.path());
         assert_eq!(saved[0].definition.scale, 2.0);
         assert_eq!(saved[1].definition.scale, 0.5);
+    }
+
+    #[test]
+    fn test_save_edit_invalid_definition_stays_in_edit_mode_without_writing() {
+        let mut state = ObjectsEditorState::new();
+        let (tmp, mut entries) = saved_campaign(&mut state);
+        state.enter_edit(0, &entries);
+        state.edit_buffer.as_mut().unwrap().glb_path = Some("../escape.glb".to_string());
+
+        assert!(!state.save_edit(&mut entries, Some(tmp.path()), &mut String::new()));
+
+        assert_eq!(state.mode, ObjectsEditorMode::Edit);
+        assert!(state.edit_error.is_some());
+        assert_eq!(reload(tmp.path()), entries);
+    }
+
+    #[test]
+    fn test_save_edit_write_failure_keeps_form_open_and_entry_unchanged() {
+        let mut state = ObjectsEditorState::new();
+        let (tmp, mut entries) = saved_campaign(&mut state);
+        let before = entries.clone();
+        // The mesh file becomes unreadable after loading.
+        std::fs::write(tmp.path().join(&entries[0].file_path), "not ron").unwrap();
+        state.enter_edit(0, &entries);
+        state.edit_buffer.as_mut().unwrap().scale = 2.0;
+
+        assert!(!state.save_edit(&mut entries, Some(tmp.path()), &mut String::new()));
+
+        assert_eq!(state.mode, ObjectsEditorMode::Edit);
+        assert!(state.edit_error.is_some());
+        assert_eq!(entries, before);
+        assert_eq!(state.edit_buffer.as_ref().map(|b| b.scale), Some(2.0));
     }
 
     #[test]

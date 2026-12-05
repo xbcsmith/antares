@@ -259,6 +259,32 @@ impl Plugin for ItemWorldPlugin {
     }
 }
 
+/// Applies the upright X tilt of a dropped item to every mesh transform except
+/// the shadow quad, which stays flat on the floor.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::{CreatureDefinition, MeshTransform};
+/// use antares::game::systems::item_world_events::stand_item_meshes_upright;
+///
+/// let mut definition = CreatureDefinition {
+///     mesh_transforms: vec![MeshTransform::identity()],
+///     ..CreatureDefinition::default()
+/// };
+/// stand_item_meshes_upright(&mut definition);
+/// assert!(definition.mesh_transforms[0].rotation[0] < 0.0);
+/// ```
+pub fn stand_item_meshes_upright(creature_def: &mut CreatureDefinition) {
+    for (i, mt) in creature_def.mesh_transforms.iter_mut().enumerate() {
+        let is_shadow =
+            creature_def.meshes.get(i).and_then(|m| m.name.as_deref()) == Some("shadow_quad");
+        if !is_shadow {
+            mt.rotation[0] = DROPPED_ITEM_UPRIGHT_TILT;
+        }
+    }
+}
+
 /// Computes the world-space Y of a dropped item's spawn origin.
 ///
 /// GLB-backed definitions (`glb_path` set, `meshes` empty) are lifted by
@@ -271,7 +297,17 @@ impl Plugin for ItemWorldPlugin {
 /// [`DROPPED_ITEM_MIN_HEIGHT`]. The shadow quad is ignored.
 ///
 /// Vegetated tiles use a larger clearance so items are not buried in grass.
-fn dropped_item_spawn_y(creature_def: &CreatureDefinition, has_vegetation: bool) -> f32 {
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use antares::game::systems::item_world_events::dropped_item_spawn_y;
+///
+/// let mesh = CreatureDefinition::default();
+/// assert!(dropped_item_spawn_y(&mesh, true) >= dropped_item_spawn_y(&mesh, false));
+/// ```
+pub fn dropped_item_spawn_y(creature_def: &CreatureDefinition, has_vegetation: bool) -> f32 {
     if creature_def.glb_path.is_some() && creature_def.meshes.is_empty() {
         let clearance = if has_vegetation {
             DROPPED_ITEM_FLOOR_CLEARANCE
@@ -405,13 +441,7 @@ pub fn spawn_dropped_item_system(
         // the face normal from +Y to local −Z.  The Billboard component added
         // below then rotates the parent around Y so local −Z always faces the
         // camera.
-        for (i, mt) in creature_def.mesh_transforms.iter_mut().enumerate() {
-            let is_shadow =
-                creature_def.meshes.get(i).and_then(|m| m.name.as_deref()) == Some("shadow_quad");
-            if !is_shadow {
-                mt.rotation[0] = DROPPED_ITEM_UPRIGHT_TILT;
-            }
-        }
+        stand_item_meshes_upright(&mut creature_def);
 
         // Deterministic Y-axis rotation derived from tile coords.
         // Used as the initial facing direction; Billboard keeps the item facing

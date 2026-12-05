@@ -21,7 +21,9 @@ use crate::game::systems::creature_meshes::{
     mesh_definition_to_bevy,
 };
 use crate::game::systems::creature_spawning::spawn_creature;
-use crate::game::systems::furniture_rendering::resolve_furniture_fields;
+use crate::game::systems::furniture_rendering::{
+    imported_furniture_scale, resolve_furniture_fields,
+};
 use crate::game::systems::glb_scene_loader::glb_scene_loader_system;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::{advanced_trees, procedural_meshes, vegetation_placement};
@@ -1283,12 +1285,12 @@ fn spawn_landscape_placements(
 ///
 /// # Arguments
 ///
-/// * `world_pos` — final world-space spawn position; the caller is responsible for
-///   computing tile-centre X/Z and applying
-///   [`crate::domain::visual::CreatureDefinition::foot_ground_offset`],
-///   rescaled to `scale`, for Y
+/// * `floor_pos` — tile-centre position on the floor; the mesh is lifted by
+///   [`ground_lift`] at its applied scale so its lowest point rests there
 /// * `rotation_y` — optional Y-axis rotation in degrees from the map event
-/// * `scale` — effective scale resolved by [`resolve_furniture_fields`]
+/// * `furniture_scale` — effective scale resolved by [`resolve_furniture_fields`];
+///   multiplied by the mesh definition's own `scale` (see
+///   [`imported_furniture_scale`](super::furniture_rendering::imported_furniture_scale))
 /// * `resolved_type` — effective [`world::FurnitureType`] from
 ///   [`resolve_furniture_fields`]; drives [`FurnitureEntity`] and [`Interactable`]
 /// * `flags` — effective flags (blocking, lit, locked) from the furniture definition
@@ -1302,9 +1304,9 @@ pub(crate) fn spawn_imported_furniture_mesh(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
-    world_pos: Vec3,
+    floor_pos: Vec3,
     rotation_y: Option<f32>,
-    scale: f32,
+    furniture_scale: f32,
     map_id: types::MapId,
     position: types::Position,
     creature_def: &crate::domain::visual::CreatureDefinition,
@@ -1313,6 +1315,8 @@ pub(crate) fn spawn_imported_furniture_mesh(
     flags: &world::FurnitureFlags,
     glb_cache: &GlbHandleCache,
 ) -> Entity {
+    let scale = imported_furniture_scale(furniture_scale, creature_def);
+    let world_pos = floor_pos + Vec3::Y * ground_lift(creature_def, scale);
     let root = commands
         .spawn((
             Name::new(format!("FurnitureMesh: {:?}", resolved_type)),
@@ -1943,8 +1947,23 @@ pub fn glb_landscape_cull_system(
 ///
 /// [`CreatureDefinition::foot_ground_offset`](crate::domain::visual::CreatureDefinition::foot_ground_offset)
 /// is expressed at the definition's own scale. Furniture and landscape
-/// instances override that scale, so the offset has to be rescaled to match.
-fn ground_lift(
+/// instances apply a different scale, so the offset has to be rescaled to match.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use antares::game::systems::map::ground_lift;
+///
+/// let mesh = CreatureDefinition {
+///     glb_path: Some("assets/meshes/objects/crate.glb".to_string()),
+///     glb_y_offset: 0.5,
+///     scale: 2.0,
+///     ..CreatureDefinition::default()
+/// };
+/// assert!((ground_lift(&mesh, 3.0) - 1.5).abs() < 1e-6);
+/// ```
+pub fn ground_lift(
     creature_def: &crate::domain::visual::CreatureDefinition,
     applied_scale: f32,
 ) -> f32 {
@@ -2906,17 +2925,14 @@ fn spawn_map(
                         .map(|creature_def| {
                             let x = position.x as f32;
                             let y = position.y as f32;
-                            let world_pos = Vec3::new(
-                                x + TILE_CENTER_OFFSET,
-                                ground_lift(creature_def, resolved_scale),
-                                y + TILE_CENTER_OFFSET,
-                            );
+                            let floor_pos =
+                                Vec3::new(x + TILE_CENTER_OFFSET, 0.0, y + TILE_CENTER_OFFSET);
                             spawn_imported_furniture_mesh(
                                 &mut commands,
                                 &mut meshes,
                                 &mut materials,
                                 &asset_server,
-                                world_pos,
+                                floor_pos,
                                 *rotation_y,
                                 resolved_scale,
                                 map.id,
@@ -7783,5 +7799,66 @@ mod event_mesh_rotation_tests {
         let rotation = event_mesh_rotation(&map, pos, &sign(Some(Direction::East)));
         let expected = Quat::from_rotation_y(Direction::East.direction_to_yaw_radians());
         assert!(rotation.abs_diff_eq(expected, 1e-6));
+    }
+}
+
+#[cfg(test)]
+mod imported_furniture_scale_tests {
+    use super::{spawn_imported_furniture_mesh, GlbHandleCache};
+    use crate::domain::types::Position;
+    use crate::domain::visual::CreatureDefinition;
+    use crate::domain::world::{FurnitureFlags, FurnitureType};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+
+    #[test]
+    fn test_imported_furniture_uses_furniture_times_mesh_scale_and_rests_on_floor() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+
+        let definition = CreatureDefinition {
+            glb_path: Some("assets/meshes/furniture/centred.glb".to_string()),
+            glb_y_offset: 0.8,
+            scale: 0.5,
+            ..CreatureDefinition::default()
+        };
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_furniture_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        Vec3::new(2.5, 0.0, 3.5),
+                        None,
+                        3.0,
+                        1,
+                        Position::new(2, 3),
+                        &definition,
+                        None,
+                        FurnitureType::Table,
+                        &FurnitureFlags::default(),
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .expect("spawn system runs");
+
+        let transform = app
+            .world()
+            .get::<Transform>(root)
+            .expect("furniture root has a transform");
+        assert!(transform.scale.abs_diff_eq(Vec3::splat(1.5), 1e-6));
+        // The model's base is 0.8 model units below its origin.
+        assert!((transform.translation.y - 0.8 * 1.5).abs() < 1e-6);
     }
 }

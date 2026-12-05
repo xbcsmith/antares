@@ -1427,3 +1427,55 @@ and the editors' creature lookups honor the campaign `creatures_file`.
 
 The five failing Campaign Builder doctests were updated for the current
 `CreatureDefinition` and `NpcDefinition` fields.
+
+## Campaign Builder: Mesh Editing Phase 2 - Shared Mesh Editor Panel
+
+Implements Phase 2 of
+[campaign_builder_mesh_editing_implementation_plan.md](campaign_builder_mesh_editing_implementation_plan.md).
+
+### Measuring meshes
+
+`mesh_bounds.rs` computes bounding boxes in model space. GLB files are measured
+from the `POSITION` bounds of the selected scene with node transforms composed;
+inline meshes apply `mesh_transforms`. It also provides the in-game size, the
+snap-to-floor offset, "fit to tile" scaling, and `placement_profile`, which
+gives the scale and origin height the game applies to each mesh kind. Where the
+game already had that logic, the module calls it (`ground_lift`,
+`imported_furniture_scale`, `dropped_item_spawn_y`,
+`stand_item_meshes_upright`) instead of copying it.
+
+Boxes under node rotations that are not multiples of 90 degrees are
+conservative.
+
+The importer's ground offset now uses this measurement for scene 0, the scene it
+stores. An export whose scene cannot be measured fails before writing any file;
+before, it silently stored an offset of zero.
+`scripts/update_glb_y_offsets.py` still reads raw accessor minima, so it can
+disagree with the Campaign Builder for models with node transforms.
+
+### Shared panel and Objects tab
+
+`mesh_definition_editor.rs` edits the mesh name, scale, Y offset, GLB file,
+scene index and color tint, and shows the size in game and the entries sharing
+the file. Parsed GLB data is reused until the file's path, modification time,
+length or scene changes.
+
+The Objects edit screen uses the panel. Save validates the definition and writes
+through `MeshStore`; on failure the form stays open with the reason and the
+entry keeps its previous value.
+
+New fixtures `node_transform.glb` and `two_scenes.glb` are in
+`data/test_campaign/assets/meshes/objects/`.
+
+### Game change: furniture mesh scale
+
+Imported furniture is now spawned at the resolved furniture scale multiplied by
+the mesh `scale`, and lifted for that combined scale.
+`spawn_imported_furniture_mesh` takes the floor position and applies both, so the
+map and event spawn paths cannot differ. This also fixes the event path, which
+lifted furniture by the offset at mesh scale. Procedural furniture is unchanged.
+
+### Documentation
+
+New guide:
+[edit_meshes_in_campaign_builder.md](../how-to/edit_meshes_in_campaign_builder.md).
