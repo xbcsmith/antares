@@ -1,21 +1,36 @@
 # Edit Meshes In The Campaign Builder
 
-Change the size, ground height, GLB file and color tint of an object mesh
-without editing RON by hand or starting the game.
-
-The shared mesh editor is available on the **Objects** tab. Other mesh tabs
-will use it in a later release.
+Change the size, ground height, GLB file and color tint of any mesh without
+editing RON by hand or starting the game.
 
 ## Open A Mesh
 
-1. Open your campaign.
-2. Select **Objects** in the editors sidebar.
-3. Right-click an object and choose **Edit**.
+Open your campaign, then:
+
+| Mesh      | How to open it                                                       |
+| --------- | -------------------------------------------------------------------- |
+| Object    | **Objects** tab: right-click an object and choose **Edit**           |
+| Creature  | **Creatures** tab: edit a creature                                   |
+| Item      | **Items** tab: edit an item with a custom mesh, then **Edit mesh**   |
+| Furniture | **Furniture** tab: edit furniture with a mesh, then **Edit mesh**    |
+| Landscape | **Landscape** tab: edit a definition with a mesh, then **Edit mesh** |
+
+**Edit mesh** opens a screen for the mesh itself. Your unsaved changes to the
+item, furniture or landscape definition are still there when you return.
+Saving the mesh does not save the definition.
+
+If the definition refers to a mesh that is not registered, the screen says so
+and offers the registered meshes. Picking one assigns it to the definition; save
+the definition to keep the assignment.
+
+For furniture and landscape the game looks a mesh ID up in the object registry
+first, then the landscape registry, then the furniture registry. The screen
+opens the same file the game loads and names its registry.
 
 ## Preview
 
-The list view previews the selected object, and the edit screen shows a preview
-beside the form (below it in a narrow window). The edit preview includes unsaved
+The Objects list previews the selected object, and every mesh edit screen shows
+a preview beside the form (below it in a narrow window). It includes unsaved
 changes.
 
 | Reference       | Meaning                                                        |
@@ -46,7 +61,7 @@ Large meshes redraw noticeably faster in a release build:
 
 | Field        | Effect                                                              |
 | ------------ | ------------------------------------------------------------------- |
-| Name         | Registry name of the object                                         |
+| Name         | Registry name (Objects tab)                                         |
 | Mesh name    | Name stored in the mesh file; required                              |
 | Scale        | Mesh scale, 0.001 to 100                                            |
 | Fit to tile  | Sets the scale so the longer of width and depth equals the target   |
@@ -56,6 +71,18 @@ Large meshes redraw noticeably faster in a release build:
 | Color tint   | Optional color multiplied with the mesh colors                      |
 | Size in game | Width, height and depth in tiles (read-only)                        |
 | Used by      | Registry entries that share this mesh file (read-only)              |
+
+## Sizes By Kind
+
+| Mesh      | Size in game                              | Preview setting                       |
+| --------- | ----------------------------------------- | ------------------------------------- |
+| Creature  | Mesh scale                                | None                                  |
+| Object    | Mesh scale                                | None                                  |
+| Item      | Mesh scale                                | **On a vegetated tile** raises it     |
+| Furniture | Furniture definition scale × mesh scale   | Uses the definition's scale           |
+| Landscape | Placement scale (or default) × mesh scale | **Preview placement scale** overrides |
+
+**Fit** takes the definition and placement scales into account.
 
 Inline meshes (geometry stored in the RON file) cannot have a Y offset or a GLB
 file. Their per-mesh material controls appear below the panel.
@@ -88,8 +115,12 @@ Select **Save**. The mesh file and registry are written immediately.
 - If the same mesh also changed on disk since the Campaign Builder read it, your
   version is kept and the status bar says so.
 - If several entries share a file, saving one updates the mesh for all of them.
+- When more than one definition uses the mesh, the **Edit mesh** screen lists
+  them and asks you to save a second time.
+- An object that is open in the Objects tab cannot be saved from another tab
+  until you save or cancel it there.
 
-**Back to List** and **Cancel** leave the form without saving.
+**Back** and **Cancel** leave the screen without saving.
 
 ## How Furniture Uses Mesh Scale
 

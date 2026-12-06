@@ -18,6 +18,9 @@
 //! ```
 
 use crate::editor_context::EditorContext;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_edit_screen::MeshCaller;
+use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
     handle_reload, show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge,
     StandardListItemConfig, ToolbarAction, TwoColumnLayout,
@@ -147,6 +150,8 @@ pub struct FurnitureEditorState {
     pub filter_base_type: Option<FurnitureType>,
     /// When `Some`, requests host-app navigation to the OBJ importer.
     pub requested_signal: Option<FurnitureEditorSignal>,
+    /// Set by "Edit mesh"; consumed by the host, which opens the sub-screen.
+    pub mesh_edit_requested: bool,
 }
 
 impl Default for FurnitureEditorState {
@@ -161,6 +166,7 @@ impl Default for FurnitureEditorState {
             filter_category: None,
             filter_base_type: None,
             requested_signal: None,
+            mesh_edit_requested: false,
         }
     }
 }
@@ -179,6 +185,39 @@ impl FurnitureEditorState {
     /// ```
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The furniture being edited and its mesh ID, for the mesh sub-screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use campaign_builder::furniture_editor::FurnitureEditorState;
+    ///
+    /// let mut state = FurnitureEditorState::new();
+    /// state.edit_buffer.scale = 2.0;
+    /// state.assign_mesh(10001);
+    /// let (caller, mesh_id) = state.mesh_caller().unwrap();
+    /// assert_eq!((caller.placement.furniture_scale, mesh_id), (2.0, 10001));
+    /// ```
+    pub fn mesh_caller(&self) -> Option<(MeshCaller, u32)> {
+        let furniture = &self.edit_buffer;
+        let caller = MeshCaller {
+            kind: MeshKind::Furniture,
+            id: furniture.id,
+            name: furniture.name.clone(),
+            placement: PlacementContext {
+                furniture_scale: furniture.scale,
+                ..PlacementContext::default()
+            },
+            tint: furniture.color_tint,
+        };
+        Some((caller, furniture.mesh_id?))
+    }
+
+    /// Assigns a mesh to the furniture being edited; saving it persists it.
+    pub fn assign_mesh(&mut self, mesh_id: u32) {
+        self.edit_buffer.mesh_id = Some(mesh_id);
     }
 
     /// Returns a sensible default [`FurnitureDefinition`] for the "New" toolbar
@@ -1006,6 +1045,10 @@ impl FurnitureEditorState {
                                         ui.selectable_value(mesh_id, *id, id.to_string());
                                     }
                                 });
+                            if ui.button("🛠 Edit mesh").clicked() {
+                                self.mesh_edit_requested = true;
+                                ui.ctx().request_repaint();
+                            }
                         });
 
                         ui.small("Mesh IDs come from furniture_mesh_registry.ron");

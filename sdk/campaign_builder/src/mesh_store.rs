@@ -205,6 +205,20 @@ pub enum MeshStoreError {
     },
 }
 
+/// Why [`MeshStore::save_edit`] did not write an edited entry.
+#[derive(Debug, Error)]
+pub enum MeshEditSaveError {
+    /// The entry being edited is no longer in the list.
+    #[error("mesh {0} is no longer registered")]
+    NotRegistered(u32),
+    /// Nothing could be written.
+    #[error(transparent)]
+    Store(#[from] MeshStoreError),
+    /// The entry could not be written; the reasons are listed.
+    #[error("{0}")]
+    NotWritten(String),
+}
+
 /// Result of [`MeshStore::load`].
 #[derive(Debug, Default)]
 pub struct LoadReport {
@@ -521,6 +535,61 @@ impl MeshStore {
         id: u32,
     ) -> Result<SaveReport, MeshStoreError> {
         self.commit(campaign_dir, entries, Some(id))
+    }
+
+    /// Replaces the entry with `edited`'s ID and writes it, leaving other
+    /// pending Builder changes unsaved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`MeshEditSaveError`] when the edit could not be written. The
+    /// entry then keeps its previous value, although external changes adopted
+    /// during the attempt remain in `entries`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use campaign_builder::mesh_store::{MeshEntry, MeshKind, MeshStore};
+    ///
+    /// let dir = tempfile::tempdir().unwrap();
+    /// let mut store = MeshStore::new(MeshKind::Item);
+    /// let mut entries = vec![MeshEntry {
+    ///     id: 9001,
+    ///     name: "Sword".to_string(),
+    ///     file_path: "assets/items/sword.ron".to_string(),
+    ///     definition: Default::default(),
+    /// }];
+    /// store.save(dir.path(), &mut entries).unwrap();
+    ///
+    /// let mut edited = entries[0].clone();
+    /// edited.definition.scale = 0.5;
+    /// let report = store.save_edit(dir.path(), &mut entries, edited).unwrap();
+    /// assert_eq!(report.written, ["assets/items/sword.ron"]);
+    /// assert_eq!(entries[0].definition.scale, 0.5);
+    /// ```
+    pub fn save_edit(
+        &mut self,
+        campaign_dir: &Path,
+        entries: &mut Vec<MeshEntry>,
+        edited: MeshEntry,
+    ) -> Result<SaveReport, MeshEditSaveError> {
+        let id = edited.id;
+        let position = entries
+            .iter()
+            .position(|e| e.id == id)
+            .ok_or(MeshEditSaveError::NotRegistered(id))?;
+        let original = entries[position].clone();
+        let mut candidate = entries.clone();
+        candidate[position] = edited;
+        let report = self.save_entry(campaign_dir, &mut candidate, id)?;
+        *entries = candidate;
+        if report.errors.is_empty() {
+            return Ok(report);
+        }
+        if let Some(entry) = entries.iter_mut().find(|e| e.id == id) {
+            *entry = original;
+        }
+        Err(MeshEditSaveError::NotWritten(report.problems().join("; ")))
     }
 
     fn read_disk(&self, campaign_dir: &Path) -> Result<DiskState, MeshStoreError> {

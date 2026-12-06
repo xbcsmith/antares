@@ -8,6 +8,9 @@
 //! meshes are created through the Importer tab and upserted into this list.
 
 use crate::editor_context::EditorContext;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_edit_screen::MeshCaller;
+use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
     handle_reload, handle_toolbar_action, show_standard_list_item, EditorToolbar, ItemAction,
     MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
@@ -20,37 +23,6 @@ use eframe::egui;
 use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
-
-/// Smallest mesh scale the author can enter in the edit form.
-const MESH_SCALE_MIN: f32 = 0.001;
-/// Largest mesh scale the author can enter in the edit form.
-const MESH_SCALE_MAX: f32 = 100.0;
-/// Decimal places the mesh scale widget may use. The `DragValue` re-parses its
-/// own text when it loses focus, so too few decimals would round an untouched
-/// value and make it look edited.
-const MESH_SCALE_MAX_DECIMALS: usize = 12;
-/// Relative difference below which two mesh scales count as the same value.
-/// Absorbs the few-ulp noise of a widget text round-trip.
-const MESH_SCALE_TOLERANCE: f32 = 32.0 * f32::EPSILON;
-
-/// Why a mesh scale could not be written to its mesh file.
-#[derive(Debug, Error)]
-enum MeshScaleError {
-    #[error("mesh #{0} is not in the landscape mesh registry")]
-    UnknownMesh(u32),
-    #[error("failed to read {}: {source}", .path.display())]
-    Read {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-    #[error("no top-level scale field found in {}", .path.display())]
-    ScaleNotFound { path: PathBuf },
-    #[error("failed to write {}: {source}", .path.display())]
-    Write {
-        path: PathBuf,
-        source: std::io::Error,
-    },
-}
 
 /// Why `landscape.ron` or the landscape mesh registry could not be accessed.
 #[derive(Debug, Error)]
@@ -69,65 +41,6 @@ enum LandscapeFileError {
         path: PathBuf,
         source: std::io::Error,
     },
-}
-
-/// The mesh scale as it was read from disk when the author started editing it.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-struct MeshScaleBaseline {
-    /// Mesh the scale belongs to; `None` when no mesh is linked.
-    mesh_id: Option<u32>,
-    /// Value first shown in the scale widget for that mesh.
-    scale: f32,
-}
-
-impl MeshScaleBaseline {
-    /// Reads the current scale of `mesh_id` from disk.
-    fn load(
-        mesh_id: Option<u32>,
-        available_meshes: &[CreatureReference],
-        campaign_dir: Option<&Path>,
-    ) -> Self {
-        Self {
-            mesh_id,
-            scale: load_mesh_scale(mesh_id, available_meshes, campaign_dir),
-        }
-    }
-}
-
-/// Re-reads the baseline and the widget buffer when the selected mesh no longer
-/// matches the one they were read from. Returns `true` when they were reloaded.
-fn sync_mesh_scale(
-    selected_mesh: Option<u32>,
-    available_meshes: &[CreatureReference],
-    campaign_dir: Option<&Path>,
-    baseline: &mut MeshScaleBaseline,
-    buffer: &mut f32,
-) -> bool {
-    if baseline.mesh_id == selected_mesh {
-        return false;
-    }
-    *baseline = MeshScaleBaseline::load(selected_mesh, available_meshes, campaign_dir);
-    *buffer = baseline.scale;
-    true
-}
-
-/// Decides whether saving must write a mesh scale.
-///
-/// Returns the mesh to update only when a mesh is selected, `value` belongs to
-/// that mesh, and the author changed it from the value read from disk.
-fn mesh_scale_to_write(
-    selected_mesh: Option<u32>,
-    baseline: MeshScaleBaseline,
-    value: f32,
-) -> Option<u32> {
-    let mesh_id = selected_mesh?;
-    if baseline.mesh_id != Some(mesh_id) {
-        return None;
-    }
-    let unchanged = value.to_bits() == baseline.scale.to_bits()
-        || (value - baseline.scale).abs()
-            <= value.abs().max(baseline.scale.abs()) * MESH_SCALE_TOLERANCE;
-    (!unchanged).then_some(mesh_id)
 }
 
 /// Signal requested by the Landscape editor.
@@ -199,14 +112,8 @@ pub struct LandscapeEditorState {
     /// entering edit mode. Populated once per edit session; used to drive
     /// the Mesh picker ComboBox without re-reading the registry every frame.
     available_meshes: Vec<CreatureReference>,
-    /// Scale value read from the linked mesh file's `CreatureDefinition.scale`
-    /// when entering edit mode. Allows the author to correct import-time scale
-    /// errors (e.g. OBJ imported at 0.01 instead of 1.0) without leaving the
-    /// Landscape Editor. Only meaningful when `edit_buffer.mesh_id` is `Some`.
-    mesh_scale_buffer: f32,
-    /// Mesh and scale that `mesh_scale_buffer` was loaded from. Saving writes
-    /// the mesh file only when the buffer differs from this.
-    mesh_scale_baseline: MeshScaleBaseline,
+    /// Set by "Edit mesh"; consumed by the host, which opens the sub-screen.
+    pub mesh_edit_requested: bool,
 
     /// Pending delete awaiting confirmation because the definition is still
     /// placed on one or more maps. `None` when no delete is in progress, or
@@ -287,12 +194,40 @@ impl LandscapeEditorState {
         self.texture_validation_cache = None;
         self.mesh_scale_preview_cache = None;
         self.available_meshes.clear();
-        self.mesh_scale_buffer = 1.0;
-        self.mesh_scale_baseline = MeshScaleBaseline::default();
         self.pending_delete_confirm = None;
         self.needs_initial_load = true;
         self.loaded_from_file = false;
         self.load_error = None;
+        self.mesh_edit_requested = false;
+    }
+
+    /// The definition being edited and its mesh ID, for the mesh sub-screen.
+    pub fn mesh_caller(&self) -> Option<(MeshCaller, u32)> {
+        let definition = self.edit_buffer.as_ref()?;
+        let caller = MeshCaller {
+            kind: MeshKind::Landscape,
+            id: definition.id,
+            name: definition.name.clone(),
+            placement: PlacementContext {
+                landscape_default_scale: definition.default_scale,
+                ..PlacementContext::default()
+            },
+            tint: definition.color_tint,
+        };
+        Some((caller, definition.mesh_id?))
+    }
+
+    /// Assigns a mesh to the definition being edited; saving it persists it.
+    pub fn assign_mesh(&mut self, mesh_id: u32) {
+        if let Some(definition) = self.edit_buffer.as_mut() {
+            definition.mesh_id = Some(mesh_id);
+        }
+    }
+
+    /// Drops values read from mesh files, after one was rewritten.
+    pub fn invalidate_mesh_cache(&mut self) {
+        self.texture_validation_cache = None;
+        self.mesh_scale_preview_cache = None;
     }
 
     /// Renders the landscape definition list and selected definition preview.
@@ -728,9 +663,6 @@ impl LandscapeEditorState {
         self.description_buffer = def.description.clone().unwrap_or_default();
         self.icon_buffer = def.icon.clone().unwrap_or_default();
         self.available_meshes = load_available_meshes(campaign_dir);
-        self.mesh_scale_baseline =
-            MeshScaleBaseline::load(def.mesh_id, &self.available_meshes, campaign_dir);
-        self.mesh_scale_buffer = self.mesh_scale_baseline.scale;
         self.edit_buffer = Some(def.clone());
         self.mode = LandscapeEditorMode::Edit;
     }
@@ -868,35 +800,12 @@ impl LandscapeEditorState {
                         }
                         ui.end_row();
 
-                        // The scale buffer must follow the mesh picked above.
-                        if sync_mesh_scale(
-                            buf.mesh_id,
-                            &self.available_meshes,
-                            ctx.campaign_dir.map(|p| p.as_path()),
-                            &mut self.mesh_scale_baseline,
-                            &mut self.mesh_scale_buffer,
-                        ) {
-                            ui.ctx().request_repaint();
-                        }
-
-                        // Mesh scale is only meaningful when a mesh is linked.
-                        // Editing this value updates CreatureDefinition.scale in the
-                        // mesh .ron file on Save, correcting import-time scale errors.
                         if buf.mesh_id.is_some() {
-                            ui.label("Mesh scale:");
-                            // The range includes the on-disk value, and existing
-                            // values are not clamped, so merely showing or
-                            // focusing the widget never counts as an edit.
-                            let loaded = self.mesh_scale_baseline.scale;
-                            ui.add(
-                                egui::DragValue::new(&mut self.mesh_scale_buffer)
-                                    .speed(0.001)
-                                    .range(
-                                        MESH_SCALE_MIN.min(loaded)..=MESH_SCALE_MAX.max(loaded),
-                                    )
-                                    .clamp_existing_to_range(false)
-                                    .max_decimals(MESH_SCALE_MAX_DECIMALS),
-                            );
+                            ui.label("Mesh file:");
+                            if ui.button("🛠 Edit mesh").clicked() {
+                                self.mesh_edit_requested = true;
+                                ui.ctx().request_repaint();
+                            }
                             ui.end_row();
                         }
 
@@ -941,8 +850,7 @@ impl LandscapeEditorState {
         });
     }
 
-    /// Writes `landscape.ron` with the edited definition, writes the mesh scale
-    /// if the author changed it, and returns to the list.
+    /// Writes `landscape.ron` with the edited definition and returns to the list.
     ///
     /// On any failure the form stays open with the author's values so the save
     /// can be retried, and the reason is reported through `ctx.status_message`.
@@ -958,7 +866,6 @@ impl LandscapeEditorState {
             );
             return;
         };
-        let mesh_id = edited.mesh_id;
 
         let Some(dir) = ctx.campaign_dir else {
             defs[idx] = edited;
@@ -978,19 +885,6 @@ impl LandscapeEditorState {
         defs[idx] = edited;
         *ctx.unsaved_changes = true;
 
-        if let Some(mid) =
-            mesh_scale_to_write(mesh_id, self.mesh_scale_baseline, self.mesh_scale_buffer)
-        {
-            if let Err(error) =
-                save_mesh_scale(dir, mid, &self.available_meshes, self.mesh_scale_buffer)
-            {
-                *ctx.status_message = format!(
-                    "Failed to save mesh scale {}: {error}",
-                    self.mesh_scale_buffer
-                );
-                return;
-            }
-        }
         self.close_edit();
     }
 
@@ -1203,82 +1097,6 @@ fn parse_top_level_scale(contents: &str) -> Option<f32> {
         }
     }
     None
-}
-
-/// Updates the top-level `scale:` field in a `CreatureDefinition` RON file
-/// by replacing just that one line in-place.
-///
-/// The file is read immediately before writing, so changes made to it since the
-/// edit began are kept. Does NOT deserialize/reserialize the full struct — that
-/// would reformat a 50 000-line mesh file and lose all original
-/// whitespace/structure.
-///
-/// # Errors
-///
-/// Returns [`MeshScaleError`] when the mesh is not registered, the file cannot
-/// be read or written, or it has no top-level scale line.
-fn save_mesh_scale(
-    campaign_dir: &Path,
-    mesh_id: u32,
-    available_meshes: &[CreatureReference],
-    scale: f32,
-) -> Result<(), MeshScaleError> {
-    let reference = available_meshes
-        .iter()
-        .find(|m| m.id == mesh_id)
-        .ok_or(MeshScaleError::UnknownMesh(mesh_id))?;
-    let path = campaign_dir.join(&reference.filepath);
-    let contents = match fs::read_to_string(&path) {
-        Ok(contents) => contents,
-        Err(source) => return Err(MeshScaleError::Read { path, source }),
-    };
-    let Some(updated) = replace_top_level_scale(&contents, scale) else {
-        return Err(MeshScaleError::ScaleNotFound { path });
-    };
-    fs::write(&path, updated).map_err(|source| MeshScaleError::Write { path, source })
-}
-
-/// Replaces the top-level `scale: <float>` line in a `CreatureDefinition` RON
-/// string without touching the rest of the file, including its line endings.
-///
-/// Scans the last 20 lines to locate the line. Returns `None` if not found.
-fn replace_top_level_scale(contents: &str, new_scale: f32) -> Option<String> {
-    let lines: Vec<&str> = contents.split_inclusive('\n').collect();
-    let start = lines.len().saturating_sub(20);
-
-    // Find the last top-level `scale: <float>` line (not a Vec3 tuple).
-    let target_idx = (start..lines.len()).rev().find(|&i| {
-        lines[i]
-            .trim()
-            .strip_prefix("scale:")
-            .is_some_and(|rest| rest.trim().trim_end_matches(',').parse::<f32>().is_ok())
-    })?;
-
-    let line = lines[target_idx];
-    let indent = &line[..line.len() - line.trim_start().len()];
-    let ending = &line[line.trim_end_matches(['\r', '\n']).len()..];
-
-    // Format the float so it always has a decimal point (RON requires it for f32).
-    let scale_str = if new_scale.fract() == 0.0 {
-        format!("{:.1}", new_scale)
-    } else {
-        format!("{}", new_scale)
-    };
-    let replacement = format!("{indent}scale: {scale_str},{ending}");
-
-    Some(
-        lines
-            .iter()
-            .enumerate()
-            .map(|(i, line)| {
-                if i == target_idx {
-                    replacement.as_str()
-                } else {
-                    line
-                }
-            })
-            .collect(),
-    )
 }
 
 /// Counts how many map placements across the whole campaign reference
@@ -1807,7 +1625,7 @@ mod tests {
     }
 
     // =========================================================================
-    // parse_top_level_scale / replace_top_level_scale unit tests
+    // parse_top_level_scale unit tests
     // =========================================================================
 
     fn make_creature_ron(scale: f32) -> String {
@@ -1859,53 +1677,6 @@ mod tests {
         let ron = "(id: 1, name: \"test\", meshes: [])";
         assert!(parse_top_level_scale(ron).is_none());
     }
-
-    #[test]
-    fn test_replace_top_level_scale_updates_value() {
-        let original = make_creature_ron(0.01);
-        let updated = replace_top_level_scale(&original, 1.0).unwrap();
-        assert!(
-            updated.contains("scale: 1.0,"),
-            "updated file should contain 'scale: 1.0,'"
-        );
-        assert!(
-            !updated.contains("scale: 0.01,"),
-            "old value should be gone"
-        );
-    }
-
-    #[test]
-    fn test_replace_top_level_scale_preserves_mesh_transforms_scale() {
-        let original = make_creature_ron(0.01);
-        let updated = replace_top_level_scale(&original, 2.5).unwrap();
-        // The mesh_transforms scale tuple must be untouched.
-        assert!(
-            updated.contains("scale: (1.0, 1.0, 1.0),"),
-            "mesh_transforms scale tuple should be preserved"
-        );
-        assert!(
-            updated.contains("scale: 2.5,"),
-            "top-level scale should be updated to 2.5"
-        );
-    }
-
-    #[test]
-    fn test_replace_top_level_scale_returns_none_when_not_found() {
-        let ron = "(id: 1, name: \"test\", meshes: [])";
-        assert!(replace_top_level_scale(ron, 1.0).is_none());
-    }
-
-    #[test]
-    fn test_parse_and_replace_roundtrip() {
-        let original = make_creature_ron(0.01);
-        assert!((parse_top_level_scale(&original).unwrap() - 0.01).abs() < 1e-6);
-        let updated = replace_top_level_scale(&original, 1.0).unwrap();
-        assert!((parse_top_level_scale(&updated).unwrap() - 1.0).abs() < 1e-6);
-    }
-
-    // =========================================================================
-    // Change-only mesh scale writes
-    // =========================================================================
 
     const MESH_A: u32 = 11000;
     const MESH_B: u32 = 11001;
@@ -1962,183 +1733,36 @@ mod tests {
         status
     }
 
-    /// Picks another mesh and refreshes the scale buffer as the edit form does.
-    fn select_mesh(state: &mut LandscapeEditorState, mesh_id: Option<u32>, root: &Path) {
-        state.edit_buffer.as_mut().unwrap().mesh_id = mesh_id;
-        sync_mesh_scale(
-            mesh_id,
-            &state.available_meshes,
-            Some(root),
-            &mut state.mesh_scale_baseline,
-            &mut state.mesh_scale_buffer,
-        );
-    }
-
     #[test]
-    fn test_mesh_scale_to_write_only_for_changed_value_of_selected_mesh() {
-        let baseline = MeshScaleBaseline {
-            mesh_id: Some(MESH_A),
-            scale: 0.5,
-        };
-
-        assert_eq!(mesh_scale_to_write(Some(MESH_A), baseline, 0.5), None);
-        assert_eq!(
-            mesh_scale_to_write(Some(MESH_A), baseline, 0.5 + f32::EPSILON),
-            None
-        );
-        assert_eq!(
-            mesh_scale_to_write(Some(MESH_A), baseline, 0.501),
-            Some(MESH_A)
-        );
-        assert_eq!(mesh_scale_to_write(Some(MESH_B), baseline, 2.0), None);
-        assert_eq!(mesh_scale_to_write(None, baseline, 2.0), None);
-    }
-
-    #[test]
-    fn test_save_edit_untouched_landscape_scale_does_not_overwrite_disk() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-
+    fn test_save_edit_leaves_mesh_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
         // CRLF endings would not survive any rewrite of the file.
-        let external = make_creature_ron(3.0).replace('\n', "\r\n");
-        fs::write(root.join(MESH_A_PATH), &external).unwrap();
+        let mesh = make_creature_ron(3.0).replace('\n', "\r\n");
+        fs::write(root.join("assets/mesh.ron"), &mesh).unwrap();
+        let mut def = landscape_definition(1, "Oak Tree", LandscapeCategory::Tree, &[]);
+        def.mesh_id = Some(11000);
+        let mut defs = vec![def];
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        let (mut unsaved, mut status, mut merge) = (false, String::new(), false);
+        let mut ctx = EditorContext::new(
+            Some(&root),
+            "data/landscape.ron",
+            &mut unsaved,
+            &mut status,
+            &mut merge,
+        );
 
-        let status = save(&mut state, &mut defs, Some(&root));
+        state.save_edit(&mut defs, &mut ctx);
 
         assert_eq!(
-            fs::read(root.join(MESH_A_PATH)).unwrap(),
-            external.as_bytes()
+            fs::read(root.join("assets/mesh.ron")).unwrap(),
+            mesh.as_bytes()
         );
-        assert!(status.is_empty(), "unexpected status: {status}");
         assert_eq!(state.mode, LandscapeEditorMode::List);
-    }
-
-    #[test]
-    fn test_save_edit_changed_scale_preserves_external_changes() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-        let external = make_creature_ron(3.0).replace("\"test\"", "\"renamed\"");
-        fs::write(root.join(MESH_A_PATH), external).unwrap();
-
-        state.mesh_scale_buffer = 2.5;
-        let status = save(&mut state, &mut defs, Some(&root));
-
-        assert_eq!(
-            fs::read_to_string(root.join(MESH_A_PATH)).unwrap(),
-            make_creature_ron(2.5).replace("\"test\"", "\"renamed\"")
-        );
-        assert!(status.is_empty(), "unexpected status: {status}");
-    }
-
-    #[test]
-    fn test_save_edit_mesh_switch_does_not_clobber_either_mesh() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 4.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-        state.mesh_scale_buffer = 2.5;
-
-        select_mesh(&mut state, Some(MESH_B), &root);
-        assert_eq!(state.mesh_scale_buffer, 4.0);
-        save(&mut state, &mut defs, Some(&root));
-
-        assert_eq!(defs[0].mesh_id, Some(MESH_B));
-        assert_eq!(
-            fs::read_to_string(root.join(MESH_A_PATH)).unwrap(),
-            make_creature_ron(0.5)
-        );
-        assert_eq!(
-            fs::read_to_string(root.join(MESH_B_PATH)).unwrap(),
-            make_creature_ron(4.0)
-        );
-    }
-
-    #[test]
-    fn test_save_edit_unsynced_mesh_switch_writes_no_scale() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 4.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-        state.mesh_scale_buffer = 2.5;
-        state.edit_buffer.as_mut().unwrap().mesh_id = Some(MESH_B);
-
-        save(&mut state, &mut defs, Some(&root));
-
-        assert_eq!(
-            fs::read_to_string(root.join(MESH_B_PATH)).unwrap(),
-            make_creature_ron(4.0)
-        );
-    }
-
-    #[test]
-    fn test_show_edit_mesh_switch_refreshes_scale_buffer() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 4.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-        state.edit_buffer.as_mut().unwrap().mesh_id = Some(MESH_B);
-
-        render_edit_form(&mut state, &mut defs, &root);
-
-        assert_eq!(state.mesh_scale_buffer, 4.0);
-        assert_eq!(state.mesh_scale_baseline.mesh_id, Some(MESH_B));
-    }
-
-    #[test]
-    fn test_show_edit_keeps_out_of_range_scale_untouched() {
-        let (_dir, root, mut defs) = mesh_campaign(250.0, 1.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-
-        render_edit_form(&mut state, &mut defs, &root);
-
-        assert_eq!(state.mesh_scale_buffer, 250.0);
-        assert_eq!(
-            mesh_scale_to_write(
-                Some(MESH_A),
-                state.mesh_scale_baseline,
-                state.mesh_scale_buffer
-            ),
-            None
-        );
-    }
-
-    /// Renders one headless frame of the edit form.
-    fn render_edit_form(
-        state: &mut LandscapeEditorState,
-        defs: &mut [LandscapeDefinition],
-        root: &PathBuf,
-    ) {
-        let mut unsaved = false;
-        let mut status = String::new();
-        let mut merge = false;
-        let egui_ctx = egui::Context::default();
-        let _ = egui_ctx.run_ui(egui::RawInput::default(), |ui| {
-            let mut ctx = EditorContext::new(
-                Some(root),
-                "data/landscape.ron",
-                &mut unsaved,
-                &mut status,
-                &mut merge,
-            );
-            state.show_edit(ui, defs, &mut ctx);
-        });
-    }
-
-    #[test]
-    fn test_save_edit_reports_mesh_scale_write_failure() {
-        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
-        let mut state = LandscapeEditorState::new();
-        state.enter_edit(0, &defs, Some(&root));
-        fs::remove_file(root.join(MESH_A_PATH)).unwrap();
-
-        state.mesh_scale_buffer = 2.5;
-        let status = save(&mut state, &mut defs, Some(&root));
-
-        assert!(status.contains("Failed to save mesh scale"), "{status}");
-        assert!(status.contains("mesh_a.ron"), "{status}");
-        assert!(!root.join(MESH_A_PATH).exists());
-        assert_eq!(state.mode, LandscapeEditorMode::Edit);
-        assert_eq!(state.mesh_scale_buffer, 2.5);
     }
 
     #[test]
@@ -2155,16 +1779,6 @@ mod tests {
         assert!(status.contains("landscape.ron"), "{status}");
         assert_eq!(state.mode, LandscapeEditorMode::Edit);
         assert!(state.edit_buffer.is_some());
-    }
-
-    #[test]
-    fn test_save_mesh_scale_unknown_mesh_returns_error() {
-        let dir = tempfile::tempdir().unwrap();
-
-        assert!(matches!(
-            save_mesh_scale(dir.path(), MESH_A, &[], 1.0),
-            Err(MeshScaleError::UnknownMesh(MESH_A))
-        ));
     }
 
     // =========================================================================
@@ -2376,14 +1990,5 @@ mod tests {
         assert!(load_available_meshes(Some(&root))
             .iter()
             .any(|mesh| mesh.id == MESH_A));
-    }
-
-    #[test]
-    fn test_replace_top_level_scale_preserves_crlf_endings() {
-        let original = make_creature_ron(0.01).replace('\n', "\r\n");
-
-        let updated = replace_top_level_scale(&original, 2.5).unwrap();
-
-        assert_eq!(updated, make_creature_ron(2.5).replace('\n', "\r\n"));
     }
 }

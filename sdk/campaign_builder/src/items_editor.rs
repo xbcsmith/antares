@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::editor_context::EditorContext;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_edit_screen::MeshCaller;
+use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
     autocomplete_spell_selector, autocomplete_tag_list_selector, dispatch_list_action,
     extract_item_tag_candidates, handle_reload, show_standard_list_item, DispatchActionState,
@@ -107,6 +110,8 @@ pub struct ItemsEditorState {
     pub filter_magical: Option<bool>,
     pub filter_cursed: Option<bool>,
     pub filter_quest: Option<bool>,
+    /// Set by "Edit mesh"; consumed by the host, which opens the sub-screen.
+    pub mesh_edit_requested: bool,
 }
 
 impl Default for ItemsEditorState {
@@ -122,6 +127,7 @@ impl Default for ItemsEditorState {
             filter_magical: None,
             filter_cursed: None,
             filter_quest: None,
+            mesh_edit_requested: false,
         }
     }
 }
@@ -129,6 +135,35 @@ impl Default for ItemsEditorState {
 impl ItemsEditorState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The item being edited and its mesh ID, for the mesh sub-screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use campaign_builder::items_editor::ItemsEditorState;
+    ///
+    /// let mut state = ItemsEditorState::new();
+    /// assert!(state.mesh_caller().is_none());
+    /// state.assign_mesh(9001);
+    /// assert_eq!(state.mesh_caller().unwrap().1, 9001);
+    /// ```
+    pub fn mesh_caller(&self) -> Option<(MeshCaller, u32)> {
+        let item = &self.edit_buffer;
+        let caller = MeshCaller {
+            kind: MeshKind::Item,
+            id: u32::from(item.id),
+            name: item.name.clone(),
+            placement: PlacementContext::default(),
+            tint: None,
+        };
+        Some((caller, item.mesh_id?))
+    }
+
+    /// Assigns a mesh to the item being edited; saving the item persists it.
+    pub fn assign_mesh(&mut self, mesh_id: u32) {
+        self.edit_buffer.mesh_id = Some(mesh_id);
     }
 
     pub fn default_item() -> Item {
@@ -1106,6 +1141,10 @@ impl ItemsEditorState {
                                             );
                                         }
                                     });
+                            }
+                            if ui.button("🛠 Edit mesh").clicked() {
+                                self.mesh_edit_requested = true;
+                                ui.ctx().request_repaint();
                             }
                         });
                         ui.label(

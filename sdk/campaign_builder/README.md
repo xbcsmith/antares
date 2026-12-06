@@ -354,7 +354,6 @@ sdk/campaign_builder/
 │   ├── npc_editor.rs           # NPC definitions editor
 │   ├── packager.rs             # Campaign packager / distribution tools
 │   ├── preview_features.rs     # Enhanced 3D preview options
-│   ├── preview_renderer.rs     # Simplified mesh preview renderer
 │   ├── proficiencies_editor.rs # Proficiency definitions editor
 │   ├── quests_editor.rs        # Quest, stage, and objective editor
 │   ├── races_editor.rs         # Race definitions editor

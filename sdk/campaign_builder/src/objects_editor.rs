@@ -56,6 +56,7 @@ use crate::mesh_bounds::PlacementContext;
 use crate::mesh_definition_editor::{
     validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
 };
+use crate::mesh_edit_screen::{show_mesh_panes, MeshPane};
 use crate::mesh_preview::{MeshPreview, PreviewRequest};
 use crate::mesh_store::{MeshEntry, MeshKind, MeshStore, MeshStoreError, SaveReport};
 use crate::ui_helpers::{
@@ -108,12 +109,6 @@ enum ObjectsEditorMode {
 /// assert_eq!(entry.name, "Barred Passage");
 /// ```
 pub type ObjectEntry = MeshEntry;
-
-/// Narrowest edit form shown beside the preview.
-const EDIT_FORM_MIN_WIDTH: f32 = 380.0;
-
-/// Narrowest preview column shown beside the edit form.
-const PREVIEW_COLUMN_MIN_WIDTH: f32 = 260.0;
 
 /// View state for the Objects editor tab.
 ///
@@ -500,6 +495,11 @@ impl ObjectsEditorState {
         self.mode = ObjectsEditorMode::Edit;
     }
 
+    /// ID of the object whose edit form is open.
+    pub fn editing_id(&self, entries: &[ObjectEntry]) -> Option<u32> {
+        entries.get(self.edit_index?).map(|entry| entry.id)
+    }
+
     /// Leaves the edit form, discarding the edit buffer.
     fn close_edit(&mut self) {
         self.edit_buffer = None;
@@ -537,40 +537,31 @@ impl ObjectsEditorState {
         }
 
         let id = original.id;
-        let mut candidate = entries.clone();
-        candidate[idx].name = new_name;
-        candidate[idx].definition = buf.clone();
+        let mut edited = original;
+        edited.name = new_name;
+        edited.definition = buf.clone();
 
         if let Some(dir) = campaign_dir {
-            match self.store.save_entry(dir, &mut candidate, id) {
-                Ok(report) if report.errors.is_empty() => {
+            match self.store.save_edit(dir, entries, edited) {
+                Ok(report) => {
                     if let Some(message) = report_message(&report) {
                         *status = message;
                     }
                 }
-                Ok(report) => {
-                    // Keep the external changes the merge adopted, but not the
-                    // edit that failed to reach disk.
-                    *entries = candidate;
+                Err(error) => {
+                    // External changes adopted on the way may have moved it.
                     if let Some(position) = entries.iter().position(|e| e.id == id) {
-                        entries[position] = original;
                         self.edit_index = Some(position);
                         self.selected = Some(position);
                     }
-                    self.edit_error = Some(format!(
-                        "Object not saved: {}",
-                        report.problems().join("; ")
-                    ));
-                    return false;
-                }
-                Err(error) => {
                     self.edit_error = Some(format!("Object not saved: {error}"));
                     return false;
                 }
             }
+        } else {
+            entries[idx] = edited;
         }
 
-        *entries = candidate;
         self.selected = entries.iter().position(|e| e.id == id);
         self.close_edit();
         true
@@ -597,8 +588,6 @@ impl ObjectsEditorState {
         } else {
             44.0
         };
-        let available = ui.available_size();
-        let column_height = (available.y - footer_reserved).max(80.0);
         // Registry facts about the edited entry, read before the scroll area.
         let entry = self.edit_index.and_then(|i| entries.get(i));
         let entry_id = entry.map(|e| e.id).unwrap_or(0);
@@ -619,20 +608,6 @@ impl ObjectsEditorState {
             kind: MeshKind::Object,
             placement: PlacementContext::default(),
             users: &users,
-        };
-        // Form and preview side by side when there is room, else stacked.
-        let side_by_side = available.x >= EDIT_FORM_MIN_WIDTH + PREVIEW_COLUMN_MIN_WIDTH;
-        let form_width = if side_by_side {
-            (available.x * 0.55).clamp(EDIT_FORM_MIN_WIDTH, available.x - PREVIEW_COLUMN_MIN_WIDTH)
-        } else {
-            available.x
-        };
-        // The separator and the spacing on both sides of it.
-        let separator_width = 1.0 + 2.0 * ui.spacing().item_spacing.x;
-        let preview_width = if side_by_side {
-            (available.x - form_width - separator_width).max(0.0)
-        } else {
-            available.x
         };
         let mesh_panel = &mut self.mesh_panel;
         let mesh_preview = &mut self.mesh_preview;
@@ -761,39 +736,15 @@ impl ObjectsEditorState {
             );
         };
 
-        if side_by_side {
-            ui.horizontal(|ui| {
-                let top_down = egui::Layout::top_down(egui::Align::Min);
-                ui.allocate_ui_with_layout(egui::vec2(form_width, column_height), top_down, |ui| {
-                    egui::ScrollArea::vertical()
-                        .id_salt("objects_editor_edit_scroll")
-                        .max_height(column_height)
-                        .auto_shrink([true, false])
-                        .show(ui, |ui| show_form(ui, buf));
-                });
-                ui.separator();
-                ui.allocate_ui_with_layout(
-                    egui::vec2(preview_width, column_height),
-                    top_down,
-                    |ui| {
-                        egui::ScrollArea::vertical()
-                            .id_salt("objects_editor_edit_preview_scroll")
-                            .max_height(column_height)
-                            .auto_shrink([true, false])
-                            .show(ui, |ui| show_preview(ui, buf));
-                    },
-                );
-            });
-        } else {
-            egui::ScrollArea::vertical()
-                .id_salt("objects_editor_edit_scroll")
-                .max_height(column_height)
-                .show(ui, |ui| {
-                    show_form(ui, buf);
-                    ui.separator();
-                    show_preview(ui, buf);
-                });
-        }
+        show_mesh_panes(
+            ui,
+            "objects_editor_edit",
+            footer_reserved,
+            |ui, pane| match pane {
+                MeshPane::Form => show_form(ui, buf),
+                MeshPane::Preview => show_preview(ui, buf),
+            },
+        );
 
         if let Some(error) = &self.edit_error {
             ui.colored_label(ui.visuals().error_fg_color, error);
@@ -932,7 +883,7 @@ fn next_object_id(entries: &[ObjectEntry]) -> u32 {
 }
 
 /// Status text for the conflicts and errors of a save, if there are any.
-fn report_message(report: &SaveReport) -> Option<String> {
+pub(crate) fn report_message(report: &SaveReport) -> Option<String> {
     let problems = report.problems();
     (!problems.is_empty()).then(|| problems.join("; "))
 }

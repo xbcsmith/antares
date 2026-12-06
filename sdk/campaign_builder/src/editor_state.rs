@@ -69,6 +69,9 @@ pub struct CampaignData {
     /// Object entries resolved from `data/object_mesh_registry.ron`.
     pub objects: Vec<objects_editor::ObjectEntry>,
 
+    /// Item, furniture and landscape mesh registries.
+    pub mesh_library: crate::mesh_library::MeshLibrary,
+
     /// Custom terrain definitions loaded from `data/terrain.ron`.
     ///
     /// Built-in terrain (IDs 13 000–13 011) is NOT stored here; it is
@@ -101,6 +104,7 @@ impl Default for CampaignData {
             levels: Vec::new(),
             objects: Vec::new(),
             terrain_definitions: Vec::new(),
+            mesh_library: Default::default(),
             // Seed the merged DB with builtins so it is never empty.
             terrain_db: antares::domain::world::terrain::builtin_terrain_db(),
         }
@@ -135,6 +139,15 @@ pub struct EditorRegistry {
 
     /// Monsters editor state.
     pub monsters_editor_state: MonstersEditorState,
+
+    /// Mesh sub-screen opened from the Items editor.
+    pub item_mesh_screen: Option<crate::mesh_edit_screen::MeshEditScreen>,
+
+    /// Mesh sub-screen opened from the Furniture editor.
+    pub furniture_mesh_screen: Option<crate::mesh_edit_screen::MeshEditScreen>,
+
+    /// Mesh sub-screen opened from the Landscape editor.
+    pub landscape_mesh_screen: Option<crate::mesh_edit_screen::MeshEditScreen>,
 
     /// Creatures editor state.
     pub creatures_editor_state: creatures_editor::CreaturesEditorState,
@@ -191,6 +204,9 @@ impl Default for EditorRegistry {
             campaign_editor_state: campaign_editor::CampaignMetadataEditorState::new(),
             config_editor_state: config_editor::ConfigEditorState::new(),
             items_editor_state: ItemsEditorState::new(),
+            item_mesh_screen: None,
+            furniture_mesh_screen: None,
+            landscape_mesh_screen: None,
             spells_editor_state: SpellsEditorState::new(),
             proficiencies_editor_state: proficiencies_editor::ProficienciesEditorState::new(),
             skills_editor_state: skills_editor::SkillsEditorState::new(),

@@ -336,24 +336,6 @@ fn test_save_asset_to_file() {
 }
 
 #[test]
-fn test_preview_dirty_flag() {
-    let mut state = CreaturesEditorState::new();
-
-    assert!(!state.preview_dirty); // Starts clean
-
-    // Modifying creature should set dirty flag
-    state.edit_buffer.scale = 2.0;
-    state.preview_dirty = true;
-
-    assert!(state.preview_dirty);
-
-    // Can clear flag
-    state.preview_dirty = false;
-
-    assert!(!state.preview_dirty);
-}
-
-#[test]
 fn test_mesh_transform_identity() {
     let transform = MeshTransform::identity();
 
@@ -390,39 +372,6 @@ fn test_creature_color_tint_optional() {
     state.edit_buffer.color_tint = None;
 
     assert!(state.edit_buffer.color_tint.is_none());
-}
-
-#[test]
-fn test_camera_distance_controls() {
-    let mut state = CreaturesEditorState::new();
-
-    assert_eq!(state.camera_distance, 5.0); // Default
-
-    // Zoom in
-    state.camera_distance = 2.0;
-    assert_eq!(state.camera_distance, 2.0);
-
-    // Zoom out
-    state.camera_distance = 8.0;
-    assert_eq!(state.camera_distance, 8.0);
-
-    // Clamped in UI to 1.0..=10.0 range
-    state.camera_distance = 1.0;
-    assert_eq!(state.camera_distance, 1.0);
-
-    state.camera_distance = 10.0;
-    assert_eq!(state.camera_distance, 10.0);
-}
-
-#[test]
-fn test_preview_options_defaults() {
-    let state = CreaturesEditorState::new();
-
-    assert!(state.show_grid);
-    assert!(!state.show_wireframe);
-    assert!(!state.show_normals);
-    assert!(state.show_axes);
-    assert_eq!(state.background_color, [0.2, 0.2, 0.25, 1.0]);
 }
 
 #[test]

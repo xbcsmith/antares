@@ -371,14 +371,14 @@ Add any missing registry entries or definitions to `data/test_campaign`.
 
 #### 4.5 Deliverables
 
-- [ ] D4.1 Shared mesh sub-screen
-- [ ] D4.2 Creatures tab uses panel and preview
-- [ ] D4.3 Landscape tab uses the sub-screen; old scale writer removed
-- [ ] D4.4 Furniture tab uses the sub-screen
-- [ ] D4.5 Items tab uses the sub-screen
-- [ ] D4.6 All five stores in the campaign lifecycle
-- [ ] D4.7 How-to guide and `implementations.md` updated
-- [ ] D4.8 This checklist marked `(completed)` per finished item
+- [x] D4.1 Shared mesh sub-screen (completed)
+- [x] D4.2 Creatures tab uses panel and preview (completed)
+- [x] D4.3 Landscape tab uses the sub-screen; old scale writer removed (completed)
+- [x] D4.4 Furniture tab uses the sub-screen (completed)
+- [x] D4.5 Items tab uses the sub-screen (completed)
+- [x] D4.6 All five stores in the campaign lifecycle (completed)
+- [x] D4.7 How-to guide and `implementations.md` updated (completed)
+- [x] D4.8 This checklist marked `(completed)` per finished item (completed)
 
 #### 4.6 Success Criteria
 

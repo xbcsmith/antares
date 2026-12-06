@@ -27,6 +27,10 @@ pub const SCALE_RANGE: RangeInclusive<f32> = 0.001..=100.0;
 /// Width or depth above this many tiles is flagged.
 const TILE_SIZE: f32 = 1.0;
 
+/// Decimals the scale field may show. A `DragValue` re-parses its own text, so
+/// too few would round an untouched value.
+const SCALE_MAX_DECIMALS: usize = 12;
+
 /// Why a mesh edit cannot be saved.
 #[derive(Debug, Error, PartialEq)]
 pub enum MeshEditError {
@@ -352,7 +356,11 @@ impl MeshDefinitionEditorState {
                 ui.add(
                     egui::DragValue::new(&mut definition.scale)
                         .speed(0.01)
-                        .range(SCALE_RANGE),
+                        .range(SCALE_RANGE)
+                        // Showing or focusing the field must not change a
+                        // value read from disk.
+                        .clamp_existing_to_range(false)
+                        .max_decimals(SCALE_MAX_DECIMALS),
                 );
                 ui.end_row();
 

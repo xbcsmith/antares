@@ -3180,6 +3180,7 @@ impl CampaignBuilderApp {
             .objects_editor_state
             .reset_for_new_campaign();
         self.campaign_data.objects.clear();
+        self.reset_mesh_library();
 
         self.campaign_data.maps.clear();
         self.editor_registry.maps_editor_state = MapsEditorState::new();
@@ -3385,6 +3386,8 @@ impl CampaignBuilderApp {
             Ok(notes) => save_warnings.extend(notes.iter().map(|n| format!("Objects: {}", n))),
             Err(e) => save_warnings.push(format!("Objects: {}", e)),
         }
+
+        save_warnings.extend(self.save_mesh_library());
 
         if let Err(e) = self.save_quests() {
             save_warnings.push(format!("Quests: {}", e));
@@ -3630,6 +3633,10 @@ impl CampaignBuilderApp {
                         .reset_for_new_campaign();
                     self.campaign_data.objects.clear();
                     self.load_objects();
+
+                    // Reset and load the other mesh registries.
+                    self.reset_mesh_library();
+                    self.load_mesh_library();
 
                     // Scan asset references and mark loaded data files
                     if let Some(ref mut manager) = self.asset_manager {

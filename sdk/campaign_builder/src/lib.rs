@@ -69,7 +69,10 @@ pub mod map_editor;
 pub mod material_editor;
 pub mod mesh_bounds;
 pub mod mesh_definition_editor;
+mod mesh_edit_host;
+pub mod mesh_edit_screen;
 pub mod mesh_glb_io;
+pub mod mesh_library;
 pub mod mesh_obj_io;
 pub mod mesh_preview;
 pub mod mesh_store;
@@ -81,7 +84,6 @@ pub mod obj_importer_ui;
 pub mod objects_editor;
 pub mod packager;
 pub mod preview_features;
-pub mod preview_renderer;
 pub mod primitive_generators;
 pub mod proficiencies_editor;
 pub mod quest_editor;
@@ -317,6 +319,9 @@ pub fn run() -> Result<(), eframe::Error> {
                                     .reset_for_new_campaign();
                                 app.campaign_data.objects.clear();
                                 app.load_objects();
+
+                                app.reset_mesh_library();
+                                app.load_mesh_library();
 
                                 app.sync_obj_importer_campaign_state();
 
@@ -1185,6 +1190,9 @@ impl eframe::App for CampaignBuilderApp {
             ),
             EditorTab::Audio => self.show_audio_editor(ui),
             EditorTab::Items => {
+                if self.show_mesh_screen(ui, mesh_store::MeshKind::Item) {
+                    return;
+                }
                 let mut items_ctx = EditorContext {
                     campaign_dir: self.campaign_dir.as_ref(),
                     data_file: &self.campaign.items_file,
@@ -1199,6 +1207,7 @@ impl eframe::App for CampaignBuilderApp {
                     &self.campaign_data.spells,
                     &mut items_ctx,
                 );
+                self.open_requested_mesh_screen(mesh_store::MeshKind::Item);
 
             }
             EditorTab::Spells => {
@@ -1333,6 +1342,9 @@ impl eframe::App for CampaignBuilderApp {
                 }
             }
             EditorTab::Landscape => {
+                if self.show_mesh_screen(ui, mesh_store::MeshKind::Landscape) {
+                    return;
+                }
                 let mut landscape_ctx = EditorContext::new(
                     self.campaign_dir.as_ref(),
                     &self.campaign.landscape_file,
@@ -1345,6 +1357,7 @@ impl eframe::App for CampaignBuilderApp {
                     &mut self.campaign_data.landscape_definitions,
                     &mut landscape_ctx,
                 );
+                self.open_requested_mesh_screen(mesh_store::MeshKind::Landscape);
                 if let Some(landscape_editor::LandscapeEditorSignal::OpenInObjImporter) =
                     self.editor_registry.landscape_editor_state.requested_signal.take()
                 {
@@ -1410,6 +1423,9 @@ impl eframe::App for CampaignBuilderApp {
                 }
             }
             EditorTab::Furniture => {
+                if self.show_mesh_screen(ui, mesh_store::MeshKind::Furniture) {
+                    return;
+                }
                 let available_mesh_ids: Vec<u32> = if self.obj_importer_state.furniture_id >= 10001
                 {
                     (10001..=self.obj_importer_state.furniture_id).collect()
@@ -1430,6 +1446,7 @@ impl eframe::App for CampaignBuilderApp {
                     &mut furniture_ctx,
                     &available_mesh_ids,
                 );
+                self.open_requested_mesh_screen(mesh_store::MeshKind::Furniture);
                 if let Some(furniture_editor::FurnitureEditorSignal::OpenInObjImporter) =
                     self.editor_registry.furniture_editor_state.requested_signal.take()
                 {
@@ -1488,6 +1505,7 @@ impl eframe::App for CampaignBuilderApp {
                             );
                             self.obj_importer_state.set_next_creature_id(next_item_id);
                             self.ui_state.status_message = importer_status;
+                            self.refresh_mesh_library();
                             self.ui_state.active_tab = EditorTab::Items;
                             ui.ctx().request_repaint();
                         }
@@ -1499,6 +1517,7 @@ impl eframe::App for CampaignBuilderApp {
                             );
                             self.obj_importer_state.set_next_furniture_id(next_furniture_id);
                             self.ui_state.status_message = importer_status;
+                            self.refresh_mesh_library();
                             self.ui_state.active_tab = EditorTab::Furniture;
                             ui.ctx().request_repaint();
                         }
@@ -1512,6 +1531,7 @@ impl eframe::App for CampaignBuilderApp {
                             self.obj_importer_state
                                 .set_next_landscape_mesh_id(next_landscape_mesh_id);
                             self.ui_state.status_message = importer_status;
+                            self.refresh_mesh_library();
                             self.ui_state.active_tab = EditorTab::Landscape;
                             ui.ctx().request_repaint();
                         }

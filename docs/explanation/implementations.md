@@ -1540,3 +1540,53 @@ preview draws inline masked meshes from both sides to match.
 The merged material in `build_grass_chunks_system` had the same omission and now
 sets `cull_mode` to `None` too. The game does not currently insert
 `GrassChunkConfig`, so chunking is inactive.
+
+## Campaign Builder: Mesh Editing Phase 4 - Rollout To All Mesh Tabs
+
+Implements phase 4 of
+[campaign_builder_mesh_editing_implementation_plan.md](campaign_builder_mesh_editing_implementation_plan.md).
+All five mesh kinds now use the shared definition panel and preview.
+
+### New modules
+
+| Module                | Content                                                    |
+| --------------------- | ---------------------------------------------------------- |
+| `mesh_library.rs`     | Item, furniture and landscape stores; ID resolution; users |
+| `mesh_edit_screen.rs` | Mesh sub-screen and the form-beside-preview layout         |
+| `mesh_edit_host.rs`   | Campaign lifecycle of the new stores and sub-screen wiring |
+
+`MeshStore::save_edit` holds the "write one edited entry or keep its old value"
+logic shared by the Objects editor and the sub-screen.
+
+### Resolving mesh IDs
+
+The sub-screen opens the file the game would load. `ObjectMeshDatabase::lookup`
+searches the object, landscape and furniture registries in that order for
+furniture and landscape definitions; items use the item registry only. A
+landscape definition must also be in the landscape registry, or the campaign
+does not load, so an ID missing there is reported as missing.
+
+### Behavior
+
+- The calling editor is not rendered while its sub-screen is open, so its edit
+  buffer is preserved.
+- Saving a changed mesh used by more than one definition lists the users and
+  requires a second Save.
+- An object that is open in the Objects editor is not written from another tab,
+  which would let the older buffer revert it later.
+- The three new stores are reset and loaded when a campaign is opened (from the
+  dialog or at startup), reset for a new campaign, saved with the campaign only
+  when a registry was loaded or has entries, and refreshed after an importer
+  export.
+- The mesh scale field no longer clamps or rounds a value merely by showing it.
+
+### Removed
+
+- `preview_renderer.rs` and `creatures_editor/preview_panel.rs`, with the
+  wireframe, normals, grid, background, triangle budget and live preview
+  controls of the old Creatures preview.
+- The creature scale slider and its 0.001 to 5.0 constants; creatures use the
+  panel's scale field (0.001 to 100).
+- The landscape editor's mesh scale field and its text-replacing file writer.
+  `mesh_store.rs` is now the only editor code that rewrites existing mesh files.
+  The importer still writes the files it exports.
