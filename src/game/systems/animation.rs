@@ -108,18 +108,21 @@ pub fn update_sprite_animations(time: Res<Time>, mut query: Query<&mut AnimatedS
 pub fn animation_playback_system(
     time: Res<Time>,
     mut query: Query<(&mut CreatureAnimation, &Children)>,
-    glb_nodes: Query<&Children, With<GlbModelNode>>,
+    glb_nodes: Query<Option<&Children>, With<GlbModelNode>>,
     mut transform_query: Query<&mut Transform>,
 ) {
     for (mut animation, root_children) in query.iter_mut() {
         // A GLB model with a yaw / axis-scale correction hangs under a
         // `GlbModelNode`; keyframes address the model's own nodes, never the
-        // correction node itself.
-        let children: &[Entity] = root_children
+        // correction node itself. The node has no `Children` until the GLB
+        // scene has loaded, so there is nothing to animate yet.
+        let children: &[Entity] = match root_children
             .iter()
             .find_map(|child| glb_nodes.get(child).ok())
-            .map(|node_children| &**node_children)
-            .unwrap_or(&**root_children);
+        {
+            Some(node_children) => node_children.map_or(&[], |c| &**c),
+            None => root_children,
+        };
         if !animation.playing {
             continue;
         }
@@ -329,6 +332,44 @@ mod tests {
                 .translation,
             Vec3::new(1.0, 2.0, 3.0)
         );
+    }
+
+    #[test]
+    fn test_animation_playback_skips_glb_model_node_before_scene_loads() {
+        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
+        use crate::domain::visual::MeshTransform;
+
+        let anim_def = AnimationDefinition {
+            name: "test".to_string(),
+            duration: 1.0,
+            keyframes: vec![Keyframe {
+                time: 0.0,
+                mesh_index: 0,
+                transform: MeshTransform {
+                    translation: [1.0, 2.0, 3.0],
+                    rotation: [0.0, 0.0, 0.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+            }],
+            looping: false,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.add_systems(Update, animation_playback_system);
+
+        let root = app.world_mut().spawn(CreatureAnimation::new(anim_def)).id();
+        let correction = Transform::from_rotation(Quat::from_rotation_y(1.0))
+            .with_scale(Vec3::new(1.0, 2.0, 1.0));
+        // No children: the GLB scene is still loading (or failed to load).
+        let node = app
+            .world_mut()
+            .spawn((GlbModelNode, correction, ChildOf(root)))
+            .id();
+
+        app.update();
+
+        assert_eq!(*app.world().get::<Transform>(node).unwrap(), correction);
     }
 
     #[test]

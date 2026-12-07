@@ -288,8 +288,9 @@ pub fn stand_item_meshes_upright(creature_def: &mut CreatureDefinition) {
 /// Computes the world-space Y of a dropped item's spawn origin.
 ///
 /// GLB-backed definitions (`glb_path` set, `meshes` empty) are lifted by
-/// [`CreatureDefinition::foot_ground_offset`] (`glb_y_offset * scale`) so the
-/// bottom of the model sits just above the floor.
+/// [`CreatureDefinition::foot_ground_offset`]
+/// (`glb_y_offset * scale * glb_axis_scale[1]`) so the bottom of the model sits
+/// just above the floor.
 ///
 /// Inline-mesh definitions are authored on the XZ plane. After the upright
 /// −π/2 X-rotation the minimum-Z vertex is the lowest point, so the origin is
@@ -890,5 +891,129 @@ mod tests {
     fn test_dropped_item_spawn_y_glb_on_vegetation_is_higher() {
         let def = glb_item(0.5, 0.95);
         assert!(dropped_item_spawn_y(&def, true) > dropped_item_spawn_y(&def, false));
+    }
+
+    // ===== GLB spawn transform =====
+
+    /// Content with one item whose mesh is a turned and stretched GLB model.
+    fn content_with_adjusted_glb_item(item_id: ItemId) -> GameContent {
+        use crate::domain::items::database::ItemMeshDatabase;
+        use crate::domain::items::types::{ConsumableData, ConsumableEffect, Item, ItemType};
+
+        let dir = tempfile::tempdir().expect("temp campaign");
+        std::fs::write(
+            dir.path().join("registry.ron"),
+            r#"[(id: 9001, name: "GlbItem", filepath: "item.ron")]"#,
+        )
+        .expect("write registry");
+        let mut definition = glb_item(2.0, 0.5);
+        definition.id = 9001;
+        definition.glb_yaw = 90.0;
+        definition.glb_axis_scale = [1.0, 3.0, 1.5];
+        std::fs::write(
+            dir.path().join("item.ron"),
+            ron::to_string(&definition).expect("serialize mesh"),
+        )
+        .expect("write mesh");
+
+        let mut db = crate::sdk::database::ContentDatabase::new();
+        db.item_meshes =
+            ItemMeshDatabase::load_from_registry(&dir.path().join("registry.ron"), dir.path())
+                .expect("load item meshes");
+        db.items
+            .add_item(Item {
+                id: item_id,
+                name: "Idol".to_string(),
+                item_type: ItemType::Consumable(ConsumableData {
+                    effect: ConsumableEffect::HealHp(1),
+                    is_combat_usable: false,
+                    duration_minutes: None,
+                }),
+                base_cost: 1,
+                sell_cost: 1,
+                alignment_restriction: None,
+                constant_bonus: None,
+                temporary_bonus: None,
+                spell_effect: None,
+                max_charges: 0,
+                is_cursed: false,
+                icon_path: None,
+                tags: vec![],
+                mesh_descriptor_override: None,
+                mesh_id: Some(9001),
+            })
+            .expect("add item");
+        GameContent::new(db)
+    }
+
+    /// A dropped GLB item composes its yaw and axis scale under the spawn
+    /// rotation and billboard, on a model node of its own.
+    #[test]
+    fn test_spawn_dropped_item_system_applies_glb_yaw_and_axis_scale() {
+        use crate::game::systems::glb_model::GlbModelNode;
+
+        let (map_id, tile_x, tile_y, item_id) = (1, 4, 7, 42);
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+        ));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.add_message::<ItemDroppedEvent>();
+        app.init_resource::<DroppedItemRegistry>();
+        app.insert_resource(content_with_adjusted_glb_item(item_id));
+        app.add_systems(Update, spawn_dropped_item_system);
+
+        app.world_mut().write_message(ItemDroppedEvent {
+            item_id,
+            charges: 0,
+            map_id,
+            tile_x,
+            tile_y,
+        });
+        app.update();
+
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<Entity, With<DroppedItem>>();
+        let root = roots.single(app.world()).expect("one dropped item");
+        assert!(app.world().get::<Billboard>(root).is_some());
+        assert!(app.world().get::<WorldAssetRoot>(root).is_none());
+        let children = app.world().get::<Children>(root).expect("model node");
+        assert_eq!(children.len(), 1);
+        let node = children[0];
+        assert!(app.world().get::<GlbModelNode>(node).is_some());
+        assert!(app.world().get::<WorldAssetRoot>(node).is_some());
+
+        let world = app
+            .world()
+            .get::<GlobalTransform>(node)
+            .expect("global transform")
+            .compute_transform();
+        let jitter = deterministic_drop_rotation(map_id, tile_x, tile_y, item_id);
+        let expected_rotation = Quat::from_rotation_y(jitter + 90.0_f32.to_radians());
+        assert!(
+            world.rotation.angle_between(expected_rotation) < 1e-3,
+            "rotation {:?}",
+            world.rotation
+        );
+        assert!(
+            world.scale.abs_diff_eq(Vec3::new(2.0, 6.0, 3.0), 1e-4),
+            "scale {:?}",
+            world.scale
+        );
+        let expected_translation = Vec3::new(
+            tile_x as f32 + TILE_CENTER_OFFSET,
+            DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 0.5 * 2.0 * 3.0,
+            tile_y as f32 + TILE_CENTER_OFFSET,
+        );
+        assert!(
+            world.translation.abs_diff_eq(expected_translation, 1e-4),
+            "translation {:?}",
+            world.translation
+        );
     }
 }

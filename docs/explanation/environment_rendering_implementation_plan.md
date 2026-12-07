@@ -26,10 +26,13 @@ ordered phases:
    per-entity grass, trees, shrubs, authored landscape props, procedural and
    imported furniture/signs/portals/doors, dropped items,
    NPC/monster/recruitable actors, and first-person camera eye height.
-5. **Phase 5**: Multi-variant `.glb` landscape asset coverage across all 7
-   `TreeType` species in both `data/test_campaign` and `campaigns/tutorial`,
-   complete deletion of `src/game/systems/advanced_trees.rs` and its obsolete
-   procedural branch/sphere/cone tests, and architecture reference alignment.
+5. **Phase 5**: Multi-variant `.glb` landscape asset selection across all 7
+   `TreeType` species (using `>= 2` generated `.glb` fixtures per species in
+   `data/test_campaign` and explicit species tags on the 14 existing `.glb`
+   landscape assets in `campaigns/tutorial`), complete deletion of
+   `src/game/systems/advanced_trees.rs`, `src/bin/generate_foliage_textures.rs`,
+   and legacy foliage PNG/spec dependencies, and architecture reference
+   alignment.
 
 ### Rules For Every Phase
 
@@ -89,7 +92,7 @@ ordered phases:
 | Material Cache          | `src/game/resources/terrain_material_cache.rs` (lines 1-200) & `src/game/systems/terrain_materials.rs` (lines 1-140)                             | `load_terrain_materials_startup_system` populates `TerrainMaterialCache` with one `Handle<StandardMaterial>` per `TerrainDefinition` (`base_color_texture` + `perceptual_roughness`, `normal_map_texture: None`). Also used by `WallType::Normal` (`src/game/systems/map.rs:2490-2505`) so walls inherit terrain diffuse textures.                                                                                                        |
 | Map Spawning            | `src/game/systems/map.rs` (lines 97-112, 682-760, 939-995, 2220-3220)                                                                            | `spawn_map` is invoked from two systems: `Startup` `spawn_map_system` (line 712) and `Update` `spawn_map_markers` (line 939, handling `MapChangeEvent` and `needs_map_refresh`). Spawns one `Plane3d`/`Cuboid` entity per tile at lines 2299-2450, plus walls, trees, grass, authored `LandscapePlacement` props, `EventMeshMarker` objects, procedural furniture/signs/portals, NPCs, encounters, recruitables, and locked door markers. |
 | Grass & Shaders         | `src/game/systems/advanced_grass.rs`, `src/game/systems/grass_instancing.rs`, `assets/shaders/grass.wgsl`, `assets/shaders/grass_instanced.wgsl` | Supports `GrassRenderMode::Instanced` (default GPU instancing via `GrassInstanceGpu` with `@location(10) i_normal: vec3<f32>` currently hardcoded to `[0.0, 1.0, 0.0]` at `grass_instancing.rs:175` and unused in `grass_instanced.wgsl:83-85`) and per-entity `ExtendedMaterial<StandardMaterial, GrassWindExtension>`.                                                                                                                  |
-| GLB & Landscape         | `src/game/systems/glb_model.rs`, `src/game/systems/glb_scene_loader.rs`, `src/domain/world/landscape.rs`                                         | `try_spawn_terrain_tree_as_landscape_mesh` (`map.rs:1954-2016`) matches `TreeType` against `LandscapeDefinition.tags` and spawns `.glb` scenes via `attach_glb_model` (`GlbHandleCache`), falling back to procedural `advanced_trees.rs` when no tag matches. `landscape_mesh_registry.ron` maps `LandscapeMeshId` (`11001..`) to `CreatureDefinition` wrapper `.ron` files that reference `.glb` paths via `glb_path`.                   |
+| GLB & Landscape         | `src/game/systems/glb_model.rs`, `src/game/systems/glb_scene_loader.rs`, `src/domain/world/landscape.rs`                                         | `try_spawn_terrain_tree_as_landscape_mesh` (`map.rs:1954-2016`) matches `TreeType` against `LandscapeDefinition.tags` and spawns `.glb` scenes via `attach_glb_model` (`GlbHandleCache`), falling back to procedural `advanced_trees.rs` when no tag matches. `landscape_mesh_registry.ron` maps `LandscapeMeshId` (`11000..`) to `CreatureDefinition` wrapper `.ron` files that reference `.glb` paths via `glb_path`.                   |
 | Camera & Config         | `src/game/systems/camera.rs` (lines 285-355), `src/sdk/game_config.rs` (lines 390-540), `src/bin/antares.rs` (lines 185-275)                     | `update_camera_system` hardcodes `camera_config.eye_height` (`1.5` in `campaigns/tutorial/config.ron`, `0.6` default). `antares.rs:194` sets `BEVY_ASSET_ROOT` to `campaign.root_path`, and `antares.rs:254-270` demonstrates UUID-backed internal asset injection (`ANTARES_TONEMAPPING_LUT_UUID`).                                                                                                                                      |
 | Normal Map CLI & Crates | `src/bin/generate_normal_map.rs` (lines 1-199), `Cargo.toml` (lines 17-61)                                                                       | `Cargo.toml` already includes `bevy = "0.19"`, `bevy_egui = "0.41"`, `noise = "0.9"`, `image = "0.25"`, `clap = "4.6"`, and `bytemuck = "1"`. `generate_normal_map.rs` currently runs a hardcoded clamp-to-edge RGB Sobel pass only on `assets/textures/trees/bark.png` -> `bark_normal.png` without CLI flags, tiling wrap-around borders, or an RGBA8 roughness alpha channel.                                                          |
 
@@ -128,13 +131,20 @@ ordered phases:
    procedural furniture/signs/portals, locked doors, dropped items, actors, and
    the first-person camera (`camera.rs:304,316`) assume `y = 0.0`, causing
    floating or buried geometry once terrain has continuous relief.
-7. **Live Campaign Missing Species Tags & Legacy Primitive Trees**: All 14
+7. **Live Campaign Missing Species Tags & Legacy Primitive Trees**:
+   `campaigns/tutorial` already contains 14 `.glb`-backed landscape assets
+   covering every `TreeType` species (`short_grizzled_oak_tree.glb`,
+   `tall_grizzled_oak_tree.glb`, `pine_tree.glb`, `cypress_tree.glb`,
+   `ancient_sequoia_tree.glb`, `birch_tree.glb`, `white_birch_tree.glb`,
+   `willow_tree.glb`, `palm_tree.glb`, `dead_tree.glb`, `shrub.glb`, plus
+   `acacia_tree.glb`, `maple_tree.glb`, and `pile_of_rocks.glb`), yet all 14
    entries in `campaigns/tutorial/data/landscape.ron` (lines 1-226) carry only
    `tags: ["imported"]` with zero species tags (`"oak"`, `"pine"`, `"birch"`,
    `"willow"`, `"palm"`, `"dead"`, `"shrub"`), causing runtime fallback to the
    3,926-line procedural `src/game/systems/advanced_trees.rs` sphere/cone
-   generator. `data/test_campaign/data/landscape.ron` also lacks `Birch` and
-   `Willow` definitions and multi-variant `.glb` coverage.
+   generator. Meanwhile `data/test_campaign/data/landscape.ron` still points to
+   multi-megabyte inline-RON meshes referencing `foliage_*.png` and lacks
+   `Birch`, `Willow`, and multi-variant `.glb` fixtures.
 
 ---
 
@@ -899,11 +909,21 @@ ordered phases:
 
 #### 5.1 Feature Work
 
-1. **Delete Legacy Procedural Primitive Tree Generator and Obsolete Tests**:
+1. **Delete Legacy Procedural Primitive Tree Generator, Foliage Stamp CLI, and
+   Obsolete Tests/Specs**:
    - Delete `src/game/systems/advanced_trees.rs` (`3,926` lines).
-   - Delete `tests/advanced_trees_integration_test.rs`.
-   - Delete `tests/foliage_rendering_test.rs` (which directly tests
-     `advanced_trees::generate_branch_graph` and `get_leaf_branches`).
+   - Delete `src/bin/generate_foliage_textures.rs` (`574` lines) and remove the
+     `[[bin]] name = "generate-foliage-textures"` target from `Cargo.toml`
+     (`lines 54-56`).
+   - Delete `tests/advanced_trees_integration_test.rs`,
+     `tests/foliage_rendering_test.rs`, and
+     `tests/foliage_texture_spec_test.rs`.
+   - Delete legacy procedural foliage/bark PNGs (`assets/textures/trees/` and
+     `campaigns/tutorial/assets/textures/trees/`) and obsolete root inline-RON
+     tree meshes
+     (`assets/meshes/{brush,dead_tree,oak_tree_short,palm_tree,pine_tree}.ron`)
+     once `data/test_campaign` inline-RON landscape meshes are migrated to
+     `.glb` wrappers in Section 5.3.
    - Remove `pub mod advanced_trees;` from `src/game/systems/mod.rs` (`line 6`).
    - Remove `super::advanced_trees::tree_lod_switching_system` registration from
      `MapRenderingPlugin::build` (`src/game/systems/map.rs:692`), remove
@@ -917,6 +937,15 @@ ordered phases:
      tests from `src/game/systems/procedural_meshes.rs` (`lines 142-148`,
      `285-475`, `925-1478`, `4270-4420`, `4710-4755`) and
      `src/game/systems/map.rs` (`lines 3695-3735`).
+   - Remove legacy `SDK-TEX-03..=09` procedural tree/foliage PNG checks
+     (`TreeTextureSpec`, `TreeTextureValidationIssue`,
+     `required_tree_texture_specs`, `validate_tree_texture_assets`,
+     `"assets/textures/trees"` in `ENGINE_ASSET_DIRS`, and their unit tests)
+     from `sdk/campaign_builder/src/asset_manager.rs` (`lines 370-520`,
+     `602-648`, `681`, `1807-1935`, `2046`, `3068-3200`) and
+     `sdk/campaign_builder/src/campaign_io.rs` (`lines 2733`, `3734-3756`) so
+     Campaign Builder never flags `.glb`-only campaigns for missing
+     `foliage_*.png` or `bark.png` files.
 2. **Implement Deterministic Multi-Variant `.glb` Landscape Spawning for All
    `TreeType` Species in `src/game/systems/map.rs`**:
    - Replace `try_spawn_terrain_tree_as_landscape_mesh`
@@ -931,7 +960,11 @@ ordered phases:
      species tag — sorted deterministically by `LandscapeId`.
    - Select variant index deterministically via
      `splitmix64_hash(map_id, pos.x, pos.y, sub_index, species_discriminant)`
-     modulo `candidates.len()`.
+     modulo `candidates.len()` (cleanly handling `candidates.len() == 1` as well
+     as `candidates.len() >= 2` so species with a single `.glb` spawn that
+     `.glb` with per-instance yaw/scale/tilt variation, while species with
+     multiple `.glb` entries automatically diversify across all registered
+     variants).
    - Apply deterministic per-instance visual jitter:
      - Yaw rotation: `tile.visual.rotation_y` if `Some`, otherwise deterministic
        `0.0..360.0` degrees from hash bits `16..32`.
@@ -945,10 +978,8 @@ ordered phases:
      entries for a species, emit a rate-limited `tracing::warn!` once per
      `(map_id, species)` and skip spawning (never fall back to procedural
      primitive spheres or cones).
-3. **Curate Complete Multi-Variant `.glb` + `.ron` Wrapper Coverage Across All 7
-   `TreeType` Species**:
-   - Recall the 3-tier registry architecture enforced by `ContentDatabase`
-     (`src/sdk/database.rs:998-1053`):
+3. **Follow the 3-Tier `.glb` Landscape Registry Architecture**:
+   - Enforced by `ContentDatabase` (`src/sdk/database.rs:998-1053`):
      1. `data/landscape.ron`: `LandscapeDefinition` entries (`id`, `name`,
         `category`, `tags: ["imported", "<species>"]`, `mesh_id: Some(110XX)`).
      2. `data/landscape_mesh_registry.ron`: `LandscapeMeshRegistryEntry` entries
@@ -976,28 +1007,40 @@ ordered phases:
 
 1. **Update `data/test_campaign/` Self-Contained Fixture (Mandatory Per
    `AGENTS.md` Rule 5)**:
-   - Add distinct minimal valid binary `.glb` mesh fixtures under
-     `data/test_campaign/assets/meshes/landscape/` (modeled after
-     `data/test_campaign/assets/creatures/test_triangle.glb`), wrapper `.ron`
-     files (`meshes: []`, `glb_path: Some(...)`),
+   - Replace the 5 legacy inline-RON landscape meshes in
+     `data/test_campaign/assets/meshes/landscape/{brush,dead_tree,oak_tree_short,palm_tree,pine_tree}.ron`
+     (`~41 MB` of inline vertex arrays referencing `foliage_*.png` and
+     `bark.png`) with 14 lightweight valid binary glTF 2.0 `.glb` mesh fixtures
+     under `data/test_campaign/assets/meshes/landscape/` (modeled after
+     `data/test_campaign/assets/meshes/test_triangle.glb`, `~600-900` bytes each
+     with embedded solid-color PBR materials), thin `.ron` wrappers
+     (`meshes: []`, `glb_path: Some(...)`),
      `data/test_campaign/data/landscape_mesh_registry.ron` entries, and
-     `data/test_campaign/data/landscape.ron` definitions so every one of the 7
-     `TreeType` species (`oak`, `pine`, `birch`, `willow`, `dead`, `shrub`,
-     `palm`) resolves to `>= 2` distinct `.glb`-backed `LandscapeDefinition`
-     entries (`>= 14` entries total).
-2. **Update `campaigns/tutorial/` Live Campaign Landscape Registry & Tags**:
-   - Add explicit species tags (`"oak"`, `"pine"`, `"birch"`, `"willow"`,
-     `"palm"`, `"dead"`, `"shrub"`) to all corresponding entries in
-     `campaigns/tutorial/data/landscape.ron` (e.g., `Short Grizzled Oak Tree`
-     and `Tall Grizzled Oak Tree` tagged `["imported", "oak"]`; `Birch Tree` and
-     `White Birch Tree` tagged `["imported", "birch"]`; `Pine Tree` and
-     `Cypress Tree` / second pine `.glb` tagged `["imported", "pine"]`).
-   - Add new distinct `.glb` binary mesh files (not rescaled duplicate `.ron`
-     wrappers reusing an existing `.glb`), their wrapper `.ron` files, and
-     corresponding `campaigns/tutorial/data/landscape_mesh_registry.ron` +
-     `campaigns/tutorial/data/landscape.ron` entries for single-GLB species
-     (`"willow"`, `"palm"`, `"dead"`, and `"shrub"`) so all 7 `TreeType` species
-     have `>= 2` distinct `.glb` mesh variants in `campaigns/tutorial`.
+     `data/test_campaign/data/landscape.ron` definitions (also removing emojis
+     from `icon` fields) so every one of the 7 `TreeType` species (`oak`,
+     `pine`, `birch`, `willow`, `dead`, `shrub`, `palm`) resolves to `>= 2`
+     distinct `.glb`-backed `LandscapeDefinition` entries (`14` entries total)
+     for automated multi-variant selection tests.
+2. **Tag Existing `.glb` Landscape Entries in
+   `campaigns/tutorial/data/landscape.ron` (Zero New Blender `.glb` Files
+   Required)**:
+   - Keep the 14 existing `.glb` assets and `.ron` wrappers in
+     `campaigns/tutorial/assets/meshes/landscape/` untouched and add explicit
+     species tags to `campaigns/tutorial/data/landscape.ron`:
+     - `"oak"`: `id: 8` `Short Grizzled Oak Tree` (`11007`), `id: 13`
+       `Tall Grizzled Oak Tree` (`11010`), plus `id: 15` `Maple Tree` (`11009`)
+       or keep `Maple`/`Acacia` as authored broadleaf trees (`2`+ oak variants)
+     - `"pine"`: `id: 2` `Pine Tree` (`11001`), `id: 9` `Giant Sequoia Tree`
+       (`11008`), `id: 14` `Cypress Tree` (`11012`) (`3` conifer variants)
+     - `"birch"`: `id: 4` `Birch Tree` (`11003`), `id: 12` `White Birch Tree`
+       (`11011`) (`2` birch variants)
+     - `"willow"`: `id: 16` `Willow Tree` (`11013`) (`1` existing `.glb`)
+     - `"palm"`: `id: 3` `Palm Tree` (`11002`) (`1` existing `.glb`)
+     - `"dead"`: `id: 5` `Dead Tree` (`11004`) (`1` existing `.glb`)
+     - `"shrub"`: `id: 6` `Shrub` (`11005`) (`1` existing `.glb`).
+   - Any additional `.glb` variants exported from Blender in the future can be
+     dropped in via `glb-migrate` and tagged with the species name with zero
+     engine changes.
 
 #### 5.4 Testing Requirements
 
@@ -1005,46 +1048,59 @@ ordered phases:
 | ----------------------------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `src/game/systems/map.rs`                 | `test_all_seven_tree_types_resolve_to_multiple_glb_variants_in_test_campaign` | Loading `data/test_campaign` via `ContentDatabase::load_campaign` finds `>= 2` `LandscapeDefinition` entries with valid registered `.glb`-backed `mesh_id` values for each of the 7 `TreeType` variants.   |
 | `src/game/systems/map.rs`                 | `test_forest_tiles_spawn_varied_deterministic_landscape_entities`             | Spawning a `6x6` `TERRAIN_FOREST` map twice with `data/test_campaign` produces identical `(LandscapeId, LandscapeMeshId, Transform)` tuples per tile while selecting both variant IDs across the 36 tiles. |
+| `src/game/systems/map.rs`                 | `test_single_candidate_species_spawns_with_deterministic_transform_jitter`    | When a species has exactly `1` matching `LandscapeDefinition`, tiles still spawn that `.glb` variant with deterministic per-tile yaw, scale (`[0.85, 1.18]`), and slope-clamped trunk tilt.                |
 | `src/game/systems/map.rs`                 | `test_missing_species_definition_logs_warning_and_spawns_zero_primitives`     | With an empty `ContentDatabase::new()`, a `TERRAIN_FOREST` tile spawns `0` primitive fallback tree meshes and does not panic.                                                                              |
 | `tests/visual_quality_validation_test.rs` | `test_test_campaign_landscape_glb_registry_integrity`                         | Every `LandscapeDefinition` in `data/test_campaign/data/landscape.ron` resolves through `landscape_mesh_registry.ron` to an existing `.glb` file on disk under `data/test_campaign/`.                      |
 
 #### 5.5 Deliverables
 
 - [ ] `src/game/systems/advanced_trees.rs`,
-      `tests/advanced_trees_integration_test.rs`, and
-      `tests/foliage_rendering_test.rs` deleted and all `advanced_trees` and
-      dead procedural tree/foliage material cache references removed from
+      `src/bin/generate_foliage_textures.rs` (plus `Cargo.toml` `[[bin]]`
+      entry), `tests/advanced_trees_integration_test.rs`,
+      `tests/foliage_rendering_test.rs`, `tests/foliage_texture_spec_test.rs`,
+      legacy `assets/textures/trees/` &
+      `campaigns/tutorial/assets/textures/trees/` PNGs, and legacy root
+      `assets/meshes/{brush,dead_tree,oak_tree_short,palm_tree,pine_tree}.ron`
+      deleted
+- [ ] Dead procedural tree/foliage cache code removed from
       `src/game/systems/mod.rs`, `src/game/systems/map.rs`, and
-      `src/game/systems/procedural_meshes.rs`
+      `src/game/systems/procedural_meshes.rs`, and legacy `SDK-TEX-03..=09` tree
+      PNG checks retired from `sdk/campaign_builder/src/asset_manager.rs` and
+      `sdk/campaign_builder/src/campaign_io.rs`
 - [ ] `spawn_terrain_vegetation_as_landscape_mesh` implemented in
-      `src/game/systems/map.rs` with deterministic multi-variant selection,
-      yaw/scale jitter, and slope-clamped trunk tilt
+      `src/game/systems/map.rs` with deterministic multi-variant selection (`1`
+      or `N` candidates), yaw/scale jitter, and slope-clamped trunk tilt
 - [ ] `data/test_campaign/assets/meshes/landscape/`,
       `data/test_campaign/data/landscape_mesh_registry.ron`, and
-      `data/test_campaign/data/landscape.ron` updated with `>= 2` distinct
-      `.glb`-backed variants for all 7 `TreeType` species
-- [ ] `campaigns/tutorial/assets/meshes/landscape/`,
-      `campaigns/tutorial/data/landscape_mesh_registry.ron`, and
-      `campaigns/tutorial/data/landscape.ron` updated with explicit species tags
-      and `>= 2` distinct `.glb` mesh variants for all 7 `TreeType` species
+      `data/test_campaign/data/landscape.ron` migrated from inline-RON meshes to
+      `14` lightweight `.glb`-backed fixtures (`2` variants for each of the 7
+      `TreeType` species)
+- [ ] `campaigns/tutorial/data/landscape.ron` updated with explicit species tags
+      (`"oak"`, `"pine"`, `"birch"`, `"willow"`, `"palm"`, `"dead"`, `"shrub"`)
+      mapping all 7 `TreeType` species onto the 14 existing tutorial `.glb`
+      landscape assets
 - [ ] Automated tests added for 7-species multi-variant `.glb` resolution,
-      deterministic variant diversity, `GlbHandleCache` reuse, and empty-DB
-      graceful skip
-- [ ] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
-      updated to remove `advanced_trees.rs` and document the `.glb`-only
+      single-candidate jitter, deterministic variant diversity, `GlbHandleCache`
+      reuse, and empty-DB graceful skip
+- [ ] `docs/reference/architecture.md`,
+      `docs/reference/campaign_content_format.md`,
+      `docs/explanation/modding_guide.md`, `sdk/campaign_builder/README.md`, and
+      `docs/explanation/implementations.md` updated to remove
+      `advanced_trees.rs` / `textures/trees/` and document the `.glb`-only
       vegetation pipeline
 - [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
       quality gates passing
 
 #### 5.6 Success Criteria
 
-- `src/game/systems/advanced_trees.rs`,
-  `tests/advanced_trees_integration_test.rs`, and
-  `tests/foliage_rendering_test.rs` no longer exist, and zero references to
-  `advanced_trees` remain anywhere in `src/`, `sdk/`, or `tests/`.
+- `src/game/systems/advanced_trees.rs`, `src/bin/generate_foliage_textures.rs`,
+  `tests/advanced_trees_integration_test.rs`, `tests/foliage_rendering_test.rs`,
+  and `tests/foliage_texture_spec_test.rs` no longer exist, and zero references
+  to `advanced_trees` or `foliage_*.png` remain in `src/`, `sdk/`, or `tests/`.
 - Every `TreeType` (`Oak`, `Pine`, `Birch`, `Willow`, `Dead`, `Shrub`, `Palm`)
-  spawns deterministic multi-variant `.glb` models in both `data/test_campaign`
-  and `campaigns/tutorial` without primitive sphere/cone fallbacks.
+  spawns deterministic `.glb` models in both `data/test_campaign` (`>= 2`
+  variants per species) and `campaigns/tutorial` (using the existing 14 Blender
+  `.glb` models) without primitive sphere/cone fallbacks.
 - All four quality gates (`cargo fmt --all`,
   `cargo check --all-targets --all-features`,
   `cargo clippy --all-targets --all-features -- -D warnings`,

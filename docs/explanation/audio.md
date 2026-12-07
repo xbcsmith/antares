@@ -1,6 +1,6 @@
 # Audio
 
-generate audio for sound effects for a Fantasy RPG game. Short clips that can be used in game for door openings, chest openeings, sword swing and miss, bow and arrow shots hit and miss. 
+generate audio for sound effects for a Fantasy RPG game. Short clips that can be used in game for door openings, chest openeings, sword swing and miss, bow and arrow shots hit and miss.
 
 
 generate audio for sound effects for a Fantasy RPG game. Short clips that can be used in game engine
