@@ -734,6 +734,8 @@ fn write_glb_backed_ron(
         glb_path: Some(glb_path.to_string()),
         glb_y_offset: def.glb_y_offset,
         glb_scene_index: def.glb_scene_index,
+        glb_yaw: def.glb_yaw,
+        glb_axis_scale: def.glb_axis_scale,
     };
 
     let pretty = ron::ser::PrettyConfig::new()

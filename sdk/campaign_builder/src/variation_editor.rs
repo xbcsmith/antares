@@ -433,6 +433,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         let buffer = VariationCreateBuffer::from_creature(&creature);

@@ -1024,6 +1024,8 @@ mod tests {
             glb_path: Some("assets/meshes/items/test_item.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.inner.add_creature(glb_creature).unwrap();
 

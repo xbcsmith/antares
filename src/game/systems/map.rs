@@ -24,6 +24,7 @@ use crate::game::systems::creature_spawning::spawn_creature;
 use crate::game::systems::furniture_rendering::{
     imported_furniture_scale, resolve_furniture_fields,
 };
+use crate::game::systems::glb_model::attach_glb_model;
 use crate::game::systems::glb_scene_loader::glb_scene_loader_system;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::{advanced_trees, procedural_meshes, vegetation_placement};
@@ -1345,7 +1346,7 @@ pub(crate) fn spawn_imported_furniture_mesh(
                     .from_asset(glb_path.to_string()),
             )
         });
-        commands.entity(root).insert(WorldAssetRoot(handle));
+        attach_glb_model(commands, root, handle, creature_def);
     } else {
         for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
             let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
@@ -1526,7 +1527,7 @@ fn spawn_event_meshes(
                             .from_asset(glb_path.to_string()),
                     )
                 });
-                commands
+                let root = commands
                     .spawn((
                         Name::new(format!("EventMesh: {}", mesh_id_str)),
                         Transform::from_translation(world_pos)
@@ -1536,9 +1537,10 @@ fn spawn_event_meshes(
                         Visibility::default(),
                         InheritedVisibility::default(),
                         ViewVisibility::default(),
-                        WorldAssetRoot(handle),
                     ))
-                    .id()
+                    .id();
+                attach_glb_model(commands, root, handle, creature_def);
+                root
             } else {
                 // RON rendering path: existing code unchanged.
                 let root = commands
@@ -1707,7 +1709,7 @@ fn spawn_imported_landscape_mesh(
                     .from_asset(glb_path.to_string()),
             )
         });
-        commands.entity(root).insert(WorldAssetRoot(handle));
+        attach_glb_model(commands, root, handle, creature_def);
         return root;
     }
     // RON rendering path: existing mesh loop unchanged.
@@ -4413,6 +4415,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4507,6 +4511,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4604,6 +4610,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4941,6 +4949,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -7763,6 +7773,8 @@ mod ground_lift_tests {
             glb_path: Some("assets/meshes/centred.glb".to_string()),
             glb_y_offset: 0.95,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -7774,6 +7786,14 @@ mod ground_lift_tests {
     #[test]
     fn test_ground_lift_enlarged_instance_is_not_buried() {
         assert!((ground_lift(&centred_glb(1.0), 2.0) - 1.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_ground_lift_includes_axis_scale_y() {
+        let mut def = centred_glb(2.0);
+        def.glb_axis_scale = [1.0, 2.0, 1.0];
+        // 0.95 offset * 2.0 applied scale * 2.0 axis stretch
+        assert!((ground_lift(&def, 2.0) - 3.8).abs() < 1e-5);
     }
 
     #[test]
@@ -7894,5 +7914,245 @@ mod imported_furniture_scale_tests {
         assert!(transform.scale.abs_diff_eq(Vec3::splat(1.5), 1e-6));
         // The model's base is 0.8 model units below its origin.
         assert!((transform.translation.y - 0.8 * 1.5).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod glb_model_spawn_site_tests {
+    //! Every GLB spawn site routes through `attach_glb_model`, so a definition
+    //! with `glb_yaw` / `glb_axis_scale` yields the same combined world
+    //! transform at each of them.
+
+    use super::{
+        spawn_event_meshes, spawn_imported_furniture_mesh, spawn_imported_landscape_mesh,
+        GlbHandleCache,
+    };
+    use crate::domain::types::Position;
+    use crate::domain::visual::CreatureDefinition;
+    use crate::domain::world::{
+        self, FurnitureFlags, FurnitureType, LandscapeCategory, LandscapeDefinition,
+        LandscapeFlags, LandscapePlacement,
+    };
+    use crate::game::systems::glb_model::GlbModelNode;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+
+    fn glb_definition(yaw: f32, axis: [f32; 3]) -> CreatureDefinition {
+        CreatureDefinition {
+            glb_path: Some("assets/meshes/objects/model.glb".to_string()),
+            glb_y_offset: 0.5,
+            scale: 2.0,
+            glb_yaw: yaw,
+            glb_axis_scale: axis,
+            ..CreatureDefinition::default()
+        }
+    }
+
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app
+    }
+
+    /// Returns the root's transform composed with its model node's transform,
+    /// asserting the model node exists exactly when `expect_node` is set.
+    fn combined(app: &App, root: Entity, expect_node: bool) -> Transform {
+        let root_transform = *app.world().get::<Transform>(root).expect("root transform");
+        match app.world().get::<Children>(root) {
+            Some(children) => {
+                assert!(expect_node, "no model node expected");
+                assert_eq!(children.len(), 1);
+                assert!(app.world().get::<GlbModelNode>(children[0]).is_some());
+                assert!(app.world().get::<WorldAssetRoot>(root).is_none());
+                root_transform.mul_transform(*app.world().get::<Transform>(children[0]).unwrap())
+            }
+            None => {
+                assert!(!expect_node, "model node expected");
+                assert!(app.world().get::<WorldAssetRoot>(root).is_some());
+                root_transform
+            }
+        }
+    }
+
+    fn assert_combined(t: Transform, scale: Vec3) {
+        assert!(t.scale.abs_diff_eq(scale, 1e-5), "scale {:?}", t.scale);
+        let turned = t.rotation * Vec3::X;
+        assert!(
+            turned.abs_diff_eq(Vec3::NEG_Z, 1e-5),
+            "a 90 degree yaw turns +X to -Z, got {turned:?}"
+        );
+    }
+
+    #[test]
+    fn test_furniture_site_applies_yaw_and_axis_scale_and_lifts_by_stretched_offset() {
+        let mut app = test_app();
+        let definition = glb_definition(90.0, [1.0, 3.0, 1.0]);
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_furniture_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        Vec3::ZERO,
+                        None,
+                        1.0,
+                        1,
+                        Position::new(0, 0),
+                        &definition,
+                        None,
+                        FurnitureType::Table,
+                        &FurnitureFlags::default(),
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+        let t = combined(&app, root, true);
+        // Furniture scale 1.0 times the mesh scale 2.0, stretched 3x on Y.
+        assert_combined(t, Vec3::new(2.0, 6.0, 2.0));
+        // glb_y_offset 0.5 * scale 2.0 * axis y 3.0
+        let lift = app.world().get::<Transform>(root).unwrap().translation.y;
+        assert!((lift - 3.0).abs() < 1e-5, "lift was {lift}");
+    }
+
+    #[test]
+    fn test_landscape_site_applies_yaw_and_axis_scale() {
+        let mut app = test_app();
+        let definition = glb_definition(90.0, [2.0, 1.0, 1.0]);
+        let landscape = LandscapeDefinition {
+            id: 1,
+            name: "Tree".to_string(),
+            category: LandscapeCategory::Tree,
+            default_scale: 1.0,
+            color_tint: None,
+            flags: LandscapeFlags::default(),
+            icon: None,
+            tags: vec![],
+            mesh_id: Some(11001),
+            description: None,
+        };
+        let placement = LandscapePlacement::new(1, Position::new(1, 1));
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_landscape_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        1,
+                        None,
+                        &placement,
+                        &landscape,
+                        11001,
+                        &definition,
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+        assert_combined(combined(&app, root, true), Vec3::new(4.0, 2.0, 2.0));
+    }
+
+    #[test]
+    fn test_event_mesh_site_applies_yaw_and_axis_scale_and_defaults_keep_root() {
+        use std::io::Write;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("assets/meshes/objects");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(tmp.path().join("data")).unwrap();
+        let mut registry = String::from("[\n");
+        for (id, extra) in [
+            (10001, "glb_yaw: 90.0, glb_axis_scale: (2.0, 1.0, 1.0),"),
+            (10002, ""),
+        ] {
+            std::fs::File::create(dir.join(format!("m{id}.ron")))
+                .unwrap()
+                .write_all(
+                    format!(
+                        "(id: {id}, name: \"M{id}\", meshes: [], mesh_transforms: [], scale: 2.0, \
+                         glb_path: Some(\"assets/meshes/objects/model.glb\"), {extra})"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            registry.push_str(&format!(
+                "(id: {id}, name: \"M{id}\", filepath: \"assets/meshes/objects/m{id}.ron\"),\n"
+            ));
+        }
+        registry.push(']');
+        let registry_path = tmp.path().join("data/object_mesh_registry.ron");
+        std::fs::write(&registry_path, registry).unwrap();
+        let db = world::ObjectMeshDatabase::load_from_registry(&registry_path, tmp.path())
+            .expect("registry with GLB definitions loads");
+
+        let mut map = world::Map::new(1, "T".to_string(), "T".to_string(), 6, 6);
+        for (pos, id) in [
+            (Position::new(1, 1), "10001"),
+            (Position::new(3, 3), "10002"),
+        ] {
+            map.add_event(
+                pos,
+                world::MapEvent::Treasure {
+                    name: "Chest".to_string(),
+                    description: String::new(),
+                    loot: vec![],
+                    mesh_id: Some(id.to_string()),
+                    dialogue_id: None,
+                },
+            );
+        }
+
+        let mut app = test_app();
+        app.world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_event_meshes(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        &map,
+                        &db,
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+
+        let world = app.world_mut();
+        let mut query = world.query::<(Entity, &Name)>();
+        let roots: Vec<(Entity, String)> = query
+            .iter(world)
+            .filter(|(_, n)| n.as_str().starts_with("EventMesh:"))
+            .map(|(e, n)| (e, n.to_string()))
+            .collect();
+        assert_eq!(roots.len(), 2);
+        for (root, name) in roots {
+            if name.ends_with("10001") {
+                assert_combined(combined(&app, root, true), Vec3::new(4.0, 2.0, 2.0));
+            } else {
+                let t = combined(&app, root, false);
+                assert!(t.scale.abs_diff_eq(Vec3::splat(2.0), 1e-5));
+            }
+        }
     }
 }

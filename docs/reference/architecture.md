@@ -2577,6 +2577,36 @@ one of two branches determined by the `CreatureDefinition.glb_path` field:
    GPU-native compression (BC7/ASTC); `zstd_rust` adds Zstandard decompression
    for supercompressed KTX2 payloads. This reduces VRAM usage and load times.
 
+**GLB rotation and per-axis scale**
+
+`CreatureDefinition` carries two optional corrections for GLB models. Both
+default to the identity, so existing RON files need no edits. Inline meshes
+ignore them; they use `mesh_transforms`.
+
+| Field            | Type       | Default           | Meaning                                              |
+| ---------------- | ---------- | ----------------- | ---------------------------------------------------- |
+| `glb_yaw`        | `f32`      | `0.0`             | Degrees about Y, relative to the placement rotation  |
+| `glb_axis_scale` | `[f32; 3]` | `[1.0, 1.0, 1.0]` | Model-space multiplier applied together with `scale` |
+
+`validate` requires `glb_yaw` to be finite and every `glb_axis_scale` component
+to be finite and positive. `foot_ground_offset()` multiplies `glb_y_offset` by
+`glb_axis_scale[1]`, so stretched models still rest on the floor; the furniture,
+landscape and dropped-item lifts are derived from it.
+
+Facing, billboard and door systems overwrite the rotation of the placement
+root, so the correction never lives there. `attach_glb_model`
+(`src/game/systems/glb_model.rs`) is the single place that attaches a GLB to a
+spawned root, for creatures, event meshes, furniture, landscape and dropped
+items:
+
+- With default values it inserts `WorldAssetRoot` on the root, as before.
+- Otherwise it spawns a child marked `GlbModelNode` with the local transform
+  `rotation_y(glb_yaw) * scale(glb_axis_scale)` and puts `WorldAssetRoot` on
+  that child.
+
+`animation_playback_system` addresses the children of the `GlbModelNode` when
+one exists, so keyframes cannot overwrite the correction.
+
 **`GlbHandleCache` resource** (`src/game/resources/glb_assets.rs`):
 
 ```rust

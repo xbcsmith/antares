@@ -26,6 +26,7 @@
 
 use crate::game::components::creature::CreatureAnimation;
 use crate::game::components::sprite::AnimatedSprite;
+use crate::game::systems::glb_model::GlbModelNode;
 use bevy::prelude::*;
 
 /// System that updates animated sprite frames
@@ -107,9 +108,18 @@ pub fn update_sprite_animations(time: Res<Time>, mut query: Query<&mut AnimatedS
 pub fn animation_playback_system(
     time: Res<Time>,
     mut query: Query<(&mut CreatureAnimation, &Children)>,
+    glb_nodes: Query<&Children, With<GlbModelNode>>,
     mut transform_query: Query<&mut Transform>,
 ) {
-    for (mut animation, children) in query.iter_mut() {
+    for (mut animation, root_children) in query.iter_mut() {
+        // A GLB model with a yaw / axis-scale correction hangs under a
+        // `GlbModelNode`; keyframes address the model's own nodes, never the
+        // correction node itself.
+        let children: &[Entity] = root_children
+            .iter()
+            .find_map(|child| glb_nodes.get(child).ok())
+            .map(|node_children| &**node_children)
+            .unwrap_or(&**root_children);
         if !animation.playing {
             continue;
         }
@@ -125,7 +135,7 @@ pub fn animation_playback_system(
             // Find the keyframe that affects this time
             if keyframe.time <= current_time {
                 // Find the mesh entity (child at mesh_index)
-                if let Some(child) = children.iter().nth(keyframe.mesh_index) {
+                if let Some(child) = children.get(keyframe.mesh_index).copied() {
                     if let Ok(mut transform) = transform_query.get_mut(child) {
                         // Apply the keyframe transform
                         transform.translation = Vec3::from(keyframe.transform.translation);
@@ -265,6 +275,60 @@ mod tests {
         // Advance to keyframe time
         anim.advance(0.5);
         assert_eq!(anim.current_time, 0.5);
+    }
+
+    #[test]
+    fn test_animation_playback_leaves_glb_model_node_untouched() {
+        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
+        use crate::domain::visual::MeshTransform;
+
+        let anim_def = AnimationDefinition {
+            name: "test".to_string(),
+            duration: 1.0,
+            keyframes: vec![Keyframe {
+                time: 0.0,
+                mesh_index: 0,
+                transform: MeshTransform {
+                    translation: [1.0, 2.0, 3.0],
+                    rotation: [0.0, 0.0, 0.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+            }],
+            looping: false,
+        };
+
+        let mut app = App::new();
+        app.init_resource::<Time>();
+        app.add_systems(Update, animation_playback_system);
+
+        let root = app.world_mut().spawn(CreatureAnimation::new(anim_def)).id();
+        let yaw = Quat::from_rotation_y(1.0);
+        let node = app
+            .world_mut()
+            .spawn((
+                GlbModelNode,
+                Transform::from_rotation(yaw).with_scale(Vec3::new(1.0, 2.0, 1.0)),
+                ChildOf(root),
+            ))
+            .id();
+        let model_part = app
+            .world_mut()
+            .spawn((Transform::default(), ChildOf(node)))
+            .id();
+
+        app.update();
+
+        // The keyframe targets the model's own node, never the correction node.
+        let node_transform = app.world().get::<Transform>(node).unwrap();
+        assert!(node_transform.rotation.angle_between(yaw) < 1e-6);
+        assert_eq!(node_transform.scale, Vec3::new(1.0, 2.0, 1.0));
+        assert_eq!(
+            app.world()
+                .get::<Transform>(model_part)
+                .unwrap()
+                .translation,
+            Vec3::new(1.0, 2.0, 3.0)
+        );
     }
 
     #[test]

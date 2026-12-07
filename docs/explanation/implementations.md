@@ -1590,3 +1590,62 @@ does not load, so an ID missing there is reported as missing.
 - The landscape editor's mesh scale field and its text-replacing file writer.
   `mesh_store.rs` is now the only editor code that rewrites existing mesh files.
   The importer still writes the files it exports.
+
+## Campaign Builder: Mesh Editing Phase 5 - Rotation And Per-Axis Scale
+
+GLB models can now be turned about Y and stretched per axis, in the game and in
+the Campaign Builder. This is the one phase that changes `CreatureDefinition`;
+the user approved it on 2026-12-04.
+
+### Data
+
+`CreatureDefinition` gained `glb_yaw` (`f32`, degrees, default `0.0`) and
+`glb_axis_scale` (`[f32; 3]`, default `[1.0, 1.0, 1.0]`), both with `serde`
+defaults, so existing RON files load unchanged. `validate` rejects a non-finite
+yaw and any axis scale that is not finite and positive.
+`foot_ground_offset` multiplies the GLB lift by `glb_axis_scale[1]`.
+`ground_lift`, `dropped_item_spawn_y` and the placement profile derive from it,
+so stretched models still rest on the floor. About 120 struct literals across
+the workspace were updated.
+
+### Game
+
+`src/game/systems/glb_model.rs` holds `GlbModelNode` and `attach_glb_model`, the
+single place a GLB is attached to a spawned root. Creatures, event meshes,
+furniture, landscape and dropped items (through `spawn_creature`) all use it.
+
+- Default values: `WorldAssetRoot` stays on the root and no child exists, so
+  existing hierarchies are unchanged.
+- Otherwise a `GlbModelNode` child carries `rotation_y(glb_yaw) * scale(glb_axis_scale)`
+  and the `WorldAssetRoot`. Facing, billboard and door systems overwrite only the
+  root's rotation, so the correction survives them.
+- `animation_playback_system` indexes the `GlbModelNode`'s children when one
+  exists, so keyframes never overwrite the correction.
+- `glb_scene_loader` only counts `WorldAssetRoot` entities and needed no change.
+
+### Campaign Builder
+
+- The shared mesh panel has **Rotation**, three **Stretch** fields, a lock
+  proportions toggle (`scale_axes_locked`) and **Reset**. They are disabled for
+  inline meshes, which use `mesh_transforms`. The toggle starts unlocked.
+- `mesh_bounds::model_bounds` is the box before the fields apply and is what
+  **Snap to floor** measures; `definition_bounds` and `adjust_for_glb` give the
+  box the game places, used for **Size in game** and **Fit**. A yaw that is not a
+  multiple of 90 degrees reports the box around the turned box.
+- `PlacementProfile` carries the yaw and stretch, `place` applies them, and the
+  preview frames all eight corners of the model.
+- The Creatures editor's change detection includes both fields.
+
+### Tests
+
+RON files without the fields load with defaults; non-default values round trip;
+the ground offset follows `glb_axis_scale[1]`; defaults create no
+`GlbModelNode`; furniture, landscape, event mesh and creature spawn sites produce
+the expected combined transform; facing, billboard and door rotation and
+keyframe animation leave the node alone; bounds and `place` follow the fields.
+
+### Not Changed
+
+Collision stays tile based. A node rotated inside the GLB under unequal axis
+scales is skewed in the game; the preview and bounds compose full matrices for
+the node transforms, so the preview shows it.

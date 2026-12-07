@@ -88,18 +88,26 @@ pub const OPEN_CREATURE_TEMPLATES_SENTINEL: &str = "__campaign_builder::open_cre
 pub const RELOAD_CREATURES_SENTINEL: &str = "__campaign_builder::reload_creatures__";
 
 /// The creature fields the shared mesh panel can change.
-fn panel_fields(
-    definition: &CreatureDefinition,
-) -> (String, f32, f32, Option<String>, usize, Option<[f32; 4]>) {
+fn panel_fields(definition: &CreatureDefinition) -> PanelFields {
     (
-        definition.name.clone(),
-        definition.scale,
-        definition.glb_y_offset,
-        definition.glb_path.clone(),
-        definition.glb_scene_index,
-        definition.color_tint,
+        (
+            definition.name.clone(),
+            definition.scale,
+            definition.glb_y_offset,
+            definition.glb_path.clone(),
+            definition.glb_scene_index,
+            definition.color_tint,
+        ),
+        (definition.glb_yaw, definition.glb_axis_scale),
     )
 }
+
+/// Snapshot of [`panel_fields`]: identity and size fields, then the GLB
+/// rotation and stretch.
+type PanelFields = (
+    (String, f32, f32, Option<String>, usize, Option<[f32; 4]>),
+    (f32, [f32; 3]),
+);
 
 /// Editor mode for creatures
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -325,6 +333,8 @@ impl CreaturesEditorState {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -2462,6 +2472,8 @@ impl CreaturesEditorState {
     ///     glb_path: None,
     ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     /// let creatures = vec![creature];
     /// state.open_for_editing(&creatures, 0, "goblin.ron");
@@ -3053,6 +3065,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 2,
@@ -3064,6 +3078,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 1051,
@@ -3075,6 +3091,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
         ];
         let (monsters, npcs, templates, variants, custom) = state.count_by_category(&creatures);
@@ -3106,6 +3124,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 5,
@@ -3117,6 +3137,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
         ];
         assert_eq!(state.next_available_id(&creatures), 6);
@@ -3198,6 +3220,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 

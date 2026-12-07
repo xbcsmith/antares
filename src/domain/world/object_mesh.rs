@@ -1181,6 +1181,8 @@ mod tests {
             glb_path: Some("assets/meshes/test.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.meshes.insert("glb_key".to_string(), glb_def);
 
@@ -1207,6 +1209,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.meshes.insert("ron_key".to_string(), ron_def);
 
@@ -1243,6 +1247,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.meshes.insert("ron_key".to_string(), ron_def);
 

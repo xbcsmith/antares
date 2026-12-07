@@ -35,6 +35,8 @@ fn test_load_creature_asset() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     state.edit_buffer = creature.clone();
@@ -60,6 +62,8 @@ fn test_add_mesh_to_creature() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     let initial_count = state.edit_buffer.meshes.len();
@@ -102,6 +106,8 @@ fn test_remove_mesh_from_creature() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     let initial_count = state.edit_buffer.meshes.len();
@@ -137,6 +143,8 @@ fn test_duplicate_mesh() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     // Duplicate the mesh
@@ -187,6 +195,8 @@ fn test_reorder_meshes() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     // Swap first and last mesh
@@ -212,6 +222,8 @@ fn test_update_mesh_transform() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     // Update transform
@@ -247,6 +259,8 @@ fn test_update_mesh_color() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     let original_color = state.edit_buffer.meshes[0].color;
@@ -273,6 +287,8 @@ fn test_creature_scale_multiplier() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     assert_eq!(state.edit_buffer.scale, 1.0);
@@ -304,6 +320,8 @@ fn test_save_asset_to_file() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     // Save creature
@@ -358,6 +376,8 @@ fn test_creature_color_tint_optional() {
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     assert!(state.edit_buffer.color_tint.is_none());

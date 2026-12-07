@@ -35,7 +35,10 @@
 //!     scale: 1.0,
 //!     color_tint: None,
 //!     glb_path: None,
+//!     glb_y_offset: 0.0,
 //!     glb_scene_index: 0,
+//!     glb_yaw: 0.0,
+//!     glb_axis_scale: [1.0, 1.0, 1.0],
 //! };
 //!
 //! db.add_creature(creature).expect("Failed to add creature");
@@ -215,7 +218,10 @@ impl CreatureDatabase {
     ///     scale: 1.0,
     ///     color_tint: None,
     ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     ///
     /// assert!(db.add_creature(creature).is_ok());
@@ -415,7 +421,10 @@ impl CreatureDatabase {
     ///     scale: 1.0,
     ///     color_tint: None,
     ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     ///
     /// db.add_creature(creature).unwrap();
@@ -731,6 +740,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -866,6 +877,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         let creatures_vec = vec![creature];
@@ -924,6 +937,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         let result = db.add_creature(invalid_creature);
@@ -1434,6 +1449,8 @@ mod tests {
             glb_path: Some("assets/meshes/test.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         assert!(db.add_creature(creature).is_ok());
         assert!(db.validate().is_ok());
@@ -1469,6 +1486,8 @@ mod tests {
             glb_path: Some("meshes/foo.glb".to_string()), // missing "assets/" prefix
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // add_creature() calls CreatureDefinition::validate(), which only checks
         // mutual exclusivity, not the prefix. So this succeeds.

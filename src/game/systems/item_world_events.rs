@@ -857,6 +857,8 @@ mod tests {
             glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
             glb_y_offset,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -872,6 +874,15 @@ mod tests {
     fn test_dropped_item_spawn_y_glb_zero_offset_uses_clearance() {
         let y = dropped_item_spawn_y(&glb_item(1.0, 0.0), false);
         assert!((y - DROPPED_ITEM_GLB_FLOOR_CLEARANCE).abs() < 1e-6);
+    }
+
+    /// A stretched GLB item is lifted by the stretched base offset.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_scales_offset_with_axis_scale_y() {
+        let mut def = glb_item(2.0, 0.95);
+        def.glb_axis_scale = [1.0, 1.5, 1.0];
+        let y = dropped_item_spawn_y(&def, false);
+        assert!((y - (DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 0.95 * 2.0 * 1.5)).abs() < 1e-5);
     }
 
     /// Vegetated tiles lift GLB items higher than flat tiles.

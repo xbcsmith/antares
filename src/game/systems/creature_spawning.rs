@@ -52,6 +52,7 @@ use crate::game::resources::GlbHandleCache;
 use crate::game::systems::creature_meshes::{
     create_material_from_color, material_definition_to_bevy, mesh_definition_to_bevy,
 };
+use crate::game::systems::glb_model::attach_glb_model;
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 
@@ -119,6 +120,8 @@ use bevy::prelude::*;
 ///         glb_path: None,
 ///         glb_y_offset: 0.0,
 ///         glb_scene_index: 0,
+///         glb_yaw: 0.0,
+///         glb_axis_scale: [1.0, 1.0, 1.0],
 ///     };
 ///
 ///     // Spawn facing South (RON path — no GLB cache needed)
@@ -337,8 +340,9 @@ fn spawn_creature_glb(
             )
         });
 
-    // Spawn the root entity with WorldAssetRoot so Bevy's scene spawner
-    // attaches the GLB scene's child hierarchy asynchronously.
+    // Spawn the placement root; `attach_glb_model` then adds the WorldAssetRoot
+    // (on the root, or on a GlbModelNode child when yaw/axis scale are set) so
+    // Bevy's scene spawner attaches the GLB hierarchy asynchronously.
     let mut entity_cmds = commands.spawn((
         CreatureVisual {
             creature_id: creature_def.id,
@@ -352,7 +356,6 @@ fn spawn_creature_glb(
         Visibility::default(),
         InheritedVisibility::default(),
         ViewVisibility::default(),
-        WorldAssetRoot(handle),
     ));
 
     // Mirror the existing RON path: insert CreatureAnimation when provided.
@@ -360,7 +363,9 @@ fn spawn_creature_glb(
         entity_cmds.insert(CreatureAnimation::new(anim_def));
     }
 
-    entity_cmds.id()
+    let root = entity_cmds.id();
+    attach_glb_model(commands, root, handle, creature_def);
+    root
 }
 
 #[cfg(test)]
@@ -369,6 +374,7 @@ mod tests {
     use crate::domain::types::Direction;
     use crate::domain::visual::MeshDefinition;
     use crate::game::components::creature::SpawnCreatureRequest;
+    use crate::game::systems::glb_model::GlbModelNode;
     use bevy::ecs::system::RunSystemOnce;
 
     #[test]
@@ -417,6 +423,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -543,6 +551,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         // Verify creature definition is valid
@@ -587,6 +597,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature_def.validate().is_ok());
@@ -628,6 +640,8 @@ mod tests {
             glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         // Pre-populate the cache with a fake handle for the GLB path
@@ -680,6 +694,94 @@ mod tests {
             !has_mesh3d,
             "GLB creature root entity must not have a direct Mesh3d component"
         );
+    }
+
+    /// Spawns a GLB creature through `spawn_creature` and returns the app and root.
+    fn spawn_glb_creature(def: CreatureDefinition, facing: Option<Direction>) -> (App, Entity) {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        let mut cache = GlbHandleCache::default();
+        cache.scenes.insert(
+            def.glb_path.clone().expect("GLB definition"),
+            Handle::default(),
+        );
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_creature(
+                        &mut commands,
+                        &def,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        Vec3::new(2.0, 0.0, 3.0),
+                        None,
+                        None,
+                        facing,
+                        Some(&cache),
+                    )
+                },
+            )
+            .unwrap();
+        (app, root)
+    }
+
+    fn glb_definition(yaw: f32, axis: [f32; 3]) -> CreatureDefinition {
+        CreatureDefinition {
+            id: 43,
+            name: "GlbYaw".to_string(),
+            scale: 2.0,
+            glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
+            glb_yaw: yaw,
+            glb_axis_scale: axis,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn test_spawn_creature_glb_default_values_create_no_model_node() {
+        let (app, root) = spawn_glb_creature(glb_definition(0.0, [1.0, 1.0, 1.0]), None);
+        assert!(app.world().get::<WorldAssetRoot>(root).is_some());
+        assert!(app.world().get::<Children>(root).is_none());
+    }
+
+    #[test]
+    fn test_spawn_creature_glb_non_default_values_combine_into_world_transform() {
+        let (app, root) = spawn_glb_creature(glb_definition(90.0, [1.0, 2.0, 1.0]), None);
+        assert!(app.world().get::<WorldAssetRoot>(root).is_none());
+        let children = app.world().get::<Children>(root).expect("model node child");
+        assert_eq!(children.len(), 1);
+        let node = children[0];
+        assert!(app.world().get::<GlbModelNode>(node).is_some());
+        assert!(app.world().get::<WorldAssetRoot>(node).is_some());
+
+        let combined = app
+            .world()
+            .get::<Transform>(root)
+            .unwrap()
+            .mul_transform(*app.world().get::<Transform>(node).unwrap());
+        // Root uniform scale 2.0 times axis scale [1, 2, 1].
+        assert!((combined.scale - Vec3::new(2.0, 4.0, 2.0)).length() < 1e-5);
+        // Facing North is the identity, so only the 90 degree yaw remains.
+        let turned = combined.rotation * Vec3::X;
+        assert!((turned - Vec3::NEG_Z).length() < 1e-5, "got {turned:?}");
+    }
+
+    #[test]
+    fn test_spawn_creature_glb_yaw_stays_on_child_when_root_faces_east() {
+        let (app, root) = spawn_glb_creature(glb_definition(90.0, [1.0; 3]), Some(Direction::East));
+        let node = app.world().get::<Children>(root).unwrap()[0];
+        // The root carries only the facing rotation; the child still holds the yaw.
+        let node_rotation = app.world().get::<Transform>(node).unwrap().rotation;
+        let expected = Quat::from_rotation_y(90.0_f32.to_radians());
+        assert!(node_rotation.angle_between(expected) < 1e-3);
     }
 
     /// A creature with `glb_path: None` must spawn child entities with `Mesh3d`

@@ -1940,6 +1940,8 @@ fn build_creature_definition(
         glb_path: None,
         glb_y_offset: 0.0,
         glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     })
 }
 
@@ -2082,6 +2084,8 @@ fn export_raw_glb(
         glb_path: Some(glb_relative.clone()),
         glb_y_offset,
         glb_scene_index,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
     };
 
     // Write companion .ron file.
@@ -5185,6 +5189,8 @@ mod tests {
                 glb_path: None,
                 glb_y_offset: 0.0,
                 glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             };
             manager.save_creature(&creature).unwrap();
         }

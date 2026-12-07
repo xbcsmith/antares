@@ -188,7 +188,19 @@ fn content_bounds(geometry: &Geometry, profile: &PlacementProfile, eye_height: f
         max: [HALF_TILE, DEFAULT_WALL_HEIGHT.max(eye_height), ARROW_REACH],
     };
     if let Some(model) = geometry.bounds() {
-        for point in [place(model.min, profile), place(model.max, profile)] {
+        // All eight corners: a yaw turns the box, so two opposite corners no
+        // longer span it.
+        for corner in 0..8 {
+            let point = place(
+                std::array::from_fn(|axis| {
+                    if corner & (1 << axis) == 0 {
+                        model.min[axis]
+                    } else {
+                        model.max[axis]
+                    }
+                }),
+                profile,
+            );
             for (axis, value) in point.into_iter().enumerate() {
                 content.min[axis] = content.min[axis].min(value);
                 content.max[axis] = content.max[axis].max(value);
@@ -599,7 +611,7 @@ fn show_placeholder(ui: &egui::Ui, rect: egui::Rect, reason: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh_bounds::{definition_bounds, snap_y_offset};
+    use crate::mesh_bounds::{model_bounds, snap_y_offset};
     use eframe::egui::Color32;
 
     fn campaign_fixture() -> PathBuf {
@@ -675,8 +687,7 @@ mod tests {
         let dir = campaign_fixture();
         let mut definition = glb("two_scenes.glb");
         definition.glb_scene_index = 1;
-        definition.glb_y_offset =
-            snap_y_offset(&definition_bounds(Some(&dir), &definition).unwrap());
+        definition.glb_y_offset = snap_y_offset(&model_bounds(Some(&dir), &definition).unwrap());
         let geometry = Geometry::load(
             Some(&dir),
             MeshKind::Object,

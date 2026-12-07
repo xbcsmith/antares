@@ -328,13 +328,49 @@ pub fn validate_glb_path(path: &str) -> Result<(), MeshBoundsError> {
     }
 }
 
-/// Bounds of a definition: the selected GLB scene for GLB-only definitions,
-/// otherwise the inline meshes.
+/// Bounds of the model as authored, before `glb_yaw` and `glb_axis_scale`:
+/// the selected GLB scene for GLB-only definitions, otherwise the inline meshes.
+///
+/// This is the box `glb_y_offset` is measured against; see
+/// [`definition_bounds`] for the box the game places.
 ///
 /// # Errors
 ///
 /// Returns an error when the GLB path is unsafe, the file cannot be measured,
 /// no campaign is open for a GLB definition, or there is no geometry.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use campaign_builder::mesh_bounds::{model_bounds, MeshBoundsError};
+///
+/// assert_eq!(
+///     model_bounds(None, &CreatureDefinition::default()),
+///     Err(MeshBoundsError::NoGeometry)
+/// );
+/// ```
+pub fn model_bounds(
+    campaign_dir: Option<&Path>,
+    definition: &CreatureDefinition,
+) -> Result<MeshBounds, MeshBoundsError> {
+    match definition.glb_path.as_deref() {
+        Some(path) if uses_glb(definition) => {
+            validate_glb_path(path)?;
+            let dir = campaign_dir.ok_or(MeshBoundsError::NoCampaign)?;
+            inspect_glb_file(&dir.join(path), definition.glb_scene_index)?.bounds
+        }
+        _ => inline_bounds(definition).ok_or(MeshBoundsError::NoGeometry),
+    }
+}
+
+/// Bounds of a definition as the game spawns it, before the placement root's
+/// own scale and rotation: [`model_bounds`] with `glb_axis_scale` and
+/// `glb_yaw` applied for GLB-only definitions.
+///
+/// # Errors
+///
+/// As [`model_bounds`].
 ///
 /// # Examples
 ///
@@ -351,14 +387,66 @@ pub fn definition_bounds(
     campaign_dir: Option<&Path>,
     definition: &CreatureDefinition,
 ) -> Result<MeshBounds, MeshBoundsError> {
-    match definition.glb_path.as_deref() {
-        Some(path) if uses_glb(definition) => {
-            validate_glb_path(path)?;
-            let dir = campaign_dir.ok_or(MeshBoundsError::NoCampaign)?;
-            inspect_glb_file(&dir.join(path), definition.glb_scene_index)?.bounds
-        }
-        _ => inline_bounds(definition).ok_or(MeshBoundsError::NoGeometry),
+    model_bounds(campaign_dir, definition).map(|bounds| adjust_for_glb(definition, &bounds))
+}
+
+/// Applies `glb_axis_scale`, then `glb_yaw`, to `bounds` of a GLB-only
+/// definition, as the game does on its `GlbModelNode`. Other definitions and
+/// default values return `bounds` unchanged.
+///
+/// The result is the axis-aligned box around the turned box, so a yaw that is
+/// not a multiple of 90 degrees reports a slightly larger footprint than the
+/// model's own geometry.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use campaign_builder::mesh_bounds::{adjust_for_glb, MeshBounds};
+///
+/// let mesh = CreatureDefinition {
+///     glb_path: Some("assets/meshes/a.glb".to_string()),
+///     glb_yaw: 90.0,
+///     glb_axis_scale: [1.0, 2.0, 3.0],
+///     ..CreatureDefinition::default()
+/// };
+/// let bounds = MeshBounds { min: [0.0; 3], max: [1.0, 1.0, 1.0] };
+/// let size = adjust_for_glb(&mesh, &bounds).size();
+/// // Stretched to 1 x 2 x 3, then turned: width and depth swap.
+/// assert!((size[0] - 3.0).abs() < 1e-5 && (size[1] - 2.0).abs() < 1e-5);
+/// assert!((size[2] - 1.0).abs() < 1e-5);
+/// ```
+pub fn adjust_for_glb(definition: &CreatureDefinition, bounds: &MeshBounds) -> MeshBounds {
+    if !uses_glb(definition) {
+        return *bounds;
     }
+    let mut adjusted = None;
+    for corner in 0..8 {
+        let point = std::array::from_fn(|axis| {
+            if corner & (1 << axis) == 0 {
+                bounds.min[axis]
+            } else {
+                bounds.max[axis]
+            }
+        });
+        MeshBounds::include(
+            &mut adjusted,
+            apply_glb_adjustment(definition.glb_yaw, definition.glb_axis_scale, point),
+        );
+    }
+    adjusted.unwrap_or(*bounds)
+}
+
+/// Scales `point` per axis, then turns it by `yaw_degrees` about Y; the same
+/// order as the game's `glb_model_transform`.
+pub(crate) fn apply_glb_adjustment(
+    yaw_degrees: f32,
+    axis_scale: [f32; 3],
+    point: [f32; 3],
+) -> [f32; 3] {
+    let [x, y, z]: [f32; 3] = std::array::from_fn(|axis| point[axis] * axis_scale[axis]);
+    let (sin, cos) = yaw_degrees.to_radians().sin_cos();
+    [x * cos + z * sin, y, z * cos - x * sin]
 }
 
 /// Dimensions of a mesh in world units (one tile is 1.0).
@@ -487,6 +575,10 @@ pub struct PlacementProfile {
     /// `applied_scale` divided by the mesh `scale`: what the context multiplies
     /// on top of it. `1.0` when the context replaces the mesh scale.
     pub context_multiplier: f32,
+    /// `glb_yaw` in degrees for a GLB-only definition, otherwise `0.0`.
+    pub model_yaw: f32,
+    /// `glb_axis_scale` for a GLB-only definition, otherwise all ones.
+    pub model_axis_scale: [f32; 3],
 }
 
 /// The applied scale and origin height the game uses for `definition` as `kind`.
@@ -542,10 +634,17 @@ pub fn placement_profile(
             dropped_item_spawn_y(definition, context.item_on_vegetation),
         ),
     };
+    let (model_yaw, model_axis_scale) = if uses_glb(definition) {
+        (definition.glb_yaw, definition.glb_axis_scale)
+    } else {
+        (0.0, [1.0; 3])
+    };
     PlacementProfile {
         applied_scale,
         origin_height,
         context_multiplier,
+        model_yaw,
+        model_axis_scale,
     }
 }
 
@@ -750,6 +849,81 @@ mod tests {
         ] {
             assert!(validate_glb_path(path).is_err(), "{path}");
         }
+    }
+
+    fn turned_glb(yaw: f32, axis: [f32; 3]) -> CreatureDefinition {
+        CreatureDefinition {
+            glb_path: Some("assets/meshes/objects/node_transform.glb".to_string()),
+            glb_y_offset: 0.5,
+            glb_yaw: yaw,
+            glb_axis_scale: axis,
+            ..CreatureDefinition::default()
+        }
+    }
+
+    #[test]
+    fn test_adjust_for_glb_stretches_then_turns_the_box() {
+        let bounds = boxed([-1.0, 0.0, -0.5], [1.0, 2.0, 0.5]);
+        let adjusted = adjust_for_glb(&turned_glb(90.0, [1.0, 2.0, 3.0]), &bounds);
+        // Stretched to 2 x 4 x 3, then a quarter turn swaps width and depth.
+        assert_close(adjusted.size(), [3.0, 4.0, 2.0]);
+        assert_close(adjusted.min, [-1.5, 0.0, -1.0]);
+    }
+
+    #[test]
+    fn test_adjust_for_glb_defaults_and_inline_meshes_are_unchanged() {
+        let bounds = boxed([0.0; 3], [1.0, 2.0, 3.0]);
+        assert_eq!(adjust_for_glb(&turned_glb(0.0, [1.0; 3]), &bounds), bounds);
+        let inline = CreatureDefinition {
+            glb_yaw: 45.0,
+            glb_axis_scale: [2.0; 3],
+            ..inline(vec![[0.0; 3]], MeshTransform::identity())
+        };
+        assert_eq!(adjust_for_glb(&inline, &bounds), bounds);
+    }
+
+    #[test]
+    fn test_definition_bounds_follow_the_fields_and_model_bounds_do_not() {
+        let dir = fixture("node_transform.glb");
+        let dir = dir.ancestors().nth(4).unwrap();
+        let plain = turned_glb(0.0, [1.0; 3]);
+        let stretched = turned_glb(0.0, [2.0, 3.0, 4.0]);
+        let raw = model_bounds(Some(dir), &plain).unwrap();
+        assert_eq!(model_bounds(Some(dir), &stretched).unwrap(), raw);
+        let size = definition_bounds(Some(dir), &stretched).unwrap().size();
+        assert_close(
+            size,
+            [
+                raw.size()[0] * 2.0,
+                raw.size()[1] * 3.0,
+                raw.size()[2] * 4.0,
+            ],
+        );
+    }
+
+    #[test]
+    fn test_placement_profile_carries_glb_fields_only_for_glb_definitions() {
+        let context = PlacementContext::default();
+        let profile = placement_profile(
+            MeshKind::Object,
+            &turned_glb(30.0, [1.0, 2.0, 1.0]),
+            &context,
+        );
+        assert_eq!(
+            (profile.model_yaw, profile.model_axis_scale),
+            (30.0, [1.0, 2.0, 1.0])
+        );
+        // glb_y_offset 0.5 * scale 1.0 * axis y 2.0
+        assert!((profile.origin_height - 1.0).abs() < 1e-6);
+        let inline = CreatureDefinition {
+            glb_yaw: 30.0,
+            ..inline(vec![[0.0; 3]], MeshTransform::identity())
+        };
+        let profile = placement_profile(MeshKind::Object, &inline, &context);
+        assert_eq!(
+            (profile.model_yaw, profile.model_axis_scale),
+            (0.0, [1.0; 3])
+        );
     }
 
     #[test]

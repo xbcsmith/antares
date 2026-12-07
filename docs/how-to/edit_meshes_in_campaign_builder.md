@@ -66,6 +66,8 @@ Large meshes redraw noticeably faster in a release build:
 | Scale        | Mesh scale, 0.001 to 100                                            |
 | Fit to tile  | Sets the scale so the longer of width and depth equals the target   |
 | Y offset     | Lift, in model units, applied to GLB meshes                         |
+| Rotation     | Turns a GLB model about the Y axis, in degrees (GLB meshes only)    |
+| Stretch      | Scales a GLB model along X, Y and Z separately (GLB meshes only)    |
 | GLB file     | GLB model to display; must be inside the campaign's `assets` folder |
 | Scene index  | Which scene of the GLB file to load                                 |
 | Color tint   | Optional color multiplied with the mesh colors                      |
@@ -84,8 +86,9 @@ Large meshes redraw noticeably faster in a release build:
 
 **Fit** takes the definition and placement scales into account.
 
-Inline meshes (geometry stored in the RON file) cannot have a Y offset or a GLB
-file. Their per-mesh material controls appear below the panel.
+Inline meshes (geometry stored in the RON file) cannot have a Y offset, rotation,
+stretch or a GLB file. They turn and stretch through their mesh transforms, and
+their per-mesh material controls appear below the panel.
 
 ## Make A Mesh Fit A Tile
 
@@ -105,6 +108,24 @@ its origin, move the geometry down in your modelling tool and import it again.
 Sizes of GLB models come from the bounds stored in the file. If a part of the
 model is rotated by an angle other than a multiple of 90 degrees, the reported
 size can be slightly larger than the model.
+
+## Turn Or Stretch A GLB Model
+
+Use **Rotation** when a model was authored facing the wrong way. It is applied
+on top of the way the game places the mesh, so a door, a creature that turns to
+face the party or a billboard keeps the correction.
+
+Use **Stretch** to make a model taller or wider than its **Scale** allows. By
+default the three axes are independent. Select **🔒** to keep proportions: changing
+one axis then scales all three by the same ratio. **Reset** restores rotation
+0 and stretch 1 × 1 × 1.
+
+- **Size in game**, **Fit** and the preview include both fields.
+- **Snap to floor** and the Y offset are measured on the model before it is
+  stretched; the game multiplies the offset by the Y stretch so the model still
+  rests on the floor.
+- A rotation that is not a multiple of 90 degrees reports a footprint slightly
+  larger than the model, because the size is the box around the turned box.
 
 ## Save
 

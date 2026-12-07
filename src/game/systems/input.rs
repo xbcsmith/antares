@@ -1992,6 +1992,40 @@ mod door_interaction_tests {
         assert!(!door_state.is_locked, "Unlocked door must remain unlocked");
     }
 
+    /// Opening a door rewrites the root rotation but keeps the `glb_yaw`
+    /// correction, which lives on the `GlbModelNode` child.
+    #[test]
+    fn test_furniture_door_open_keeps_glb_yaw_on_model_node() {
+        use crate::game::systems::glb_model::GlbModelNode;
+
+        let mut app = build_door_test_app();
+        let door_pos = crate::domain::types::Position::new(5, 4);
+        let door_entity = spawn_door_entity(&mut app, door_pos, false);
+        let yaw = Quat::from_rotation_y(45.0_f32.to_radians());
+        let node = app
+            .world_mut()
+            .spawn((
+                GlbModelNode,
+                Transform::from_rotation(yaw),
+                ChildOf(door_entity),
+            ))
+            .id();
+
+        {
+            let mut kb = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            kb.press(interact_key());
+        }
+        app.update();
+
+        let root_rotation = app.world().get::<Transform>(door_entity).unwrap().rotation;
+        assert!(
+            root_rotation.angle_between(Quat::IDENTITY) > 1.0,
+            "door root must have swung open"
+        );
+        let node_rotation = app.world().get::<Transform>(node).unwrap().rotation;
+        assert!(node_rotation.angle_between(yaw) < 1e-3);
+    }
+
     /// Pressing interact a second time on an open furniture door closes it.
     #[test]
     fn test_furniture_door_closes_on_second_interact() {

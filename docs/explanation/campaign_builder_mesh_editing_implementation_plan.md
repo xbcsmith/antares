@@ -459,11 +459,11 @@ Existing RON files need no edits because both fields have defaults.
 
 #### 5.5 Deliverables
 
-- [ ] D5.1 Fields, validation and ground offset
-- [ ] D5.2 Shared GLB spawn helper used by all spawn sites
-- [ ] D5.3 Panel, bounds and preview support
-- [ ] D5.4 `architecture.md`, how-to guide and `implementations.md` updated
-- [ ] D5.5 This checklist marked `(completed)` per finished item
+- [x] D5.1 Fields, validation and ground offset (completed)
+- [x] D5.2 Shared GLB spawn helper used by all spawn sites (completed)
+- [x] D5.3 Panel, bounds and preview support (completed)
+- [x] D5.4 `architecture.md`, how-to guide and `implementations.md` updated (completed)
+- [x] D5.5 This checklist marked `(completed)` per finished item (completed)
 
 #### 5.6 Success Criteria
 

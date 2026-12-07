@@ -9,12 +9,12 @@
 //! modification time, length or selected scene changes.
 
 use crate::mesh_bounds::{
-    fit_scale, inline_bounds, inspect_glb_file, placement_profile, posed_definition, size_in_game,
-    snap_y_offset, uses_glb, validate_glb_path, GlbInspection, MeshBounds, MeshBoundsError,
-    PlacementContext, FIT_TILE_TARGET,
+    adjust_for_glb, fit_scale, inline_bounds, inspect_glb_file, placement_profile,
+    posed_definition, size_in_game, snap_y_offset, uses_glb, validate_glb_path, GlbInspection,
+    MeshBounds, MeshBoundsError, PlacementContext, FIT_TILE_TARGET,
 };
 use crate::mesh_store::MeshKind;
-use antares::domain::visual::CreatureDefinition;
+use antares::domain::visual::{CreatureDefinition, DEFAULT_GLB_AXIS_SCALE};
 use eframe::egui;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -23,6 +23,34 @@ use thiserror::Error;
 
 /// Allowed mesh scales.
 pub const SCALE_RANGE: RangeInclusive<f32> = 0.001..=100.0;
+
+/// Allowed values of one `glb_axis_scale` component.
+pub const AXIS_SCALE_RANGE: RangeInclusive<f32> = 0.01..=100.0;
+
+/// Returns `axes` after axis `edited` was set to `new_value` with proportions
+/// locked: every axis is multiplied by the same ratio, so the shape of the
+/// stretch is kept. An unusable old value or ratio leaves the other axes alone.
+///
+/// # Examples
+///
+/// ```
+/// use campaign_builder::mesh_definition_editor::scale_axes_locked;
+///
+/// let scaled = scale_axes_locked([1.0, 2.0, 4.0], 1, 4.0);
+/// assert_eq!(scaled, [2.0, 4.0, 8.0]);
+/// ```
+pub fn scale_axes_locked(axes: [f32; 3], edited: usize, new_value: f32) -> [f32; 3] {
+    let old = axes[edited];
+    if !(old.is_finite() && old > 0.0 && new_value.is_finite() && new_value > 0.0) {
+        let mut unchanged = axes;
+        unchanged[edited] = new_value;
+        return unchanged;
+    }
+    let ratio = new_value / old;
+    let mut scaled = axes.map(|axis| axis * ratio);
+    scaled[edited] = new_value;
+    scaled
+}
 
 /// Width or depth above this many tiles is flagged.
 const TILE_SIZE: f32 = 1.0;
@@ -201,8 +229,12 @@ pub struct MeshPanelContext<'a> {
 
 /// Measurements shown by the panel for one frame.
 struct Measurement {
-    /// Bounds in the pose the game uses.
+    /// Bounds in the pose the game uses, including `glb_yaw` and
+    /// `glb_axis_scale`.
     posed: Result<MeshBounds, MeshBoundsError>,
+    /// Bounds before `glb_yaw` and `glb_axis_scale`; `glb_y_offset` is
+    /// measured against these.
+    model: Result<MeshBounds, MeshBoundsError>,
     /// Number of scenes, when the GLB could be parsed.
     scene_count: Option<usize>,
 }
@@ -224,6 +256,8 @@ pub struct MeshDefinitionEditorState {
     /// Problem from the last button press.
     message: Option<String>,
     cache: GlbCache,
+    /// Whether editing one stretch axis scales all three.
+    lock_proportions: bool,
 }
 
 impl Default for MeshDefinitionEditorState {
@@ -232,6 +266,7 @@ impl Default for MeshDefinitionEditorState {
             fit_target: FIT_TILE_TARGET,
             message: None,
             cache: GlbCache::default(),
+            lock_proportions: false,
         }
     }
 }
@@ -249,9 +284,11 @@ impl MeshDefinitionEditorState {
         context: &MeshPanelContext<'_>,
     ) -> Measurement {
         if !uses_glb(definition) {
+            let posed = inline_bounds(&posed_definition(context.kind, definition))
+                .ok_or(MeshBoundsError::NoGeometry);
             return Measurement {
-                posed: inline_bounds(&posed_definition(context.kind, definition))
-                    .ok_or(MeshBoundsError::NoGeometry),
+                model: posed.clone(),
+                posed,
                 scene_count: None,
             };
         }
@@ -264,11 +301,16 @@ impl MeshDefinitionEditorState {
             });
         match inspection {
             Ok(inspection) => Measurement {
-                posed: inspection.bounds,
+                posed: inspection
+                    .bounds
+                    .clone()
+                    .map(|bounds| adjust_for_glb(definition, &bounds)),
+                model: inspection.bounds,
                 scene_count: Some(inspection.scene_count),
             },
             Err(error) => Measurement {
-                posed: Err(error),
+                posed: Err(error.clone()),
+                model: Err(error),
                 scene_count: None,
             },
         }
@@ -390,17 +432,70 @@ impl MeshDefinitionEditorState {
                     )
                     .on_disabled_hover_text("Inline meshes are grounded from their vertices");
                     let snap = ui.add_enabled(
-                        glb && measurement.posed.is_ok(),
+                        glb && measurement.model.is_ok(),
                         egui::Button::new("Snap to floor"),
                     );
                     if snap.clicked() {
-                        if let Ok(bounds) = &measurement.posed {
+                        if let Ok(bounds) = &measurement.model {
                             definition.glb_y_offset = snap_y_offset(bounds);
                             self.message = None;
                             ui.ctx().request_repaint();
                         }
                     }
                 });
+                ui.end_row();
+
+                ui.label("Rotation:");
+                ui.add_enabled(
+                    glb,
+                    egui::DragValue::new(&mut definition.glb_yaw)
+                        .speed(1.0)
+                        .range(-360.0..=360.0)
+                        .clamp_existing_to_range(false)
+                        .suffix("° about Y"),
+                )
+                .on_hover_text("Turns the model relative to the way it is placed")
+                .on_disabled_hover_text("Inline meshes rotate through their mesh transforms");
+                ui.end_row();
+
+                ui.label("Stretch:");
+                ui.horizontal(|ui| {
+                    let before = definition.glb_axis_scale;
+                    let mut edited = None;
+                    for (axis, label) in ["X", "Y", "Z"].into_iter().enumerate() {
+                        ui.label(label);
+                        let response = ui.add_enabled(
+                            glb,
+                            egui::DragValue::new(&mut definition.glb_axis_scale[axis])
+                                .speed(0.01)
+                                .range(AXIS_SCALE_RANGE)
+                                .clamp_existing_to_range(false)
+                                .max_decimals(SCALE_MAX_DECIMALS),
+                        );
+                        if response.changed() {
+                            edited = Some(axis);
+                        }
+                    }
+                    if let (Some(axis), true) = (edited, self.lock_proportions) {
+                        definition.glb_axis_scale =
+                            scale_axes_locked(before, axis, definition.glb_axis_scale[axis]);
+                    }
+                    ui.add_enabled(glb, egui::Checkbox::new(&mut self.lock_proportions, "🔒"))
+                        .on_hover_text("Lock proportions: changing one axis scales all three");
+                    let default = definition.glb_yaw == 0.0
+                        && definition.glb_axis_scale == DEFAULT_GLB_AXIS_SCALE;
+                    if ui
+                        .add_enabled(glb && !default, egui::Button::new("Reset"))
+                        .on_hover_text("Restore rotation 0 and stretch 1 × 1 × 1")
+                        .clicked()
+                    {
+                        definition.glb_yaw = 0.0;
+                        definition.glb_axis_scale = DEFAULT_GLB_AXIS_SCALE;
+                        ui.ctx().request_repaint();
+                    }
+                })
+                .response
+                .on_disabled_hover_text("Inline meshes stretch through their mesh transforms");
                 ui.end_row();
 
                 ui.label("GLB file:");
@@ -537,6 +632,8 @@ mod tests {
         CreatureDefinition {
             glb_path: Some("assets/meshes/objects/two_scenes.glb".to_string()),
             glb_scene_index: scene,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
             ..CreatureDefinition::default()
         }
     }
@@ -586,6 +683,39 @@ mod tests {
             });
         });
         edited
+    }
+
+    #[test]
+    fn test_scale_axes_locked_keeps_the_shape_of_the_stretch() {
+        assert_eq!(scale_axes_locked([1.0, 2.0, 4.0], 1, 4.0), [2.0, 4.0, 8.0]);
+        // An unusable old value only changes the edited axis.
+        assert_eq!(scale_axes_locked([0.0, 2.0, 4.0], 0, 3.0), [3.0, 2.0, 4.0]);
+    }
+
+    #[test]
+    fn test_measure_reports_adjusted_size_but_snaps_against_model_bounds() {
+        let dir = campaign_fixture();
+        let mut state = MeshDefinitionEditorState::default();
+        let plain = glb_definition(0);
+        let stretched = CreatureDefinition {
+            glb_axis_scale: [1.0, 2.0, 1.0],
+            ..plain.clone()
+        };
+        let before = state.measure(&plain, &context(&dir));
+        let after = state.measure(&stretched, &context(&dir));
+        let (before_posed, after_posed) = (before.posed.unwrap(), after.posed.unwrap());
+        assert!((after_posed.size()[1] - before_posed.size()[1] * 2.0).abs() < 1e-5);
+        assert_eq!(after.model.unwrap(), before.model.unwrap());
+    }
+
+    #[test]
+    fn test_panel_shows_glb_rotation_and_stretch_without_editing_them() {
+        let definition = CreatureDefinition {
+            glb_yaw: 400.0,
+            glb_axis_scale: [0.001, 250.0, 1.0],
+            ..glb_definition(0)
+        };
+        assert_eq!(render(definition.clone()), definition);
     }
 
     #[test]

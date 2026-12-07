@@ -16,8 +16,8 @@
 //! - Dropped items stand upright and show no textures.
 
 use crate::mesh_bounds::{
-    apply_transform, multiply, posed_definition, transform_point, uses_glb, validate_glb_path,
-    Matrix, MeshBounds, MeshBoundsError, PlacementProfile, IDENTITY,
+    apply_glb_adjustment, apply_transform, multiply, posed_definition, transform_point, uses_glb,
+    validate_glb_path, Matrix, MeshBounds, MeshBoundsError, PlacementProfile, IDENTITY,
 };
 use crate::mesh_preview::raster::{
     Camera, Frame, Lighting, Surface, Texture, Vec3, WorldTriangle, Wrap,
@@ -442,7 +442,8 @@ impl Geometry {
 
 /// The world position of a model-space point.
 pub fn place(point: Vec3, profile: &PlacementProfile) -> Vec3 {
-    let [x, y, z] = point.map(|v| v * profile.applied_scale);
+    let adjusted = apply_glb_adjustment(profile.model_yaw, profile.model_axis_scale, point);
+    let [x, y, z] = adjusted.map(|v| v * profile.applied_scale);
     [x, y + profile.origin_height, z]
 }
 
@@ -585,7 +586,7 @@ fn faces(mode: gltf::mesh::Mode, indices: &[u32]) -> Vec<[u32; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh_bounds::definition_bounds;
+    use crate::mesh_bounds::model_bounds;
     use antares::domain::visual::{MaterialDefinition, MeshDefinition};
 
     fn campaign_fixture() -> PathBuf {
@@ -596,6 +597,8 @@ mod tests {
         CreatureDefinition {
             glb_path: Some(format!("assets/meshes/objects/{name}")),
             glb_scene_index: scene,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
             ..CreatureDefinition::default()
         }
     }
@@ -642,8 +645,25 @@ mod tests {
             assert_eq!(geometry.triangle_count(), 12);
             assert_eq!(
                 geometry.bounds(),
-                Some(definition_bounds(Some(&dir), &definition).unwrap())
+                Some(model_bounds(Some(&dir), &definition).unwrap())
             );
+        }
+    }
+
+    #[test]
+    fn test_place_applies_axis_scale_then_yaw_then_scale_and_lift() {
+        let profile = PlacementProfile {
+            applied_scale: 2.0,
+            origin_height: 0.5,
+            context_multiplier: 1.0,
+            model_yaw: 90.0,
+            model_axis_scale: [1.0, 3.0, 2.0],
+        };
+        let placed = place([1.0, 1.0, 1.0], &profile);
+        // Stretched to (1, 3, 2), turned a quarter about Y to (2, 3, -1),
+        // scaled by 2 and lifted by 0.5.
+        for (actual, expected) in placed.into_iter().zip([4.0, 6.5, -2.0]) {
+            assert!((actual - expected).abs() < 1e-5, "{placed:?}");
         }
     }
 

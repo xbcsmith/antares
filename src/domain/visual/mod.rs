@@ -50,7 +50,10 @@
 //!     scale: 1.0,
 //!     color_tint: None,
 //!     glb_path: None,
+//!     glb_y_offset: 0.0,
 //!     glb_scene_index: 0,
+//!     glb_yaw: 0.0,
+//!     glb_axis_scale: [1.0, 1.0, 1.0],
 //! };
 //! ```
 
@@ -437,7 +440,10 @@ impl Default for MeshTransform {
 ///     scale: 1.0,
 ///     color_tint: None,
 ///     glb_path: None,
+///     glb_y_offset: 0.0,
 ///     glb_scene_index: 0,
+///     glb_yaw: 0.0,
+///     glb_axis_scale: [1.0, 1.0, 1.0],
 /// };
 /// ```
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -475,7 +481,7 @@ pub struct CreatureDefinition {
     /// creature so its lowest vertex rests on the ground plane.
     ///
     /// For GLB-only creatures (`glb_path.is_some() && meshes.is_empty()`) the
-    /// runtime calls `foot_ground_offset()`, which returns `glb_y_offset * scale`
+    /// runtime calls `foot_ground_offset()`, which returns `glb_y_offset * scale * glb_axis_scale[1]`
     /// when this value is positive.  Ignored when `meshes` is non-empty (the RON
     /// inline vertex path computes the offset from actual vertex data).
     ///
@@ -488,6 +494,26 @@ pub struct CreatureDefinition {
     /// Allows multi-scene GLB files.
     #[serde(default)]
     pub glb_scene_index: usize,
+
+    /// Rotation in degrees about the Y axis applied to a GLB model, relative
+    /// to the rotation of the placement (default: `0.0`).
+    ///
+    /// Use this to turn a model that was authored facing the wrong way.  The
+    /// runtime applies it on a child entity (`GlbModelNode`) so facing,
+    /// billboard and door systems that overwrite the placement root's rotation
+    /// never discard it.  Ignored for inline meshes, which use
+    /// `mesh_transforms`.
+    #[serde(default)]
+    pub glb_yaw: f32,
+
+    /// Per-axis scale `[x, y, z]` applied to a GLB model in model space,
+    /// together with `scale` (default: `[1.0, 1.0, 1.0]`).
+    ///
+    /// Must be finite and positive on every axis.  `glb_axis_scale[1]` also
+    /// scales [`CreatureDefinition::foot_ground_offset`].  Ignored for inline
+    /// meshes, which use `mesh_transforms`.
+    #[serde(default = "default_glb_axis_scale")]
+    pub glb_axis_scale: [f32; 3],
 }
 
 impl Default for CreatureDefinition {
@@ -502,6 +528,8 @@ impl Default for CreatureDefinition {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 }
@@ -510,6 +538,7 @@ impl CreatureDefinition {
     /// Validates that the creature definition is well-formed
     ///
     /// Checks:
+    /// - `glb_yaw` is finite and every `glb_axis_scale` component is finite and positive
     /// - `glb_path` and inline `meshes` are mutually exclusive
     /// - GLB-only path: scale is positive
     /// - Inline mesh path: at least one mesh, mesh_transforms length matches meshes length,
@@ -547,11 +576,30 @@ impl CreatureDefinition {
     ///     glb_path: None,
     ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     ///
     /// assert!(creature.validate().is_ok());
     /// ```
     pub fn validate(&self) -> Result<(), ValidationError> {
+        if !self.glb_yaw.is_finite() {
+            return Err(ValidationError::OutOfRange(format!(
+                "glb_yaw must be finite, got {}",
+                self.glb_yaw
+            )));
+        }
+        if let Some(bad) = self
+            .glb_axis_scale
+            .iter()
+            .find(|v| !v.is_finite() || **v <= 0.0)
+        {
+            return Err(ValidationError::OutOfRange(format!(
+                "glb_axis_scale must be finite and positive on every axis, got {} in {:?}",
+                bad, self.glb_axis_scale
+            )));
+        }
+
         // Mutually exclusive: cannot have both glb_path and inline meshes
         if self.glb_path.is_some() && !self.meshes.is_empty() {
             return Err(ValidationError::Structural(
@@ -664,6 +712,8 @@ impl CreatureDefinition {
     ///     glb_path: None,
     ///     glb_y_offset: 0.0,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     ///
     /// // min vertex Y = -0.6; at scale 0.72 the offset is 0.432
@@ -681,6 +731,8 @@ impl CreatureDefinition {
     ///     glb_path: Some("assets/meshes/creatures/goblin.glb".to_string()),
     ///     glb_y_offset: 0.9534,
     ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     /// let glb_offset = glb_creature.foot_ground_offset();
     /// assert!((glb_offset - 0.9534).abs() < 1e-5, "glb offset was {}", glb_offset);
@@ -690,7 +742,7 @@ impl CreatureDefinition {
         // GLTF accessor min[] data.  The RON vertex path below only makes sense
         // when inline mesh data is present.
         if self.glb_path.is_some() && self.meshes.is_empty() && self.glb_y_offset > 0.0 {
-            return self.glb_y_offset * self.scale;
+            return self.glb_y_offset * self.scale * self.glb_axis_scale[1];
         }
 
         // Find the minimum Y in the creature's local mesh space, respecting
@@ -766,6 +818,13 @@ fn default_scale() -> [f32; 3] {
 
 fn default_scale_f32() -> f32 {
     1.0
+}
+
+/// The identity value of [`CreatureDefinition::glb_axis_scale`].
+pub const DEFAULT_GLB_AXIS_SCALE: [f32; 3] = [1.0, 1.0, 1.0];
+
+fn default_glb_axis_scale() -> [f32; 3] {
+    DEFAULT_GLB_AXIS_SCALE
 }
 
 fn default_roughness() -> f32 {
@@ -846,6 +905,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert_eq!(creature.id, 1);
@@ -866,6 +927,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature.validate().is_ok());
@@ -883,6 +946,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature.validate().is_err());
@@ -906,6 +971,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature.validate().is_err());
@@ -929,6 +996,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature.validate().is_err());
@@ -954,6 +1023,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert_eq!(creature.total_vertices(), 6);
@@ -974,6 +1045,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert_eq!(creature.total_triangles(), 2);
@@ -992,6 +1065,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         assert!(creature.color_tint.is_some());
@@ -1028,6 +1103,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // min_y = -0.6, scale = 0.72  →  offset = 0.6 × 0.72 = 0.432
         let offset = creature.foot_ground_offset();
@@ -1062,6 +1139,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // All vertices at Y >= 0 → no lift needed
         assert_eq!(creature.foot_ground_offset(), 0.0);
@@ -1092,6 +1171,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         assert_eq!(creature.foot_ground_offset(), 0.0);
     }
@@ -1126,6 +1207,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // min_y = -1.0, scale = 1.0  →  offset = 1.0
         let offset = creature.foot_ground_offset();
@@ -1169,6 +1252,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // min_y = -0.8, scale = 1.0  →  offset = 0.8
         let offset = creature.foot_ground_offset();
@@ -1206,6 +1291,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // min_y (in parent space) = -0.2 * 1.0 + (-0.4) = -0.6; scale = 1.0  →  offset = 0.6
         let offset = creature.foot_ground_offset();
@@ -1234,6 +1321,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
 
         let serialized = ron::to_string(&creature).expect("Failed to serialize");
@@ -1255,6 +1344,8 @@ mod tests {
             glb_path: Some("assets/meshes/test.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         assert!(creature.validate().is_ok());
     }
@@ -1272,6 +1363,8 @@ mod tests {
             glb_path: Some("assets/meshes/test.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         let err = creature.validate().unwrap_err();
         assert!(matches!(err, ValidationError::Structural(_)));
@@ -1289,6 +1382,8 @@ mod tests {
             glb_path: None,
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         let err = creature.validate().unwrap_err();
         assert!(matches!(err, ValidationError::EmptyField(_)));
@@ -1307,6 +1402,8 @@ mod tests {
             glb_path: Some("assets/meshes/creatures/goblin.glb".to_string()),
             glb_y_offset: 0.9534,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         let offset = creature.foot_ground_offset();
         assert!(
@@ -1329,6 +1426,8 @@ mod tests {
             glb_path: Some("assets/meshes/creatures/ogre.glb".to_string()),
             glb_y_offset: 0.9553,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         let offset = creature.foot_ground_offset();
         let expected = 0.9553_f32 * 2.0;
@@ -1338,6 +1437,76 @@ mod tests {
             expected,
             offset
         );
+    }
+
+    #[test]
+    fn test_glb_fields_missing_from_ron_load_with_defaults() {
+        let ron_text = "(id: 7, name: \"Old\", meshes: [], mesh_transforms: [], scale: 1.0, \
+                        glb_path: Some(\"assets/meshes/old.glb\"))";
+        let def: CreatureDefinition = ron::from_str(ron_text).unwrap();
+        assert_eq!(def.glb_yaw, 0.0);
+        assert_eq!(def.glb_axis_scale, [1.0, 1.0, 1.0]);
+        assert!(def.validate().is_ok());
+    }
+
+    #[test]
+    fn test_glb_fields_round_trip_through_ron() {
+        let def = CreatureDefinition {
+            id: 8,
+            name: "Turned".to_string(),
+            glb_path: Some("assets/meshes/turned.glb".to_string()),
+            glb_yaw: 135.5,
+            glb_axis_scale: [0.5, 2.0, 1.25],
+            ..CreatureDefinition::default()
+        };
+        let text = ron::to_string(&def).unwrap();
+        let back: CreatureDefinition = ron::from_str(&text).unwrap();
+        assert_eq!(back, def);
+    }
+
+    #[test]
+    fn test_foot_ground_offset_glb_scales_with_axis_scale_y() {
+        let def = CreatureDefinition {
+            glb_path: Some("assets/meshes/tall.glb".to_string()),
+            glb_y_offset: 0.5,
+            scale: 2.0,
+            glb_axis_scale: [1.0, 3.0, 1.0],
+            ..CreatureDefinition::default()
+        };
+        assert!((def.foot_ground_offset() - 3.0).abs() < 1e-6);
+        // X and Z stretch and yaw do not move the model's base.
+        let wide = CreatureDefinition {
+            glb_axis_scale: [4.0, 1.0, 4.0],
+            glb_yaw: 77.0,
+            ..def
+        };
+        assert!((wide.foot_ground_offset() - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_validate_rejects_bad_glb_yaw_and_axis_scale() {
+        let base = CreatureDefinition {
+            glb_path: Some("assets/meshes/x.glb".to_string()),
+            ..CreatureDefinition::default()
+        };
+        assert!(base.validate().is_ok());
+        for axis in [
+            [0.0, 1.0, 1.0],
+            [1.0, -1.0, 1.0],
+            [1.0, 1.0, f32::NAN],
+            [f32::INFINITY, 1.0, 1.0],
+        ] {
+            let def = CreatureDefinition {
+                glb_axis_scale: axis,
+                ..base.clone()
+            };
+            assert!(def.validate().is_err(), "{axis:?} must be rejected");
+        }
+        let def = CreatureDefinition {
+            glb_yaw: f32::NAN,
+            ..base
+        };
+        assert!(def.validate().is_err());
     }
 
     #[test]
@@ -1353,6 +1522,8 @@ mod tests {
             glb_path: Some("assets/meshes/landscape/brush/shrub.glb".to_string()),
             glb_y_offset: 0.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         assert_eq!(creature.foot_ground_offset(), 0.0);
     }
@@ -1383,6 +1554,8 @@ mod tests {
             // Even if a non-zero glb_y_offset is accidentally set, the RON path ignores it
             glb_y_offset: 99.0,
             glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         // min vertex Y = -0.5; scale = 1.0; expected offset = 0.5 (from vertex data, not 99.0)
         let offset = creature.foot_ground_offset();
