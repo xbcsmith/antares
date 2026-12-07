@@ -106,8 +106,8 @@
     ),
     (
         id: 22,
-        name: "kobald_warrior",
-        filepath: "assets/creatures/kobald_warrior.ron",
+        name: "kobold_warrior",
+        filepath: "assets/creatures/kobold_warrior.ron",
     ),
     (
         id: 23,
@@ -158,11 +158,6 @@
         id: 1008,
         name: "aetheris",
         filepath: "assets/creatures/aetheris.ron",
-    ),
-    (
-        id: 1009,
-        name: "astronomer",
-        filepath: "assets/creatures/astronomer.ron",
     ),
     (
         id: 1010,

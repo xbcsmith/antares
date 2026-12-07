@@ -8049,7 +8049,7 @@
         ): Sign(
             name: "Cave Entrance Sign",
             description: "Sign marking the entrance to the Cave of Arcturus.",
-            text: "The Cave of Arcturus!",
+            text: "Cave of Arcturus",
             time_condition: None,
             facing: None,
         ),

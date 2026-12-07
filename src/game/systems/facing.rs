@@ -516,6 +516,43 @@ mod tests {
     }
 
     #[test]
+    fn test_set_facing_keeps_glb_yaw_on_model_node() {
+        use crate::game::systems::glb_model::GlbModelNode;
+
+        let mut app = make_facing_app();
+        let root = app
+            .world_mut()
+            .spawn((
+                Transform::default(),
+                FacingComponent {
+                    direction: Direction::North,
+                },
+            ))
+            .id();
+        let yaw = Quat::from_rotation_y(60.0_f32.to_radians());
+        let node = app
+            .world_mut()
+            .spawn((GlbModelNode, Transform::from_rotation(yaw), ChildOf(root)))
+            .id();
+
+        app.world_mut()
+            .resource_mut::<Messages<SetFacing>>()
+            .write(SetFacing {
+                entity: root,
+                direction: Direction::West,
+                instant: true,
+            });
+        app.update();
+        app.update();
+
+        let west = Quat::from_rotation_y(Direction::West.direction_to_yaw_radians());
+        let root_rotation = app.world().get::<Transform>(root).unwrap().rotation;
+        assert!(root_rotation.angle_between(west) < 0.001);
+        let node_rotation = app.world().get::<Transform>(node).unwrap().rotation;
+        assert!(node_rotation.angle_between(yaw) < 1e-3);
+    }
+
+    #[test]
     fn test_set_facing_updates_facing_component() {
         let mut app = make_facing_app();
 

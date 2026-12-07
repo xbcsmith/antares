@@ -715,6 +715,67 @@ impl ObjectMeshDatabase {
         }
         Ok(())
     }
+
+    /// Returns an iterator over the GLB path of every entry in this database
+    /// that has a `glb_path` set.
+    ///
+    /// Only entries in the primary `meshes` map are walked; legacy fallback
+    /// registries use lazy loading and are not included here.  Use
+    /// [`all_glb_paths`](Self::all_glb_paths) to also include the lazy
+    /// landscape and furniture fallback registries.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::object_mesh::ObjectMeshDatabase;
+    ///
+    /// let db = ObjectMeshDatabase::new();
+    /// assert_eq!(db.glb_paths().count(), 0);
+    /// ```
+    pub fn glb_paths(&self) -> impl Iterator<Item = &str> {
+        self.meshes
+            .values()
+            .filter_map(|def| def.glb_path.as_deref())
+    }
+
+    /// Returns owned GLB paths from **all** sources: the primary `meshes` map plus
+    /// the lazy landscape and furniture fallback registries.
+    ///
+    /// Unlike [`glb_paths`](Self::glb_paths) (which only walks `self.meshes`),
+    /// this method triggers lazy loading of any unresolved landscape/furniture
+    /// mesh files so it can read their `glb_path` fields.  Call this only where
+    /// eager resolution is acceptable (e.g., the GLB startup pre-loader).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::object_mesh::ObjectMeshDatabase;
+    ///
+    /// let db = ObjectMeshDatabase::new();
+    /// assert_eq!(db.all_glb_paths().len(), 0);
+    /// ```
+    pub fn all_glb_paths(&self) -> Vec<String> {
+        let mut paths = Vec::new();
+        // Primary object mesh entries (already in `meshes` HashMap).
+        paths.extend(self.meshes.values().filter_map(|d| d.glb_path.clone()));
+        // Landscape fallback — triggers lazy I/O for any unread RON files.
+        if let Some(l) = &self.landscape_fallback {
+            paths.extend(
+                l.as_creature_database()
+                    .all_creatures()
+                    .filter_map(|d| d.glb_path.clone()),
+            );
+        }
+        // Furniture fallback — triggers lazy I/O for any unread RON files.
+        if let Some(f) = &self.furniture_fallback {
+            paths.extend(
+                f.as_creature_database()
+                    .all_creatures()
+                    .filter_map(|d| d.glb_path.clone()),
+            );
+        }
+        paths
+    }
 }
 
 #[cfg(test)]
@@ -981,8 +1042,8 @@ mod tests {
         let loaded = ObjectMeshRegistryFile::load(&fixture_path).unwrap();
         assert_eq!(
             loaded.entries.len(),
-            6,
-            "expected 6 entries in test campaign fixture"
+            7,
+            "expected 7 entries in test campaign fixture"
         );
         assert_eq!(
             loaded.entries[0].id, 12001,
@@ -1101,5 +1162,138 @@ mod tests {
         let (id, name) = &pairs[0];
         assert_eq!(id, "12001");
         assert_eq!(name, "Ironbound Treasure Chest");
+    }
+
+    #[test]
+    fn test_object_mesh_database_glb_paths_returns_glb_entries() {
+        use crate::domain::visual::{CreatureDefinition, MeshDefinition, MeshTransform};
+
+        let mut db = ObjectMeshDatabase::new();
+
+        // Insert a GLB entry directly into the meshes map (accessible from mod tests)
+        let glb_def = CreatureDefinition {
+            id: 1,
+            name: "GlbMesh".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: Some("assets/meshes/test.glb".to_string()),
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
+        };
+        db.meshes.insert("glb_key".to_string(), glb_def);
+
+        // Insert a RON entry (no glb_path)
+        let mesh = MeshDefinition {
+            name: None,
+            vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            normals: None,
+            uvs: None,
+            color: [1.0, 1.0, 1.0, 1.0],
+            lod_levels: None,
+            lod_distances: None,
+            material: None,
+            texture_path: None,
+        };
+        let ron_def = CreatureDefinition {
+            id: 2,
+            name: "RonMesh".to_string(),
+            meshes: vec![mesh],
+            mesh_transforms: vec![MeshTransform::identity()],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
+        };
+        db.meshes.insert("ron_key".to_string(), ron_def);
+
+        let paths: Vec<&str> = db.glb_paths().collect();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0], "assets/meshes/test.glb");
+    }
+
+    #[test]
+    fn test_object_mesh_database_glb_paths_empty_for_all_ron() {
+        use crate::domain::visual::{CreatureDefinition, MeshDefinition, MeshTransform};
+
+        let mut db = ObjectMeshDatabase::new();
+
+        let mesh = MeshDefinition {
+            name: None,
+            vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            normals: None,
+            uvs: None,
+            color: [1.0, 1.0, 1.0, 1.0],
+            lod_levels: None,
+            lod_distances: None,
+            material: None,
+            texture_path: None,
+        };
+        let ron_def = CreatureDefinition {
+            id: 1,
+            name: "RonMesh".to_string(),
+            meshes: vec![mesh],
+            mesh_transforms: vec![MeshTransform::identity()],
+            scale: 1.0,
+            color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
+        };
+        db.meshes.insert("ron_key".to_string(), ron_def);
+
+        assert_eq!(db.glb_paths().count(), 0);
+    }
+
+    #[test]
+    fn test_all_glb_paths_includes_fallbacks() {
+        use std::io::Write;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+
+        // ── landscape fallback with a GLB entry ───────────────────────────────
+        let landscape_ron_dir = tmp.path().join("assets/meshes/landscape/tree");
+        std::fs::create_dir_all(&landscape_ron_dir).unwrap();
+        let landscape_ron = landscape_ron_dir.join("pine_tree.ron");
+        let mut f = std::fs::File::create(&landscape_ron).unwrap();
+        writeln!(
+            f,
+            "(id:11001,name:\"Pine Tree\",meshes:[],mesh_transforms:[],scale:1.0,color_tint:None,glb_path:Some(\"assets/meshes/landscape/tree/pine_tree.glb\"),glb_scene_index:0)"
+        )
+        .unwrap();
+
+        let landscape_registry = tmp.path().join("landscape_registry.ron");
+        let mut f = std::fs::File::create(&landscape_registry).unwrap();
+        writeln!(
+            f,
+            "[(id:11001,name:\"Pine Tree\",filepath:\"assets/meshes/landscape/tree/pine_tree.ron\")]"
+        )
+        .unwrap();
+
+        let landscape_db =
+            crate::domain::world::landscape::LandscapeMeshDatabase::load_from_registry(
+                &landscape_registry,
+                tmp.path(),
+            )
+            .unwrap();
+
+        let mut db = ObjectMeshDatabase::new();
+        db.merge_landscape(&landscape_db);
+
+        let paths = db.all_glb_paths();
+        assert!(
+            paths.contains(&"assets/meshes/landscape/tree/pine_tree.glb".to_string()),
+            "landscape GLB path must appear in all_glb_paths()"
+        );
     }
 }

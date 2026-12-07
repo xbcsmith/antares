@@ -68,6 +68,7 @@ pub use terrain::{
     TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND,
     TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
 };
+pub use types::DEFAULT_WALL_HEIGHT;
 pub use types::{
     ArchConfig, AsyncMeshConfig, AsyncMeshTaskId, ColumnConfig, ColumnStyle, DetailLevel,
     DoorFrameConfig, EncounterGroup, EncounterTable, FurnitureAppearancePreset, FurnitureCategory,

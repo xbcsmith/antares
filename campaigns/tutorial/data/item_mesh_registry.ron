@@ -2,7 +2,7 @@
     (
         id: 9000,
         name: "ItemMeshTwoHandedSword",
-        filepath: "assets/items/sword/two_handed_sword.ron",
+        filepath: "assets/items/weapons/two_handed_sword.ron",
     ),
     (
         id: 9001,
@@ -26,8 +26,8 @@
     ),
     (
         id: 9005,
-        name: "ItemMeshGreatSword",
-        filepath: "assets/items/weapons/great_sword.ron",
+        name: "ItemMeshInfernoGreatSword",
+        filepath: "assets/items/weapons/inferno_great_sword.ron",
     ),
     (
         id: 9006,
@@ -47,12 +47,17 @@
     (
         id: 9009,
         name: "ItemMeshBlazingShortSword",
-        filepath: "assets/items/sword/blazing_short_sword.ron",
+        filepath: "assets/items/weapons/blazing_short_sword.ron",
     ),
     (
         id: 9010,
         name: "ItemMeshShortSword",
-        filepath: "assets/items/sword/short_sword.ron",
+        filepath: "assets/items/weapons/short_sword.ron",
+    ),
+    (
+        id: 9011,
+        name: "ItemMeshFlamingLongSword",
+        filepath: "assets/items/weapons/flaming_long_sword.ron",
     ),
     (
         id: 9101,

@@ -119,6 +119,39 @@ mod tests {
     }
 
     #[test]
+    fn test_billboard_keeps_glb_yaw_on_model_node() {
+        use crate::game::systems::glb_model::GlbModelNode;
+
+        let mut app = App::new();
+        app.add_systems(Update, update_billboards);
+        app.world_mut()
+            .spawn((Camera3d::default(), Transform::from_xyz(10.0, 5.0, 10.0)));
+        let root = app
+            .world_mut()
+            .spawn((Transform::default(), Billboard { lock_y: true }))
+            .id();
+        let yaw = Quat::from_rotation_y(30.0_f32.to_radians());
+        let node = app
+            .world_mut()
+            .spawn((GlbModelNode, Transform::from_rotation(yaw), ChildOf(root)))
+            .id();
+
+        app.update();
+
+        assert!(
+            app.world()
+                .get::<Transform>(root)
+                .unwrap()
+                .rotation
+                .angle_between(Quat::IDENTITY)
+                > 0.1,
+            "billboard must rotate the root"
+        );
+        let node_rotation = app.world().get::<Transform>(node).unwrap().rotation;
+        assert!(node_rotation.angle_between(yaw) < 1e-3);
+    }
+
+    #[test]
     fn test_billboard_lock_y_true() {
         let mut app = App::new();
 

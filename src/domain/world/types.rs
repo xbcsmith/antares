@@ -401,6 +401,19 @@ impl Default for GrassBladeConfig {
     }
 }
 
+/// Height of walls, doors and torch walls that do not set their own height, in
+/// world units (one tile is 1.0 wide).
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::world::{TileVisualMetadata, WallType, DEFAULT_WALL_HEIGHT};
+///
+/// let wall = TileVisualMetadata::default().effective_height(WallType::Normal, 0.0);
+/// assert_eq!(wall, DEFAULT_WALL_HEIGHT);
+/// ```
+pub const DEFAULT_WALL_HEIGHT: f32 = 2.5;
+
 /// Visual rendering properties for a tile
 ///
 /// All dimensions in world units (1 unit ≈ 10 feet).
@@ -515,7 +528,7 @@ impl TileVisualMetadata {
         }
 
         match wall_type {
-            WallType::Normal | WallType::Door | WallType::Torch => 2.5,
+            WallType::Normal | WallType::Door | WallType::Torch => DEFAULT_WALL_HEIGHT,
             WallType::None => terrain_height,
         }
     }

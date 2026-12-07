@@ -11,6 +11,7 @@ use crate::game::components::creature::{CreatureVisual, LodState};
 use crate::game::components::furniture::{FurnitureEntity, Interactable, InteractionType};
 use crate::game::components::sprite::{ActorType, AnimatedSprite, TileSprite};
 use crate::game::resources::sprite_assets::SpriteAssets;
+use crate::game::resources::GlbHandleCache;
 use crate::game::resources::GlobalState;
 use crate::game::resources::TerrainMaterialCache;
 use crate::game::resources::WindConfig;
@@ -20,7 +21,11 @@ use crate::game::systems::creature_meshes::{
     mesh_definition_to_bevy,
 };
 use crate::game::systems::creature_spawning::spawn_creature;
-use crate::game::systems::furniture_rendering::resolve_furniture_fields;
+use crate::game::systems::furniture_rendering::{
+    imported_furniture_scale, resolve_furniture_fields,
+};
+use crate::game::systems::glb_model::attach_glb_model;
+use crate::game::systems::glb_scene_loader::glb_scene_loader_system;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::{advanced_trees, procedural_meshes, vegetation_placement};
 
@@ -29,6 +34,7 @@ use crate::domain::world::terrain::{
     TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_GRASS, TERRAIN_GROUND,
     TERRAIN_WATER,
 };
+use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Serialize};
@@ -145,6 +151,13 @@ pub struct LandscapeEntity {
     /// terrain-derived default landscape meshes.
     pub placement_index: Option<usize>,
 }
+
+/// Default XZ-distance (in world units / tiles) beyond which a GLB-only
+/// landscape entity is hidden by [`glb_landscape_cull_system`].
+///
+/// One world unit equals one map tile.  30 tiles covers any realistic
+/// isometric view while culling assets the camera cannot see on larger maps.
+pub const DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE: f32 = 30.0;
 
 /// Runtime rendering metadata attached to landscape roots.
 ///
@@ -637,6 +650,7 @@ impl Plugin for MapRenderingPlugin {
             .init_resource::<crate::game::resources::GrassQualitySettings>()
             .init_resource::<crate::game::resources::VegetationQualitySettings>()
             .init_resource::<super::advanced_grass::GrassAssetCache>()
+            .init_resource::<GlbHandleCache>()
             .init_resource::<super::advanced_grass::GrassRenderConfig>()
             .init_resource::<super::advanced_grass::GrassInstanceConfig>()
             // GPU instancing plugin — must be added before the material
@@ -656,6 +670,7 @@ impl Plugin for MapRenderingPlugin {
                     super::terrain_materials::load_terrain_materials_system,
                     register_sprite_sheets_system,
                     super::advanced_grass::setup_wind_noise_texture_system,
+                    glb_scene_loader_system,
                     spawn_map_system,
                 )
                     .chain(),
@@ -669,10 +684,18 @@ impl Plugin for MapRenderingPlugin {
                 (
                     // Temporary diagnostics for intermittent wrong terrain textures
                     super::terrain_materials::debug_terrain_texture_bindings_system,
+                    // GLB spawn diagnostic — logs load states and WorldAssetRoot status
+                    super::glb_scene_loader::glb_spawn_diagnostic_system,
+                    // GLB load error reporter — logs asset loading failures immediately
+                    super::glb_scene_loader::glb_load_error_system,
                     // Vegetation performance systems for culling and LOD
                     super::advanced_trees::tree_lod_switching_system,
                     super::advanced_grass::grass_distance_culling_system,
                     super::advanced_grass::grass_lod_system,
+                    // Paint text onto procedural sign boards once the font is ready
+                    super::sign_text::render_sign_text_system,
+                    // GLB landscape distance culling (hides entities beyond cull_distance)
+                    glb_landscape_cull_system,
                     // Instance batching — active when GrassRenderMode::Instanced
                     super::advanced_grass::build_grass_instance_batches_system,
                     // Advanced grass chunking + culling systems
@@ -702,6 +725,7 @@ fn spawn_map_system(
     wind_config: Option<Res<WindConfig>>,
     wind_noise: Option<Res<WindNoiseTexture>>,
     render_mode: Option<Res<super::grass_instancing::GrassRenderMode>>,
+    glb_cache: Res<GlbHandleCache>,
 ) {
     let wind_uniform = wind_config
         .as_deref()
@@ -730,6 +754,7 @@ fn spawn_map_system(
         &terrain_cache,
         &mut cache,
         effective_render_mode,
+        &glb_cache,
     );
 }
 
@@ -927,6 +952,7 @@ fn spawn_map_markers(
     wind_config: Option<Res<WindConfig>>,
     wind_noise: Option<Res<WindNoiseTexture>>,
     render_mode: Option<Res<super::grass_instancing::GrassRenderMode>>,
+    glb_cache: Option<Res<GlbHandleCache>>,
 ) {
     let current = global_state.0.world.current_map;
 
@@ -995,6 +1021,8 @@ fn spawn_map_markers(
             .unwrap_or_default();
         grass_cache.set_wind(wind_uniform, noise_handle);
         let effective_render_mode = render_mode.as_deref().copied().unwrap_or_default();
+        let default_glb_cache = GlbHandleCache::default();
+        let glb_cache_ref: &GlbHandleCache = glb_cache.as_deref().unwrap_or(&default_glb_cache);
         spawn_map(
             commands,
             meshes,
@@ -1014,6 +1042,7 @@ fn spawn_map_markers(
             cache_ref,
             &mut procedural_cache,
             effective_render_mode,
+            glb_cache_ref,
         );
     } else {
         // Current map id is set to an unknown map - leave the world empty
@@ -1106,6 +1135,7 @@ fn try_spawn_terrain_tree_as_landscape_mesh(
     anchor: vegetation_placement::VegetationAnchor,
     landscape: &world::LandscapeDatabase,
     object_meshes: &world::ObjectMeshDatabase,
+    glb_cache: &GlbHandleCache,
 ) -> bool {
     let Some(definition) = find_landscape_definition_for_tree_type(tree_type, landscape) else {
         warn!(
@@ -1164,6 +1194,7 @@ fn try_spawn_terrain_tree_as_landscape_mesh(
         definition,
         mesh_id,
         mesh_def,
+        glb_cache,
     );
     true
 }
@@ -1177,6 +1208,7 @@ fn spawn_landscape_placements(
     map: &world::Map,
     landscape: &world::LandscapeDatabase,
     object_meshes: &world::ObjectMeshDatabase,
+    glb_cache: &GlbHandleCache,
 ) {
     for (placement_index, placement) in map.landscape_placements.iter().enumerate() {
         if !map.is_valid_position(placement.position) {
@@ -1212,6 +1244,7 @@ fn spawn_landscape_placements(
                     definition,
                     mesh_id,
                     mesh_def,
+                    glb_cache,
                 );
                 continue;
             }
@@ -1253,11 +1286,12 @@ fn spawn_landscape_placements(
 ///
 /// # Arguments
 ///
-/// * `world_pos` — final world-space spawn position; the caller is responsible for
-///   computing tile-centre X/Z and applying
-///   [`crate::domain::visual::CreatureDefinition::foot_ground_offset`] for Y
+/// * `floor_pos` — tile-centre position on the floor; the mesh is lifted by
+///   [`ground_lift`] at its applied scale so its lowest point rests there
 /// * `rotation_y` — optional Y-axis rotation in degrees from the map event
-/// * `scale` — effective scale resolved by [`resolve_furniture_fields`]
+/// * `furniture_scale` — effective scale resolved by [`resolve_furniture_fields`];
+///   multiplied by the mesh definition's own `scale` (see
+///   [`imported_furniture_scale`](super::furniture_rendering::imported_furniture_scale))
 /// * `resolved_type` — effective [`world::FurnitureType`] from
 ///   [`resolve_furniture_fields`]; drives [`FurnitureEntity`] and [`Interactable`]
 /// * `flags` — effective flags (blocking, lit, locked) from the furniture definition
@@ -1271,16 +1305,19 @@ pub(crate) fn spawn_imported_furniture_mesh(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
-    world_pos: Vec3,
+    floor_pos: Vec3,
     rotation_y: Option<f32>,
-    scale: f32,
+    furniture_scale: f32,
     map_id: types::MapId,
     position: types::Position,
     creature_def: &crate::domain::visual::CreatureDefinition,
     tint: Option<[f32; 3]>,
     resolved_type: world::FurnitureType,
     flags: &world::FurnitureFlags,
+    glb_cache: &GlbHandleCache,
 ) -> Entity {
+    let scale = imported_furniture_scale(furniture_scale, creature_def);
+    let world_pos = floor_pos + Vec3::Y * ground_lift(creature_def, scale);
     let root = commands
         .spawn((
             Name::new(format!("FurnitureMesh: {:?}", resolved_type)),
@@ -1298,54 +1335,68 @@ pub(crate) fn spawn_imported_furniture_mesh(
         ))
         .id();
 
-    for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
-        let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
-        // landscape_material resolves texture_path via the asset server;
-        // it is the same path used by landscape placements and event meshes.
-        let material_handle = materials.add(landscape_material(mesh_def, tint, asset_server));
+    // GLB rendering path: add WorldAssetRoot when glb_path is set.
+    // If the handle is not yet cached, load on-demand — the WorldInstanceSpawner
+    // will populate the entity's children once the asset finishes loading.
+    if let Some(glb_path) = creature_def.glb_path.as_deref() {
+        let handle = glb_cache.scenes.get(glb_path).cloned().unwrap_or_else(|| {
+            info!("Furniture GLB on-demand load: '{}'", glb_path);
+            asset_server.load(
+                GltfAssetLabel::Scene(creature_def.glb_scene_index)
+                    .from_asset(glb_path.to_string()),
+            )
+        });
+        attach_glb_model(commands, root, handle, creature_def);
+    } else {
+        for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
+            let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
+            // landscape_material resolves texture_path via the asset server;
+            // it is the same path used by landscape placements and event meshes.
+            let material_handle = materials.add(landscape_material(mesh_def, tint, asset_server));
 
-        let transform = creature_def
-            .mesh_transforms
-            .get(mesh_index)
-            .map(|mt| {
-                Transform::from_translation(Vec3::from(mt.translation))
-                    .with_rotation(Quat::from_euler(
-                        EulerRot::XYZ,
-                        mt.rotation[0],
-                        mt.rotation[1],
-                        mt.rotation[2],
-                    ))
-                    .with_scale(Vec3::from(mt.scale))
-            })
-            .unwrap_or_default();
+            let transform = creature_def
+                .mesh_transforms
+                .get(mesh_index)
+                .map(|mt| {
+                    Transform::from_translation(Vec3::from(mt.translation))
+                        .with_rotation(Quat::from_euler(
+                            EulerRot::XYZ,
+                            mt.rotation[0],
+                            mt.rotation[1],
+                            mt.rotation[2],
+                        ))
+                        .with_scale(Vec3::from(mt.scale))
+                })
+                .unwrap_or_default();
 
-        let mut lod_mesh_handles = vec![mesh_handle.clone()];
-        let lod_distances = if let Some(lod_levels) = &mesh_def.lod_levels {
-            for lod_mesh_def in lod_levels {
-                lod_mesh_handles.push(meshes.add(mesh_definition_to_bevy(lod_mesh_def)));
+            let mut lod_mesh_handles = vec![mesh_handle.clone()];
+            let lod_distances = if let Some(lod_levels) = &mesh_def.lod_levels {
+                for lod_mesh_def in lod_levels {
+                    lod_mesh_handles.push(meshes.add(mesh_definition_to_bevy(lod_mesh_def)));
+                }
+                mesh_def.lod_distances.clone()
+            } else {
+                None
+            };
+
+            let mut child_entity = commands.spawn((
+                Mesh3d(mesh_handle),
+                MeshMaterial3d(material_handle),
+                transform,
+                GlobalTransform::default(),
+                Visibility::default(),
+                InheritedVisibility::default(),
+                ViewVisibility::default(),
+                Name::new(format!("FurnitureMesh Part {}", mesh_index)),
+            ));
+
+            if let Some(distances) = lod_distances {
+                child_entity.insert(LodState::new(lod_mesh_handles, distances));
             }
-            mesh_def.lod_distances.clone()
-        } else {
-            None
-        };
 
-        let mut child_entity = commands.spawn((
-            Mesh3d(mesh_handle),
-            MeshMaterial3d(material_handle),
-            transform,
-            GlobalTransform::default(),
-            Visibility::default(),
-            InheritedVisibility::default(),
-            ViewVisibility::default(),
-            Name::new(format!("FurnitureMesh Part {}", mesh_index)),
-        ));
-
-        if let Some(distances) = lod_distances {
-            child_entity.insert(LodState::new(lod_mesh_handles, distances));
+            let child = child_entity.id();
+            commands.entity(root).add_child(child);
         }
-
-        let child = child_entity.id();
-        commands.entity(root).add_child(child);
     }
 
     // Attach interaction components identical to the procedural path so the
@@ -1376,6 +1427,29 @@ pub(crate) fn spawn_imported_furniture_mesh(
     root
 }
 
+/// Yaw applied to the mesh of a map event.
+///
+/// A sign's cardinal `facing` takes precedence. Every other event mesh follows
+/// the tile's `visual.rotation_y` (degrees), defaulting to no rotation.
+fn event_mesh_rotation(
+    map: &world::Map,
+    position: types::Position,
+    event: &world::MapEvent,
+) -> Quat {
+    if let world::MapEvent::Sign {
+        facing: Some(facing),
+        ..
+    } = event
+    {
+        return Quat::from_rotation_y(facing.direction_to_yaw_radians());
+    }
+    let degrees = map
+        .get_tile(position)
+        .and_then(|tile| tile.visual.rotation_y)
+        .unwrap_or(0.0);
+    Quat::from_rotation_y(degrees.to_radians())
+}
+
 /// Spawns mesh entities for all map events that carry a `mesh_id`.
 ///
 /// Iterates `map.events` and, for each event variant whose `mesh_id` field is `Some`
@@ -1404,6 +1478,7 @@ fn spawn_event_meshes(
     asset_server: &AssetServer,
     map: &world::Map,
     object_meshes: &world::ObjectMeshDatabase,
+    glb_cache: &GlbHandleCache,
 ) {
     for (position, event) in map.events.iter() {
         let mesh_id_str: &str = match event {
@@ -1429,6 +1504,7 @@ fn spawn_event_meshes(
         let y = position.y as f32;
 
         let resolved = object_meshes.lookup(mesh_id_str);
+        let rotation = event_mesh_rotation(map, *position, event);
 
         let root = if let Some(creature_def) = resolved {
             // Lift the spawn position so the object's lowest vertex rests on the
@@ -1437,75 +1513,108 @@ fn spawn_event_meshes(
             let ground_y = creature_def.foot_ground_offset();
             let world_pos = Vec3::new(x + TILE_CENTER_OFFSET, ground_y, y + TILE_CENTER_OFFSET);
 
-            let root = commands
-                .spawn((
-                    Name::new(format!("EventMesh: {}", mesh_id_str)),
-                    Transform::from_translation(world_pos)
-                        .with_scale(Vec3::splat(creature_def.scale)),
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    InheritedVisibility::default(),
-                    ViewVisibility::default(),
-                ))
-                .id();
+            // GLB rendering path: use WorldAssetRoot when glb_path is set.
+            // If the handle is not yet cached, load on-demand — the WorldInstanceSpawner
+            // will populate the entity's children once the asset finishes loading.
+            if let Some(glb_path) = creature_def.glb_path.as_deref() {
+                let handle = glb_cache.scenes.get(glb_path).cloned().unwrap_or_else(|| {
+                    info!(
+                        mesh_id = mesh_id_str,
+                        glb_path, "EventMesh GLB on-demand load"
+                    );
+                    asset_server.load(
+                        GltfAssetLabel::Scene(creature_def.glb_scene_index)
+                            .from_asset(glb_path.to_string()),
+                    )
+                });
+                let root = commands
+                    .spawn((
+                        Name::new(format!("EventMesh: {}", mesh_id_str)),
+                        Transform::from_translation(world_pos)
+                            .with_rotation(rotation)
+                            .with_scale(Vec3::splat(creature_def.scale)),
+                        GlobalTransform::default(),
+                        Visibility::default(),
+                        InheritedVisibility::default(),
+                        ViewVisibility::default(),
+                    ))
+                    .id();
+                attach_glb_model(commands, root, handle, creature_def);
+                root
+            } else {
+                // RON rendering path: existing code unchanged.
+                let root = commands
+                    .spawn((
+                        Name::new(format!("EventMesh: {}", mesh_id_str)),
+                        Transform::from_translation(world_pos)
+                            .with_rotation(rotation)
+                            .with_scale(Vec3::splat(creature_def.scale)),
+                        GlobalTransform::default(),
+                        Visibility::default(),
+                        InheritedVisibility::default(),
+                        ViewVisibility::default(),
+                    ))
+                    .id();
 
-            for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
-                let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
-                // Use landscape_material so texture_path is loaded via the asset
-                // server. spawn_creature only called material_definition_to_bevy /
-                // create_material_from_color, both of which ignore texture_path,
-                // which is why imported object meshes were rendering without textures.
-                // landscape_material expects an RGB tint ([f32; 3]); strip the alpha
-                // channel from the creature definition's RGBA color_tint.
-                let tint_rgb = creature_def.color_tint.map(|[r, g, b, _a]| [r, g, b]);
-                let material_handle =
-                    materials.add(landscape_material(mesh_def, tint_rgb, asset_server));
+                for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
+                    let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
+                    // Use landscape_material so texture_path is loaded via the asset
+                    // server. spawn_creature only called material_definition_to_bevy /
+                    // create_material_from_color, both of which ignore texture_path,
+                    // which is why imported object meshes were rendering without textures.
+                    // landscape_material expects an RGB tint ([f32; 3]); strip the alpha
+                    // channel from the creature definition's RGBA color_tint.
+                    let tint_rgb = creature_def.color_tint.map(|[r, g, b, _a]| [r, g, b]);
+                    let material_handle =
+                        materials.add(landscape_material(mesh_def, tint_rgb, asset_server));
 
-                let transform = creature_def
-                    .mesh_transforms
-                    .get(mesh_index)
-                    .map(|mt| {
-                        Transform::from_translation(Vec3::from(mt.translation))
-                            .with_rotation(Quat::from_euler(
-                                EulerRot::XYZ,
-                                mt.rotation[0],
-                                mt.rotation[1],
-                                mt.rotation[2],
-                            ))
-                            .with_scale(Vec3::from(mt.scale))
-                    })
-                    .unwrap_or_default();
+                    let transform = creature_def
+                        .mesh_transforms
+                        .get(mesh_index)
+                        .map(|mt| {
+                            Transform::from_translation(Vec3::from(mt.translation))
+                                .with_rotation(Quat::from_euler(
+                                    EulerRot::XYZ,
+                                    mt.rotation[0],
+                                    mt.rotation[1],
+                                    mt.rotation[2],
+                                ))
+                                .with_scale(Vec3::from(mt.scale))
+                        })
+                        .unwrap_or_default();
 
-                let mut lod_mesh_handles = vec![mesh_handle.clone()];
-                let lod_distances = if let Some(lod_levels) = &mesh_def.lod_levels {
-                    for lod_mesh_def in lod_levels {
-                        lod_mesh_handles.push(meshes.add(mesh_definition_to_bevy(lod_mesh_def)));
+                    let mut lod_mesh_handles = vec![mesh_handle.clone()];
+                    let lod_distances = if let Some(lod_levels) = &mesh_def.lod_levels {
+                        for lod_mesh_def in lod_levels {
+                            lod_mesh_handles
+                                .push(meshes.add(mesh_definition_to_bevy(lod_mesh_def)));
+                        }
+                        mesh_def.lod_distances.clone()
+                    } else {
+                        None
+                    };
+
+                    let mut child_entity = commands.spawn((
+                        Mesh3d(mesh_handle),
+                        MeshMaterial3d(material_handle),
+                        transform,
+                        GlobalTransform::default(),
+                        Visibility::default(),
+                        InheritedVisibility::default(),
+                        ViewVisibility::default(),
+                        Name::new(format!("EventMesh Part {}", mesh_index)),
+                    ));
+
+                    if let Some(distances) = lod_distances {
+                        child_entity.insert(LodState::new(lod_mesh_handles, distances));
                     }
-                    mesh_def.lod_distances.clone()
-                } else {
-                    None
-                };
 
-                let mut child_entity = commands.spawn((
-                    Mesh3d(mesh_handle),
-                    MeshMaterial3d(material_handle),
-                    transform,
-                    GlobalTransform::default(),
-                    Visibility::default(),
-                    InheritedVisibility::default(),
-                    ViewVisibility::default(),
-                    Name::new(format!("EventMesh Part {}", mesh_index)),
-                ));
-
-                if let Some(distances) = lod_distances {
-                    child_entity.insert(LodState::new(lod_mesh_handles, distances));
+                    let child = child_entity.id();
+                    commands.entity(root).add_child(child);
                 }
 
-                let child = child_entity.id();
-                commands.entity(root).add_child(child);
+                root
             }
-
-            root
         } else {
             if !mesh_id_str.is_empty() {
                 warn!(
@@ -1561,8 +1670,11 @@ fn spawn_imported_landscape_mesh(
     definition: &world::LandscapeDefinition,
     mesh_id: types::LandscapeMeshId,
     creature_def: &crate::domain::visual::CreatureDefinition,
+    glb_cache: &GlbHandleCache,
 ) -> Entity {
-    let root_transform = landscape_root_transform(placement, definition, creature_def.scale);
+    let mut root_transform = landscape_root_transform(placement, definition, creature_def.scale);
+    // `y_offset` on the placement stays a manual adjustment on top of the lift.
+    root_transform.translation.y += ground_lift(creature_def, root_transform.scale.y);
     let root = commands
         .spawn((
             LandscapeEntity {
@@ -1583,6 +1695,24 @@ fn spawn_imported_landscape_mesh(
         ))
         .id();
 
+    // GLB rendering path: add WorldAssetRoot when glb_path is set.
+    // If the handle is not yet cached, load on-demand — the WorldInstanceSpawner
+    // will populate the entity's children once the asset finishes loading.
+    if let Some(glb_path) = creature_def.glb_path.as_deref() {
+        let handle = glb_cache.scenes.get(glb_path).cloned().unwrap_or_else(|| {
+            info!(
+                landscape_id = placement.landscape_id,
+                glb_path, "Landscape GLB on-demand load"
+            );
+            asset_server.load(
+                GltfAssetLabel::Scene(creature_def.glb_scene_index)
+                    .from_asset(glb_path.to_string()),
+            )
+        });
+        attach_glb_model(commands, root, handle, creature_def);
+        return root;
+    }
+    // RON rendering path: existing mesh loop unchanged.
     let tint = placement.color_tint.or(definition.color_tint);
     for (mesh_index, mesh_def) in creature_def.meshes.iter().enumerate() {
         let mesh_handle = meshes.add(mesh_definition_to_bevy(mesh_def));
@@ -1693,19 +1823,28 @@ fn spawn_fallback_landscape_marker(
 ///
 /// ```
 /// use antares::domain::visual::CreatureDefinition;
-/// use antares::game::systems::map::LandscapeRenderHints;
+/// use antares::game::systems::map::{LandscapeRenderHints, DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE};
 ///
+/// // RON inline-mesh creature: cull_distance comes from lod_distances (none here).
 /// let creature = CreatureDefinition {
 ///     id: 11001,
 ///     name: "Oak".to_string(),
-///     meshes: vec![],
-///     mesh_transforms: vec![],
-///     scale: 1.0,
-///     color_tint: None,
+///     ..Default::default()
 /// };
 /// let hints = LandscapeRenderHints::from(&creature);
 /// assert_eq!(hints.mesh_part_count, 0);
 /// assert!(!hints.has_lod_meshes);
+/// assert_eq!(hints.cull_distance, None);
+///
+/// // GLB-only creature: cull_distance defaults to DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE.
+/// let glb_creature = CreatureDefinition {
+///     id: 11002,
+///     name: "Willow".to_string(),
+///     glb_path: Some("assets/meshes/landscape/tree/willow_tree.glb".to_string()),
+///     ..Default::default()
+/// };
+/// let glb_hints = LandscapeRenderHints::from(&glb_creature);
+/// assert_eq!(glb_hints.cull_distance, Some(DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE));
 /// ```
 impl From<&crate::domain::visual::CreatureDefinition> for LandscapeRenderHints {
     fn from(creature_def: &crate::domain::visual::CreatureDefinition) -> Self {
@@ -1736,12 +1875,101 @@ impl From<&crate::domain::visual::CreatureDefinition> for LandscapeRenderHints {
             }
         }
 
+        // GLB-only defs have no inline mesh LOD data.  Apply a default cull
+        // distance so glb_landscape_cull_system can hide them when the camera
+        // moves far away on larger maps.
+        if creature_def.glb_path.is_some()
+            && creature_def.meshes.is_empty()
+            && cull_distance.is_none()
+        {
+            cull_distance = Some(DEFAULT_LANDSCAPE_GLB_CULL_DISTANCE);
+        }
+
         Self {
             mesh_part_count: creature_def.meshes.len(),
             has_lod_meshes,
             cull_distance,
         }
     }
+}
+
+/// Per-frame system that hides landscape entities whose `LandscapeRenderHints::cull_distance`
+/// is set and whose XZ distance from the camera exceeds that distance.
+///
+/// This runs every frame in the `Update` set.  Only entities that carry both
+/// `LandscapeEntity` and `LandscapeRenderHints` are considered (GLB-only landscape
+/// roots automatically receive a default cull distance via
+/// [`From<&CreatureDefinition>`] for `LandscapeRenderHints`).
+///
+/// On small maps (20×20 tiles) the culling rarely triggers; on large maps
+/// (100×100+) it eliminates draw calls for assets well outside the camera frustum.
+///
+/// # Examples
+///
+/// ```
+/// use bevy::prelude::*;
+/// use antares::game::systems::map::glb_landscape_cull_system;
+///
+/// fn setup(app: &mut App) {
+///     app.add_systems(Update, glb_landscape_cull_system);
+/// }
+/// ```
+pub fn glb_landscape_cull_system(
+    camera_query: Query<&GlobalTransform, With<Camera3d>>,
+    mut landscape_query: Query<
+        (&GlobalTransform, &LandscapeRenderHints, &mut Visibility),
+        With<LandscapeEntity>,
+    >,
+) {
+    let Ok(cam) = camera_query.single() else {
+        return;
+    };
+    let cam_t = cam.translation();
+    let cam_xz = Vec2::new(cam_t.x, cam_t.z);
+
+    for (transform, hints, mut vis) in landscape_query.iter_mut() {
+        let Some(cull_dist) = hints.cull_distance else {
+            continue;
+        };
+        let t = transform.translation();
+        let xz_dist = Vec2::new(t.x, t.z).distance(cam_xz);
+        let desired = if xz_dist <= cull_dist {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        if *vis != desired {
+            *vis = desired;
+        }
+    }
+}
+
+/// Height by which a mesh must be raised so its lowest point rests on the
+/// ground when it is spawned at `applied_scale`.
+///
+/// [`CreatureDefinition::foot_ground_offset`](crate::domain::visual::CreatureDefinition::foot_ground_offset)
+/// is expressed at the definition's own scale. Furniture and landscape
+/// instances apply a different scale, so the offset has to be rescaled to match.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use antares::game::systems::map::ground_lift;
+///
+/// let mesh = CreatureDefinition {
+///     glb_path: Some("assets/meshes/objects/crate.glb".to_string()),
+///     glb_y_offset: 0.5,
+///     scale: 2.0,
+///     ..CreatureDefinition::default()
+/// };
+/// assert!((ground_lift(&mesh, 3.0) - 1.5).abs() < 1e-6);
+/// ```
+pub fn ground_lift(
+    creature_def: &crate::domain::visual::CreatureDefinition,
+    applied_scale: f32,
+) -> f32 {
+    creature_def.foot_ground_offset() / creature_def.scale.max(f32::EPSILON) * applied_scale
 }
 
 fn landscape_root_transform(
@@ -1775,6 +2003,7 @@ fn landscape_material(
             create_material_with_texture(
                 crate::game::systems::creature_meshes::load_texture(asset_server, texture_path),
                 mesh_def.material.as_ref(),
+                asset_server,
             )
         } else {
             warn!(
@@ -1783,13 +2012,13 @@ fn landscape_material(
                 "Landscape mesh texture path must start with 'assets/'; using material/color fallback"
             );
             if let Some(material_def) = &mesh_def.material {
-                material_definition_to_bevy(material_def)
+                material_definition_to_bevy(material_def, asset_server)
             } else {
                 create_material_from_color(mesh_def.color)
             }
         }
     } else if let Some(material_def) = &mesh_def.material {
-        material_definition_to_bevy(material_def)
+        material_definition_to_bevy(material_def, asset_server)
     } else {
         create_material_from_color(mesh_def.color)
     };
@@ -1805,9 +2034,11 @@ fn landscape_material(
     }
 
     // Foliage cards must render from both sides — without this, back-face culling
-    // discards half the visible surface based on camera angle.
+    // discards half the visible surface based on camera angle. `double_sided`
+    // only flips the lighting normal on back faces; `cull_mode` keeps them.
     if matches!(material.alpha_mode, bevy::prelude::AlphaMode::Mask(_)) {
         material.double_sided = true;
+        material.cull_mode = None;
     }
 
     material
@@ -1829,6 +2060,7 @@ fn spawn_map(
     terrain_cache: &TerrainMaterialCache,
     procedural_cache: &mut super::procedural_meshes::ProceduralMeshCache,
     render_mode: super::grass_instancing::GrassRenderMode,
+    glb_cache: &GlbHandleCache,
 ) {
     debug!("spawn_map system called");
     let game_state = &global_state.0;
@@ -2036,6 +2268,7 @@ fn spawn_map(
                                                 shrub_anchor,
                                                 &content.0.landscape,
                                                 &content.0.object_meshes,
+                                                glb_cache,
                                             );
                                             if !spawned {
                                                 let mut ctx = procedural_meshes::MeshSpawnContext {
@@ -2068,6 +2301,7 @@ fn spawn_map(
                                             tree_anchor,
                                             &content.0.landscape,
                                             &content.0.object_meshes,
+                                            glb_cache,
                                         );
                                         if !spawned {
                                             let mut ctx = procedural_meshes::MeshSpawnContext {
@@ -2102,6 +2336,7 @@ fn spawn_map(
                                             tree_anchor,
                                             &content.0.landscape,
                                             &content.0.object_meshes,
+                                            glb_cache,
                                         );
                                         if !spawned {
                                             let mut ctx = procedural_meshes::MeshSpawnContext {
@@ -2145,6 +2380,7 @@ fn spawn_map(
                                         shrub_anchor,
                                         &content.0.landscape,
                                         &content.0.object_meshes,
+                                        glb_cache,
                                     );
                                     if !spawned {
                                         let mut ctx = procedural_meshes::MeshSpawnContext {
@@ -2357,6 +2593,7 @@ fn spawn_map(
             map,
             &content.0.landscape,
             &content.0.object_meshes,
+            glb_cache,
         );
 
         // Spawn mesh visuals for any map event that carries a mesh_id field.
@@ -2369,6 +2606,7 @@ fn spawn_map(
             &asset_server,
             map,
             &content.0.object_meshes,
+            glb_cache,
         );
 
         // Also spawn lightweight event trigger entities for any map events (so the
@@ -2482,6 +2720,7 @@ fn spawn_map(
                         creature_def,
                         &mut meshes,
                         &mut materials,
+                        &asset_server,
                         Vec3::new(
                             x + TILE_CENTER_OFFSET,
                             creature_def.foot_ground_offset(),
@@ -2494,6 +2733,7 @@ fn spawn_map(
                             .get(&resolved_npc.npc_id)
                             .copied()
                             .or(resolved_npc.facing),
+                        Some(glb_cache),
                     );
 
                     commands.entity(entity).insert((
@@ -2605,7 +2845,9 @@ fn spawn_map(
                 .and_then(|tile| tile.visual.rotation_y);
 
             match event {
-                world::MapEvent::Sign { name, facing, .. } => {
+                world::MapEvent::Sign {
+                    name, text, facing, ..
+                } => {
                     let mut ctx = procedural_meshes::MeshSpawnContext {
                         commands: &mut commands,
                         materials: &mut materials,
@@ -2616,6 +2858,7 @@ fn spawn_map(
                         &mut ctx,
                         *position,
                         name.clone(),
+                        text,
                         map.id,
                         rotation_y,
                         *facing, // cardinal facing from map event
@@ -2686,17 +2929,14 @@ fn spawn_map(
                         .map(|creature_def| {
                             let x = position.x as f32;
                             let y = position.y as f32;
-                            let world_pos = Vec3::new(
-                                x + TILE_CENTER_OFFSET,
-                                creature_def.foot_ground_offset(),
-                                y + TILE_CENTER_OFFSET,
-                            );
+                            let floor_pos =
+                                Vec3::new(x + TILE_CENTER_OFFSET, 0.0, y + TILE_CENTER_OFFSET);
                             spawn_imported_furniture_mesh(
                                 &mut commands,
                                 &mut meshes,
                                 &mut materials,
                                 &asset_server,
-                                world_pos,
+                                floor_pos,
                                 *rotation_y,
                                 resolved_scale,
                                 map.id,
@@ -2705,6 +2945,7 @@ fn spawn_map(
                                 resolved_tint,
                                 resolved_type,
                                 &resolved_flags,
+                                glb_cache,
                             );
                         })
                         .is_some();
@@ -2751,6 +2992,7 @@ fn spawn_map(
                                 creature_def,
                                 &mut meshes,
                                 &mut materials,
+                                &asset_server,
                                 Vec3::new(
                                     x + TILE_CENTER_OFFSET,
                                     creature_def.foot_ground_offset(),
@@ -2759,6 +3001,7 @@ fn spawn_map(
                                 None,
                                 None,
                                 *facing, // wire Encounter.facing
+                                Some(glb_cache),
                             );
 
                             commands.entity(entity).insert((
@@ -2826,6 +3069,7 @@ fn spawn_map(
                                 creature_def,
                                 &mut meshes,
                                 &mut materials,
+                                &asset_server,
                                 Vec3::new(
                                     x + TILE_CENTER_OFFSET,
                                     creature_def.foot_ground_offset(),
@@ -2834,6 +3078,7 @@ fn spawn_map(
                                 None,
                                 None,
                                 *facing, // wire RecruitableCharacter.facing
+                                Some(glb_cache),
                             );
 
                             commands.entity(entity).insert((
@@ -3173,6 +3418,38 @@ mod tests {
     use crate::domain::world::SpriteAnimation;
     use crate::game::components::dialogue::NpcDialogue;
     use crate::game::resources::GlobalState;
+
+    #[test]
+    fn test_landscape_material_disables_culling_only_for_masked_meshes() {
+        use crate::domain::visual::{AlphaMode, MaterialDefinition, MeshDefinition};
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        let asset_server = app.world().resource::<AssetServer>();
+        let material = |alpha_mode| {
+            let mesh = MeshDefinition {
+                material: Some(MaterialDefinition {
+                    alpha_mode,
+                    ..MaterialDefinition::default()
+                }),
+                ..MeshDefinition::default()
+            };
+            landscape_material(&mesh, None, asset_server)
+        };
+
+        let masked = material(AlphaMode::Mask);
+        assert!(masked.double_sided);
+        assert_eq!(masked.cull_mode, None);
+
+        for alpha_mode in [AlphaMode::Opaque, AlphaMode::Blend] {
+            let solid = material(alpha_mode);
+            assert!(!solid.double_sided);
+            assert_eq!(
+                solid.cull_mode,
+                Some(bevy::render::render_resource::Face::Back)
+            );
+        }
+    }
 
     #[test]
     fn test_starting_tile_marked_on_map_load() {
@@ -4135,6 +4412,11 @@ mod tests {
             mesh_transforms: vec![crate::domain::visual::MeshTransform::identity()],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4226,6 +4508,11 @@ mod tests {
             mesh_transforms: vec![crate::domain::visual::MeshTransform::identity()],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4320,6 +4607,11 @@ mod tests {
             mesh_transforms: vec![crate::domain::visual::MeshTransform::identity()],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         };
         db.creatures
             .add_creature(creature)
@@ -4654,6 +4946,11 @@ mod tests {
             mesh_transforms: vec![crate::domain::visual::MeshTransform::identity()],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -4663,6 +4960,9 @@ mod tests {
         app.add_plugins(MinimalPlugins);
         app.add_plugins(bevy::asset::AssetPlugin::default());
         app.init_asset::<bevy::prelude::Image>();
+        // WorldAsset must be registered before glb_scene_loader_system calls
+        // asset_server.load::<WorldAsset>(), which runs via MapRenderingPlugin.
+        app.init_asset::<WorldAsset>();
         app.add_plugins(MapRenderingPlugin);
         app.insert_resource(crate::application::resources::GameContent::new(db));
         app.insert_resource(crate::game::resources::sprite_assets::SpriteAssets::default());
@@ -7454,5 +7754,405 @@ mod tests {
             entity_count > 0,
             "Expected at least one MapEntity after map spawn with procedural furniture"
         );
+    }
+}
+
+#[cfg(test)]
+mod ground_lift_tests {
+    use super::ground_lift;
+    use crate::domain::visual::CreatureDefinition;
+
+    fn centred_glb(scale: f32) -> CreatureDefinition {
+        CreatureDefinition {
+            id: 1,
+            name: "Centred".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale,
+            color_tint: None,
+            glb_path: Some("assets/meshes/centred.glb".to_string()),
+            glb_y_offset: 0.95,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
+        }
+    }
+
+    #[test]
+    fn test_ground_lift_shrunk_instance_does_not_float() {
+        assert!((ground_lift(&centred_glb(1.0), 0.5) - 0.475).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_ground_lift_enlarged_instance_is_not_buried() {
+        assert!((ground_lift(&centred_glb(1.0), 2.0) - 1.9).abs() < 1e-6);
+    }
+
+    #[test]
+    fn test_ground_lift_includes_axis_scale_y() {
+        let mut def = centred_glb(2.0);
+        def.glb_axis_scale = [1.0, 2.0, 1.0];
+        // 0.95 offset * 2.0 applied scale * 2.0 axis stretch
+        assert!((ground_lift(&def, 2.0) - 3.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_ground_lift_does_not_apply_definition_scale_twice() {
+        assert!((ground_lift(&centred_glb(2.0), 2.0) - 1.9).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod event_mesh_rotation_tests {
+    use super::event_mesh_rotation;
+    use crate::domain::types::{Direction, Position};
+    use crate::domain::world::{Map, MapEvent};
+    use bevy::prelude::Quat;
+
+    fn sign(facing: Option<Direction>) -> MapEvent {
+        MapEvent::Sign {
+            name: "Sign".to_string(),
+            description: String::new(),
+            text: "Text".to_string(),
+            time_condition: None,
+            facing,
+            mesh_id: None,
+            dialogue_id: None,
+        }
+    }
+
+    fn map_with_rotation(position: Position, degrees: Option<f32>) -> Map {
+        let mut map = Map::new(1, "Test".to_string(), "Desc".to_string(), 5, 5);
+        map.get_tile_mut(position)
+            .expect("tile in bounds")
+            .visual
+            .rotation_y = degrees;
+        map
+    }
+
+    #[test]
+    fn test_event_mesh_rotation_follows_tile_rotation() {
+        let pos = Position::new(2, 2);
+        let map = map_with_rotation(pos, Some(270.0));
+        let rotation = event_mesh_rotation(&map, pos, &sign(None));
+        assert!(rotation.abs_diff_eq(Quat::from_rotation_y(270f32.to_radians()), 1e-6));
+    }
+
+    #[test]
+    fn test_event_mesh_rotation_without_tile_rotation_is_identity() {
+        let pos = Position::new(2, 2);
+        let map = map_with_rotation(pos, None);
+        let rotation = event_mesh_rotation(&map, pos, &sign(None));
+        assert!(rotation.abs_diff_eq(Quat::IDENTITY, 1e-6));
+    }
+
+    #[test]
+    fn test_event_mesh_rotation_sign_facing_overrides_tile() {
+        let pos = Position::new(2, 2);
+        let map = map_with_rotation(pos, Some(270.0));
+        let rotation = event_mesh_rotation(&map, pos, &sign(Some(Direction::East)));
+        let expected = Quat::from_rotation_y(Direction::East.direction_to_yaw_radians());
+        assert!(rotation.abs_diff_eq(expected, 1e-6));
+    }
+}
+
+#[cfg(test)]
+mod imported_furniture_scale_tests {
+    use super::{spawn_imported_furniture_mesh, GlbHandleCache};
+    use crate::domain::types::Position;
+    use crate::domain::visual::CreatureDefinition;
+    use crate::domain::world::{FurnitureFlags, FurnitureType};
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+
+    #[test]
+    fn test_imported_furniture_uses_furniture_times_mesh_scale_and_rests_on_floor() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+
+        let definition = CreatureDefinition {
+            glb_path: Some("assets/meshes/furniture/centred.glb".to_string()),
+            glb_y_offset: 0.8,
+            scale: 0.5,
+            ..CreatureDefinition::default()
+        };
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_furniture_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        Vec3::new(2.5, 0.0, 3.5),
+                        None,
+                        3.0,
+                        1,
+                        Position::new(2, 3),
+                        &definition,
+                        None,
+                        FurnitureType::Table,
+                        &FurnitureFlags::default(),
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .expect("spawn system runs");
+
+        let transform = app
+            .world()
+            .get::<Transform>(root)
+            .expect("furniture root has a transform");
+        assert!(transform.scale.abs_diff_eq(Vec3::splat(1.5), 1e-6));
+        // The model's base is 0.8 model units below its origin.
+        assert!((transform.translation.y - 0.8 * 1.5).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod glb_model_spawn_site_tests {
+    //! Every GLB spawn site routes through `attach_glb_model`, so a definition
+    //! with `glb_yaw` / `glb_axis_scale` yields the same combined world
+    //! transform at each of them.
+
+    use super::{
+        spawn_event_meshes, spawn_imported_furniture_mesh, spawn_imported_landscape_mesh,
+        GlbHandleCache,
+    };
+    use crate::domain::types::Position;
+    use crate::domain::visual::CreatureDefinition;
+    use crate::domain::world::{
+        self, FurnitureFlags, FurnitureType, LandscapeCategory, LandscapeDefinition,
+        LandscapeFlags, LandscapePlacement,
+    };
+    use crate::game::systems::glb_model::GlbModelNode;
+    use bevy::ecs::system::RunSystemOnce;
+    use bevy::prelude::*;
+
+    fn glb_definition(yaw: f32, axis: [f32; 3]) -> CreatureDefinition {
+        CreatureDefinition {
+            glb_path: Some("assets/meshes/objects/model.glb".to_string()),
+            glb_y_offset: 0.5,
+            scale: 2.0,
+            glb_yaw: yaw,
+            glb_axis_scale: axis,
+            ..CreatureDefinition::default()
+        }
+    }
+
+    fn test_app() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_plugins(bevy::asset::AssetPlugin::default());
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app
+    }
+
+    /// Returns the root's transform composed with its model node's transform,
+    /// asserting the model node exists exactly when `expect_node` is set.
+    fn combined(app: &App, root: Entity, expect_node: bool) -> Transform {
+        let root_transform = *app.world().get::<Transform>(root).expect("root transform");
+        match app.world().get::<Children>(root) {
+            Some(children) => {
+                assert!(expect_node, "no model node expected");
+                assert_eq!(children.len(), 1);
+                assert!(app.world().get::<GlbModelNode>(children[0]).is_some());
+                assert!(app.world().get::<WorldAssetRoot>(root).is_none());
+                root_transform.mul_transform(*app.world().get::<Transform>(children[0]).unwrap())
+            }
+            None => {
+                assert!(!expect_node, "model node expected");
+                assert!(app.world().get::<WorldAssetRoot>(root).is_some());
+                root_transform
+            }
+        }
+    }
+
+    fn assert_combined(t: Transform, scale: Vec3) {
+        assert!(t.scale.abs_diff_eq(scale, 1e-5), "scale {:?}", t.scale);
+        let turned = t.rotation * Vec3::X;
+        assert!(
+            turned.abs_diff_eq(Vec3::NEG_Z, 1e-5),
+            "a 90 degree yaw turns +X to -Z, got {turned:?}"
+        );
+    }
+
+    #[test]
+    fn test_furniture_site_applies_yaw_and_axis_scale_and_lifts_by_stretched_offset() {
+        let mut app = test_app();
+        let definition = glb_definition(90.0, [1.0, 3.0, 1.0]);
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_furniture_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        Vec3::ZERO,
+                        None,
+                        1.0,
+                        1,
+                        Position::new(0, 0),
+                        &definition,
+                        None,
+                        FurnitureType::Table,
+                        &FurnitureFlags::default(),
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+        let t = combined(&app, root, true);
+        // Furniture scale 1.0 times the mesh scale 2.0, stretched 3x on Y.
+        assert_combined(t, Vec3::new(2.0, 6.0, 2.0));
+        // glb_y_offset 0.5 * scale 2.0 * axis y 3.0
+        let lift = app.world().get::<Transform>(root).unwrap().translation.y;
+        assert!((lift - 3.0).abs() < 1e-5, "lift was {lift}");
+    }
+
+    #[test]
+    fn test_landscape_site_applies_yaw_and_axis_scale() {
+        let mut app = test_app();
+        let definition = glb_definition(90.0, [2.0, 1.0, 1.0]);
+        let landscape = LandscapeDefinition {
+            id: 1,
+            name: "Tree".to_string(),
+            category: LandscapeCategory::Tree,
+            default_scale: 1.0,
+            color_tint: None,
+            flags: LandscapeFlags::default(),
+            icon: None,
+            tags: vec![],
+            mesh_id: Some(11001),
+            description: None,
+        };
+        let placement = LandscapePlacement::new(1, Position::new(1, 1));
+        let root = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_imported_landscape_mesh(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        1,
+                        None,
+                        &placement,
+                        &landscape,
+                        11001,
+                        &definition,
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+        assert_combined(combined(&app, root, true), Vec3::new(4.0, 2.0, 2.0));
+    }
+
+    #[test]
+    fn test_event_mesh_site_applies_yaw_and_axis_scale_and_defaults_keep_root() {
+        use std::io::Write;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let dir = tmp.path().join("assets/meshes/objects");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(tmp.path().join("data")).unwrap();
+        let mut registry = String::from("[\n");
+        for (id, extra) in [
+            (10001, "glb_yaw: 90.0, glb_axis_scale: (2.0, 1.0, 1.0),"),
+            (10002, ""),
+        ] {
+            std::fs::File::create(dir.join(format!("m{id}.ron")))
+                .unwrap()
+                .write_all(
+                    format!(
+                        "(id: {id}, name: \"M{id}\", meshes: [], mesh_transforms: [], scale: 2.0, \
+                         glb_path: Some(\"assets/meshes/objects/model.glb\"), {extra})"
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            registry.push_str(&format!(
+                "(id: {id}, name: \"M{id}\", filepath: \"assets/meshes/objects/m{id}.ron\"),\n"
+            ));
+        }
+        registry.push(']');
+        let registry_path = tmp.path().join("data/object_mesh_registry.ron");
+        std::fs::write(&registry_path, registry).unwrap();
+        let db = world::ObjectMeshDatabase::load_from_registry(&registry_path, tmp.path())
+            .expect("registry with GLB definitions loads");
+
+        let mut map = world::Map::new(1, "T".to_string(), "T".to_string(), 6, 6);
+        for (pos, id) in [
+            (Position::new(1, 1), "10001"),
+            (Position::new(3, 3), "10002"),
+        ] {
+            map.add_event(
+                pos,
+                world::MapEvent::Treasure {
+                    name: "Chest".to_string(),
+                    description: String::new(),
+                    loot: vec![],
+                    mesh_id: Some(id.to_string()),
+                    dialogue_id: None,
+                },
+            );
+        }
+
+        let mut app = test_app();
+        app.world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      asset_server: Res<AssetServer>| {
+                    spawn_event_meshes(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &asset_server,
+                        &map,
+                        &db,
+                        &GlbHandleCache::default(),
+                    )
+                },
+            )
+            .unwrap();
+
+        let world = app.world_mut();
+        let mut query = world.query::<(Entity, &Name)>();
+        let roots: Vec<(Entity, String)> = query
+            .iter(world)
+            .filter(|(_, n)| n.as_str().starts_with("EventMesh:"))
+            .map(|(e, n)| (e, n.to_string()))
+            .collect();
+        assert_eq!(roots.len(), 2);
+        for (root, name) in roots {
+            if name.ends_with("10001") {
+                assert_combined(combined(&app, root, true), Vec3::new(4.0, 2.0, 2.0));
+            } else {
+                let t = combined(&app, root, false);
+                assert!(t.scale.abs_diff_eq(Vec3::splat(2.0), 1e-5));
+            }
+        }
     }
 }

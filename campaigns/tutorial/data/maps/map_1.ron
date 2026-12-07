@@ -816,7 +816,7 @@
                 color_tint: None,
                 scale: None,
                 y_offset: None,
-                rotation_y: None,
+                rotation_y: Some(90.0),
                 sprite: None,
             ),
         ),
@@ -8372,7 +8372,7 @@
             ],
             gold: 1000,
             gems: 100,
-            mesh_id: Some("12009"),
+            mesh_id: Some("12007"),
         ),
         (
             x: 3,
@@ -8444,7 +8444,7 @@
         ): Sign(
             name: "Cozy Inn Entrance",
             description: "A welcoming inn where you can rest and manage your party.",
-            text: "Welcome to the Cozy Inn",
+            text: "Cozy Inn",
             time_condition: None,
             facing: Some(East),
         ),
@@ -8454,7 +8454,7 @@
         ): Sign(
             name: "General Store Sign",
             description: "A sign advertising the general store\'s wares and services.",
-            text: "General Store - Buy and Sell items for your party!",
+            text: "General Store",
             time_condition: None,
             facing: Some(East),
         ),
@@ -8464,7 +8464,7 @@
         ): Sign(
             name: "Elder",
             description: "The Village Elder",
-            text: "The Village Elder",
+            text: "Village Elder",
             time_condition: None,
             facing: Some(East),
         ),
@@ -8536,7 +8536,7 @@
             lock_id: "2000",
             key_item_id: Some(200),
             initial_trap_chance: 25,
-            mesh_id: Some("12002"),
+            mesh_id: Some("12009"),
             dialogue_id: Some(500),
         ),
         (
@@ -8545,7 +8545,7 @@
         ): Sign(
             name: "Temple Sign",
             description: "A notice outside the temple detailing its services.",
-            text: "Temple of Healing - The priests can restore your health.",
+            text: "Temple of Healing",
             time_condition: None,
             facing: Some(West),
         ),
@@ -8554,8 +8554,8 @@
             y: 18,
         ): Sign(
             name: "Directional Sign",
-            description: "A wooden sign pointing toward the Dark Forrest.",
-            text: "To the Dark Forrest",
+            description: "A wooden sign pointing toward the Dark Forest.",
+            text: "To the Dark Forest",
             time_condition: None,
             facing: Some(West),
         ),

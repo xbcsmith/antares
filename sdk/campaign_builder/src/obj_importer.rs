@@ -13,7 +13,9 @@
 //! and `obj_importer_ui.rs` renders and exports that state.
 //!
 //! Both OBJ and GLB sources converge into the same [`ObjImporterState`] and export
-//! code paths.  The active source format is recorded in
+//! code paths.  GLB sources additionally support [`GlbExportMode::RawGlb`] which
+//! copies the source `.glb` file into the campaign asset tree instead of baking
+//! mesh vertex data into RON.  The active source format is recorded in
 //! [`ObjImporterState::source_format`] and each imported mesh carries a generalized
 //! [`ImportedTexturePayload`] that covers both OBJ filesystem texture paths and GLB
 //! embedded image bytes.
@@ -30,7 +32,7 @@
 
 use crate::color_palette::{suggest_color_for_mesh, CustomPalette, PaletteError};
 use crate::mesh_glb_io::{
-    import_glb_scene_from_file, GlbImportError, GlbImportOptions, ImportedGlbScene,
+    import_glb_scene_from_file, GlbImportError, GlbImportOptions, ImportedGlbScene, TextureKind,
 };
 use crate::mesh_obj_io::{
     import_obj_scene_for_importer_from_obj_file_with_options, ImportedObjMaterialSwatch,
@@ -120,6 +122,30 @@ pub enum ImportSourceFormat {
     Glb,
 }
 
+/// Controls whether a GLB source file is baked into RON vertex data or copied
+/// directly into the campaign asset tree.
+///
+/// Only meaningful when `source_format == ImportSourceFormat::Glb`. OBJ sources
+/// always use the `ConvertToRon` path regardless of this setting.
+///
+/// # Examples
+///
+/// ```
+/// use campaign_builder::obj_importer::GlbExportMode;
+///
+/// let mode = GlbExportMode::default();
+/// assert_eq!(mode, GlbExportMode::ConvertToRon);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlbExportMode {
+    /// Convert GLB geometry into RON `MeshDefinition` vertex data (existing behaviour).
+    #[default]
+    ConvertToRon,
+    /// Copy the source `.glb` file directly to the campaign asset tree and write
+    /// `glb_path` in the registry entry instead of inline vertex data.
+    RawGlb,
+}
+
 /// Temporary imported-material swatch surfaced in the importer UI for the current session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ImportedMaterialSwatch {
@@ -171,12 +197,11 @@ pub struct ImportedMesh {
     pub selected: bool,
     /// Backing mesh definition used for export.
     pub mesh_def: MeshDefinition,
-    /// Generalized texture source used at export time.
+    /// All PBR texture payloads for this mesh, keyed by [`TextureKind`].
     ///
-    /// Replaces the OBJ-only `texture_source_path` field.  For OBJ imports the
-    /// inner `source_path` field contains the filesystem path; for GLB imports
-    /// the inner `bytes` field contains embedded image bytes.
-    pub texture_payload: Option<ImportedTexturePayload>,
+    /// Empty when the mesh has no embedded textures.
+    /// The base-colour texture, if any, is stored with key [`TextureKind::BaseColor`].
+    pub texture_payloads: Vec<(TextureKind, ImportedTexturePayload)>,
 }
 
 /// State owned by the OBJ importer tab.
@@ -218,6 +243,10 @@ pub struct ObjImporterState {
     pub export_type: ExportType,
     /// Suggested next creature ID for export.
     pub creature_id: CreatureId,
+    /// The campaign's `creatures_file`, the registry creature exports are
+    /// added to; empty means the default. Survives
+    /// [`ObjImporterState::clear`].
+    pub creatures_file: String,
     /// Suggested next furniture mesh ID for export.
     pub furniture_id: FurnitureMeshId,
     /// Suggested next landscape mesh ID for export.
@@ -249,6 +278,11 @@ pub struct ObjImporterState {
     /// the UI renders it in red. When `false`, it is an informational message
     /// rendered in italic text.
     pub is_error: bool,
+    /// Whether to bake mesh geometry into RON or copy the `.glb` file directly.
+    ///
+    /// Only applies when `source_format == ImportSourceFormat::Glb`.
+    /// OBJ sources use `ConvertToRon` regardless of this setting.
+    pub glb_export_mode: GlbExportMode,
 }
 
 /// Errors that can occur while preparing importer state.
@@ -287,24 +321,28 @@ impl ImportedMesh {
             ImportedObjMeshColorSource::HeuristicFallback => ImportedMeshColorSource::AutoAssigned,
         };
 
-        let texture_payload = imported_mesh.texture_source_path.map(|source_path| {
-            let file_name_hint = source_path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("texture.png")
-                .to_string();
-            ImportedTexturePayload {
-                source_label: file_name_hint.clone(),
-                file_name_hint,
-                bytes: None,
-                source_path: Some(source_path),
-                mime_type: None,
-            }
-        });
+        let texture_payloads = imported_mesh
+            .texture_source_path
+            .map(|source_path| {
+                let file_name_hint = source_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("texture.png")
+                    .to_string();
+                let payload = ImportedTexturePayload {
+                    source_label: file_name_hint.clone(),
+                    file_name_hint,
+                    bytes: None,
+                    source_path: Some(source_path),
+                    mime_type: None,
+                };
+                vec![(TextureKind::BaseColor, payload)]
+            })
+            .unwrap_or_default();
 
         Self::from_mesh_definition_with_color_source_and_texture_source(
             imported_mesh.mesh_def,
-            texture_payload,
+            texture_payloads,
             color_source,
         )
     }
@@ -315,14 +353,14 @@ impl ImportedMesh {
     ) -> Self {
         Self::from_mesh_definition_with_color_source_and_texture_source(
             mesh_def,
-            None::<ImportedTexturePayload>,
+            vec![],
             color_source,
         )
     }
 
     fn from_mesh_definition_with_color_source_and_texture_source(
         mut mesh_def: MeshDefinition,
-        texture_payload: Option<ImportedTexturePayload>,
+        texture_payloads: Vec<(TextureKind, ImportedTexturePayload)>,
         color_source: ImportedMeshColorSource,
     ) -> Self {
         let name = mesh_def.name.clone().unwrap_or_else(|| "mesh".to_string());
@@ -343,7 +381,7 @@ impl ImportedMesh {
             color_source,
             selected: true,
             mesh_def,
-            texture_payload,
+            texture_payloads,
         }
     }
 
@@ -372,9 +410,13 @@ impl ImportedMesh {
     fn from_imported_glb_mesh(
         index: usize,
         mut mesh_def: MeshDefinition,
-        payload: Option<ImportedTexturePayload>,
+        texture_payloads: Vec<(TextureKind, ImportedTexturePayload)>,
     ) -> Self {
-        let is_texture_backed = is_texture_backed_mesh(&mesh_def, payload.as_ref());
+        let base_color_payload = texture_payloads
+            .iter()
+            .find(|(k, _)| *k == TextureKind::BaseColor)
+            .map(|(_, p)| p);
+        let is_texture_backed = is_texture_backed_mesh(&mesh_def, base_color_payload);
         let color = if is_texture_backed {
             [1.0, 1.0, 1.0, 1.0]
         } else {
@@ -401,7 +443,7 @@ impl ImportedMesh {
             color_source,
             selected: false,
             mesh_def,
-            texture_payload: payload,
+            texture_payloads,
         }
     }
 }
@@ -476,9 +518,9 @@ fn has_imported_material_color(mesh_def: &MeshDefinition) -> bool {
 
 fn is_texture_backed_mesh(
     mesh_def: &MeshDefinition,
-    texture_payload: Option<&ImportedTexturePayload>,
+    base_color_payload: Option<&ImportedTexturePayload>,
 ) -> bool {
-    mesh_def.texture_path.is_some() || texture_payload.is_some()
+    mesh_def.texture_path.is_some() || base_color_payload.is_some()
 }
 
 impl Default for ObjImporterState {
@@ -495,6 +537,7 @@ impl Default for ObjImporterState {
             meshes: Vec::new(),
             export_type: ExportType::Creature,
             creature_id: 4000,
+            creatures_file: String::new(),
             furniture_id: 10001,
             landscape_mesh_id: LANDSCAPE_MESH_ID_MIN,
             creature_name: String::new(),
@@ -507,6 +550,7 @@ impl Default for ObjImporterState {
             new_custom_color: [0.8, 0.8, 0.8, 1.0],
             open_after_export: false,
             is_error: false,
+            glb_export_mode: GlbExportMode::ConvertToRon,
         }
     }
 }
@@ -541,6 +585,7 @@ impl ObjImporterState {
         let scale = self.scale;
         let custom_palette = self.custom_palette.clone();
         let creature_id = self.creature_id;
+        let creatures_file = std::mem::take(&mut self.creatures_file);
         let furniture_id = self.furniture_id;
         let landscape_mesh_id = self.landscape_mesh_id;
         let export_type = self.export_type;
@@ -553,6 +598,7 @@ impl ObjImporterState {
             scale,
             custom_palette,
             creature_id,
+            creatures_file,
             furniture_id,
             landscape_mesh_id,
             export_type,
@@ -670,8 +716,8 @@ impl ObjImporterState {
     /// After a successful load `state.mode` will be [`ImporterMode::Loaded`] and
     /// `state.source_format` will be [`ImportSourceFormat::Glb`].
     ///
-    /// Embedded base-color texture bytes are preserved in each mesh's
-    /// [`ImportedMesh::texture_payload`] for export-time processing.
+    /// Embedded PBR texture bytes are preserved in each mesh's
+    /// [`ImportedMesh::texture_payloads`] for export-time processing.
     ///
     /// # Errors
     ///
@@ -700,14 +746,23 @@ impl ObjImporterState {
             .into_iter()
             .enumerate()
             .map(|(i, glb_mesh)| {
-                let payload = glb_mesh.texture_payload.map(|p| ImportedTexturePayload {
-                    source_label: p.source_label,
-                    file_name_hint: p.file_name_hint,
-                    bytes: Some(p.bytes),
-                    source_path: None,
-                    mime_type: p.mime_type,
-                });
-                ImportedMesh::from_imported_glb_mesh(i, glb_mesh.mesh_def, payload)
+                let texture_payloads: Vec<(TextureKind, ImportedTexturePayload)> = glb_mesh
+                    .texture_payloads
+                    .into_iter()
+                    .map(|(kind, p)| {
+                        (
+                            kind,
+                            ImportedTexturePayload {
+                                source_label: p.source_label,
+                                file_name_hint: p.file_name_hint,
+                                bytes: Some(p.bytes),
+                                source_path: None,
+                                mime_type: p.mime_type,
+                            },
+                        )
+                    })
+                    .collect();
+                ImportedMesh::from_imported_glb_mesh(i, glb_mesh.mesh_def, texture_payloads)
             })
             .collect();
 
@@ -729,13 +784,6 @@ impl ObjImporterState {
             status_parts.push("Skinning/animations present but not imported.".to_string());
         }
 
-        if scene.has_unsupported_pbr_channels {
-            status_parts.push(
-                "Unsupported PBR channels (normal/occlusion/metallic-roughness) ignored."
-                    .to_string(),
-            );
-        }
-
         let glb_metadata_summary = status_parts.join(" ");
 
         self.load_imported_mesh_rows(
@@ -754,10 +802,15 @@ impl ObjImporterState {
     /// Re-runs automatic built-in color assignment for every loaded mesh.
     pub fn auto_assign_colors(&mut self) {
         for mesh in &mut self.meshes {
-            if self.source_format == ImportSourceFormat::Glb
-                && is_texture_backed_mesh(&mesh.mesh_def, mesh.texture_payload.as_ref())
-            {
-                continue;
+            if self.source_format == ImportSourceFormat::Glb {
+                let base_color_payload = mesh
+                    .texture_payloads
+                    .iter()
+                    .find(|(k, _)| *k == TextureKind::BaseColor)
+                    .map(|(_, p)| p);
+                if is_texture_backed_mesh(&mesh.mesh_def, base_color_payload) {
+                    continue;
+                }
             }
             mesh.reapply_auto_color();
         }
@@ -823,10 +876,11 @@ impl ObjImporterState {
 #[cfg(test)]
 mod tests {
     use super::{
-        ground_meshes_to_y_zero, ExportType, ImportSourceFormat, ImportedMesh,
+        ground_meshes_to_y_zero, ExportType, GlbExportMode, ImportSourceFormat, ImportedMesh,
         ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
         ObjImporterState,
     };
+    use crate::mesh_glb_io::TextureKind;
     use antares::domain::types::LANDSCAPE_MESH_ID_MIN;
     use antares::domain::visual::{AlphaMode, MaterialDefinition, MeshDefinition};
     use std::fs;
@@ -868,6 +922,7 @@ mod tests {
             roughness: 0.9,
             emissive: None,
             alpha_mode: AlphaMode::Blend,
+            ..Default::default()
         });
 
         let mesh = ImportedMesh::from_mesh_definition(mesh_def);
@@ -886,6 +941,7 @@ mod tests {
             roughness: 0.9,
             emissive: None,
             alpha_mode: AlphaMode::Opaque,
+            ..Default::default()
         });
 
         let mut mesh = ImportedMesh::from_mesh_definition(mesh_def);
@@ -913,6 +969,7 @@ mod tests {
             roughness: 0.8,
             emissive: None,
             alpha_mode: AlphaMode::Opaque,
+            ..Default::default()
         });
         let payload = ImportedTexturePayload {
             source_label: "albedo".to_string(),
@@ -922,7 +979,11 @@ mod tests {
             mime_type: Some("image/png".to_string()),
         };
 
-        let mesh = ImportedMesh::from_imported_glb_mesh(0, mesh_def, Some(payload));
+        let mesh = ImportedMesh::from_imported_glb_mesh(
+            0,
+            mesh_def,
+            vec![(TextureKind::BaseColor, payload)],
+        );
 
         assert_eq!(mesh.color, [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(mesh.mesh_def.color, [1.0, 1.0, 1.0, 1.0]);
@@ -1104,7 +1165,7 @@ mod tests {
     fn test_obj_importer_state_auto_assign_colors_skips_textured_glb_meshes() {
         let mut mesh_def = named_triangle("EM3D_Base_Body");
         mesh_def.texture_path = Some("__glb_texture_0_0".to_string());
-        let mesh = ImportedMesh::from_imported_glb_mesh(0, mesh_def, None);
+        let mesh = ImportedMesh::from_imported_glb_mesh(0, mesh_def, vec![]);
         let mut state = ObjImporterState::new();
         state.source_format = ImportSourceFormat::Glb;
         state.meshes = vec![mesh];
@@ -1128,6 +1189,7 @@ mod tests {
             roughness: 0.9,
             emissive: None,
             alpha_mode: AlphaMode::Blend,
+            ..Default::default()
         });
         let mut state = ObjImporterState::new();
         state.load_mesh_definitions(None, vec![mesh_def]);
@@ -1401,11 +1463,13 @@ mod tests {
         assert!(!state.meshes.is_empty(), "expected at least one mesh");
         let mesh = &state.meshes[0];
 
-        // texture_payload must be present and hold embedded bytes
+        // texture_payloads must contain a BaseColor entry with embedded bytes
         let payload = mesh
-            .texture_payload
-            .as_ref()
-            .expect("texture_payload must be Some for textured GLB");
+            .texture_payloads
+            .iter()
+            .find(|(k, _)| *k == TextureKind::BaseColor)
+            .map(|(_, p)| p)
+            .expect("texture_payloads must have a BaseColor entry for textured GLB");
         assert!(
             payload.bytes.is_some(),
             "GLB texture payload must have embedded bytes"
@@ -1514,10 +1578,10 @@ mod tests {
         );
         assert_eq!(state.meshes.len(), 1);
         assert_eq!(state.meshes[0].name, "Triangle");
-        // texture_payload should be None for an OBJ with no material texture
+        // texture_payloads should be empty for an OBJ with no material texture
         assert!(
-            state.meshes[0].texture_payload.is_none(),
-            "no MTL texture means texture_payload must be None"
+            state.meshes[0].texture_payloads.is_empty(),
+            "no MTL texture means texture_payloads must be empty"
         );
     }
 
@@ -1554,7 +1618,7 @@ mod tests {
                     material: None,
                     texture_path: None,
                 },
-                texture_payload: None,
+                texture_payloads: vec![],
                 node_name: None,
                 material_name: None,
                 node_transform: None,
@@ -1601,7 +1665,7 @@ mod tests {
                     material: None,
                     texture_path: None,
                 },
-                texture_payload: None,
+                texture_payloads: vec![],
                 node_name: None,
                 material_name: None,
                 node_transform: None,
@@ -1784,6 +1848,28 @@ mod tests {
         assert_eq!(
             state.creature_id, 4000,
             "default creature_id must be 4000 (first Custom-range ID)"
+        );
+    }
+
+    /// `ObjImporterState::new()` must default to `GlbExportMode::ConvertToRon` so
+    /// existing OBJ and GLB conversion imports are unaffected by default.
+    #[test]
+    fn test_glb_export_mode_default_is_convert_to_ron() {
+        let state = ObjImporterState::new();
+        assert_eq!(state.glb_export_mode, GlbExportMode::ConvertToRon);
+    }
+
+    /// `ObjImporterState::clear()` must reset `glb_export_mode` to the default
+    /// (`ConvertToRon`) since it is not in the preserved-fields list.
+    #[test]
+    fn test_glb_export_mode_resets_on_clear() {
+        let mut state = ObjImporterState::new();
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.clear();
+        assert_eq!(
+            state.glb_export_mode,
+            GlbExportMode::ConvertToRon,
+            "clear() must reset glb_export_mode to ConvertToRon"
         );
     }
 }

@@ -4,19 +4,22 @@
 //! Creature asset persistence for the campaign builder.
 //!
 //! Active persistence model:
-//! - `data/creatures.ron` stores `Vec<CreatureReference>` (registry).
+//! - The creature registry (`data/creatures.ron` unless the campaign's
+//!   `creatures_file` says otherwise) stores `Vec<CreatureReference>`.
 //! - `assets/creatures/*.ron` stores one `CreatureDefinition` per file.
 //!
 //! Legacy compatibility guard:
-//! - If `data/creatures.ron` is detected as inline `Vec<CreatureDefinition>`,
+//! - If the registry is detected as inline `Vec<CreatureDefinition>`,
 //!   operations return `LegacyInlineRegistryDetected` until migrated.
 
+use crate::asset_refs::find_asset_references;
+use crate::mesh_store::MeshKind;
 use antares::domain::types::CreatureId;
 use antares::domain::visual::{CreatureDefinition, CreatureReference};
 use std::collections::HashSet;
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 /// Errors that can occur during creature asset operations
@@ -41,9 +44,10 @@ pub enum CreatureAssetError {
     CreatureExists(String),
 
     #[error(
-        "Legacy creature registry format detected in data/creatures.ron ({count} inline definitions). Run migrate_legacy_inline_registry() first"
+        "Legacy creature registry format detected in {} ({count} inline definitions). Run migrate_legacy_inline_registry() first",
+        .path.display()
     )]
-    LegacyInlineRegistryDetected { count: usize },
+    LegacyInlineRegistryDetected { path: PathBuf, count: usize },
 }
 
 /// Manages creature asset files within a campaign
@@ -53,20 +57,42 @@ pub enum CreatureAssetError {
 #[derive(Debug, Clone)]
 pub struct CreatureAssetManager {
     campaign_dir: PathBuf,
+    /// Campaign-relative path of the creature registry.
+    registry_path: String,
 }
 
 impl CreatureAssetManager {
-    /// Creates a creature asset manager rooted at a campaign directory.
+    /// Creates a creature asset manager rooted at a campaign directory, using
+    /// the default registry `data/creatures.ron`.
     pub fn new(campaign_dir: PathBuf) -> Self {
-        Self { campaign_dir }
+        Self {
+            campaign_dir,
+            registry_path: MeshKind::Creature.default_registry_path().to_string(),
+        }
     }
 
-    fn data_dir(&self) -> PathBuf {
-        self.campaign_dir.join("data")
+    /// Uses the campaign's `creatures_file` as the registry. An empty path
+    /// keeps the current one.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use campaign_builder::creature_assets::CreatureAssetManager;
+    /// use std::path::PathBuf;
+    ///
+    /// let manager = CreatureAssetManager::new(PathBuf::from("data/test_campaign"))
+    ///     .with_registry_path("data/beasts.ron");
+    /// assert!(manager.list_creature_stubs().unwrap().is_empty());
+    /// ```
+    pub fn with_registry_path(mut self, registry_path: &str) -> Self {
+        if !registry_path.is_empty() {
+            self.registry_path = registry_path.to_string();
+        }
+        self
     }
 
     fn registry_file(&self) -> PathBuf {
-        self.data_dir().join("creatures.ron")
+        self.campaign_dir.join(&self.registry_path)
     }
 
     fn creature_assets_dir(&self) -> PathBuf {
@@ -74,7 +100,9 @@ impl CreatureAssetManager {
     }
 
     fn ensure_reference_storage_dirs(&self) -> Result<(), CreatureAssetError> {
-        fs::create_dir_all(self.data_dir())?;
+        if let Some(parent) = self.registry_file().parent() {
+            fs::create_dir_all(parent)?;
+        }
         fs::create_dir_all(self.creature_assets_dir())?;
         Ok(())
     }
@@ -142,6 +170,7 @@ impl CreatureAssetManager {
 
         if let Ok(legacy_inline) = ron::from_str::<Vec<CreatureDefinition>>(&contents) {
             return Err(CreatureAssetError::LegacyInlineRegistryDetected {
+                path: registry_file,
                 count: legacy_inline.len(),
             });
         }
@@ -352,10 +381,11 @@ impl CreatureAssetManager {
     /// This method performs a complete cleanup of all files associated with the
     /// creature, respecting shared resources:
     ///
-    /// - The creature's `.ron` asset file is deleted only when no other registry
-    ///   entry references the same filepath (alias-safe deletion).
     /// - Texture files referenced by the creature's meshes are deleted only when no
-    ///   remaining creature in the registry references those same texture paths.
+    ///   remaining campaign RON file mentions them. This covers other creatures
+    ///   as well as item, furniture, landscape, object and terrain data. If the
+    ///   campaign files cannot all be read, textures are kept and an error is
+    ///   returned after the creature has been unregistered.
     ///
     /// # Errors
     ///
@@ -408,39 +438,35 @@ impl CreatureAssetManager {
         // Persist the updated registry (without the deleted entry).
         self.write_registry_references(&references)?;
 
-        // Delete the .ron asset file only when no remaining registry entry references
-        // the same filepath.  This handles the aliasing case where multiple creatures
-        // share one .ron file (see test_load_all_creatures_supports_shared_asset_filepath_aliasing).
-        if !references.iter().any(|r| r.filepath == removed.filepath) {
+        // Other creatures, the other kinds of mesh registry and other campaign
+        // data may share the asset file or its textures, so only delete what no
+        // remaining RON file mentions.
+        let references = find_asset_references(&self.campaign_dir)?;
+        let normalize = |path: &str| path.strip_prefix("./").unwrap_or(path).to_string();
+        let asset_key = normalize(&removed.filepath);
+        let delete_asset = !references.contains_key(&asset_key);
+        if delete_asset {
             let asset_path = self.creature_asset_path(&removed.filepath);
             if asset_path.exists() {
                 fs::remove_file(asset_path)?;
             }
         }
 
-        // Delete texture files exclusively owned by the deleted creature.
-        // Build the set of texture paths still referenced by all remaining creatures.
-        if !deleted_texture_paths.is_empty() {
-            let retained_texture_paths: HashSet<String> = references
-                .iter()
-                .filter_map(|r| {
-                    let path = self.creature_asset_path(&r.filepath);
-                    fs::read_to_string(&path)
-                        .ok()
-                        .and_then(|c| ron::from_str::<CreatureDefinition>(&c).ok())
-                })
-                .flat_map(|c| c.meshes.into_iter().filter_map(|m| m.texture_path))
-                .collect();
-
-            for texture_path in &deleted_texture_paths {
-                if !retained_texture_paths.contains(texture_path) {
-                    let full_path = self.campaign_dir.join(texture_path);
-                    if full_path.exists() {
-                        // Best-effort: individual texture deletion errors are not fatal.
-                        #[allow(clippy::let_underscore_must_use)]
-                        let _ = fs::remove_file(&full_path);
-                    }
-                }
+        for texture_path in &deleted_texture_paths {
+            let used_elsewhere = references
+                .get(&normalize(texture_path))
+                .is_some_and(|files| {
+                    files
+                        .iter()
+                        .any(|file| !(delete_asset && file == Path::new(&asset_key)))
+                });
+            // The asset file survives, so it still needs its textures.
+            if used_elsewhere || !delete_asset {
+                continue;
+            }
+            let full_path = self.campaign_dir.join(texture_path);
+            if full_path.exists() {
+                fs::remove_file(full_path)?;
             }
         }
 
@@ -480,7 +506,7 @@ impl CreatureAssetManager {
     }
 }
 
-fn sanitize_creature_filename(name: &str) -> String {
+pub(crate) fn sanitize_creature_filename(name: &str) -> String {
     let mut sanitized = name
         .trim()
         .to_lowercase()
@@ -500,7 +526,6 @@ mod tests {
     use super::*;
 
     use std::collections::HashSet;
-    use std::path::Path;
     use tempfile::TempDir;
 
     fn create_test_creature(id: CreatureId, name: &str) -> CreatureDefinition {
@@ -511,6 +536,11 @@ mod tests {
             mesh_transforms: vec![],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -541,6 +571,11 @@ mod tests {
             mesh_transforms: vec![MeshTransform::identity()],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -659,7 +694,7 @@ mod tests {
         let result = manager.load_all_creatures();
         assert!(matches!(
             result,
-            Err(CreatureAssetError::LegacyInlineRegistryDetected { count: 1 })
+            Err(CreatureAssetError::LegacyInlineRegistryDetected { count: 1, .. })
         ));
     }
 
@@ -902,5 +937,67 @@ mod tests {
 
         // load_all_creatures must fail (the .ron asset file is missing).
         assert!(manager.load_all_creatures().is_err());
+    }
+
+    #[test]
+    fn test_delete_creature_keeps_texture_used_by_another_mesh_kind() {
+        let dir = TempDir::new().unwrap();
+        let manager = CreatureAssetManager::new(dir.path().to_path_buf());
+        let texture = "assets/textures/shared.png";
+        fs::create_dir_all(dir.path().join("assets/textures")).unwrap();
+        fs::create_dir_all(dir.path().join("assets/items")).unwrap();
+        fs::write(dir.path().join(texture), b"png").unwrap();
+        fs::write(
+            dir.path().join("assets/items/sword.ron"),
+            format!("(texture_path: Some(\"{texture}\"))"),
+        )
+        .unwrap();
+        manager
+            .save_creature(&create_test_creature_with_texture(1, "Wolf", texture))
+            .unwrap();
+
+        manager.delete_creature(1).unwrap();
+
+        assert!(dir.path().join(texture).exists());
+        assert!(!dir.path().join("assets/creatures/wolf.ron").exists());
+    }
+
+    #[test]
+    fn test_delete_creature_keeps_file_registered_as_another_mesh_kind() {
+        let dir = TempDir::new().unwrap();
+        let manager = CreatureAssetManager::new(dir.path().to_path_buf());
+        let texture = "assets/textures/skin.png";
+        fs::create_dir_all(dir.path().join("assets/textures")).unwrap();
+        fs::write(dir.path().join(texture), b"png").unwrap();
+        manager
+            .save_creature(&create_test_creature_with_texture(1, "Statue", texture))
+            .unwrap();
+        fs::write(
+            dir.path().join("data/object_mesh_registry.ron"),
+            r#"[(id: 9, name: "Statue", filepath: "assets/creatures/statue.ron")]"#,
+        )
+        .unwrap();
+
+        manager.delete_creature(1).unwrap();
+
+        assert!(dir.path().join("assets/creatures/statue.ron").exists());
+        assert!(dir.path().join(texture).exists());
+        assert!(!manager.has_creature(1).unwrap());
+    }
+
+    #[test]
+    fn test_custom_registry_path_is_used_for_save_and_delete() {
+        let dir = TempDir::new().unwrap();
+        let manager = CreatureAssetManager::new(dir.path().to_path_buf())
+            .with_registry_path("content/beasts.ron");
+
+        manager
+            .save_creature(&create_test_creature(1, "Wolf"))
+            .unwrap();
+
+        assert!(dir.path().join("content/beasts.ron").exists());
+        assert!(!dir.path().join("data/creatures.ron").exists());
+        manager.delete_creature(1).unwrap();
+        assert!(!manager.has_creature(1).unwrap());
     }
 }

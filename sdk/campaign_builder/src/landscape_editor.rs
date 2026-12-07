@@ -8,6 +8,9 @@
 //! meshes are created through the Importer tab and upserted into this list.
 
 use crate::editor_context::EditorContext;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_edit_screen::MeshCaller;
+use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
     handle_reload, handle_toolbar_action, show_standard_list_item, EditorToolbar, ItemAction,
     MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
@@ -18,7 +21,27 @@ use antares::domain::world::landscape::{LandscapeCategory, LandscapeDefinition};
 use antares::sdk::database::MapDatabase;
 use eframe::egui;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Why `landscape.ron` or the landscape mesh registry could not be accessed.
+#[derive(Debug, Error)]
+enum LandscapeFileError {
+    #[error("failed to read {}: {source}", .path.display())]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("failed to parse {}: {message}", .path.display())]
+    Parse { path: PathBuf, message: String },
+    #[error("failed to serialize {}: {source}", .path.display())]
+    Serialize { path: PathBuf, source: ron::Error },
+    #[error("failed to write {}: {source}", .path.display())]
+    Write {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+}
 
 /// Signal requested by the Landscape editor.
 ///
@@ -67,7 +90,8 @@ pub struct LandscapeEditorState {
 
     // Edit mode fields.
     mode: LandscapeEditorMode,
-    edit_index: Option<usize>,
+    /// Definition being edited. Its `id` locates the entry to replace, so the
+    /// list may be reordered or reloaded while the form is open.
     edit_buffer: Option<LandscapeDefinition>,
     /// Comma-separated tags string edited as a single text field.
     tags_buffer: String,
@@ -88,11 +112,8 @@ pub struct LandscapeEditorState {
     /// entering edit mode. Populated once per edit session; used to drive
     /// the Mesh picker ComboBox without re-reading the registry every frame.
     available_meshes: Vec<CreatureReference>,
-    /// Scale value read from the linked mesh file's `CreatureDefinition.scale`
-    /// when entering edit mode. Allows the author to correct import-time scale
-    /// errors (e.g. OBJ imported at 0.01 instead of 1.0) without leaving the
-    /// Landscape Editor. Only meaningful when `edit_buffer.mesh_id` is `Some`.
-    mesh_scale_buffer: f32,
+    /// Set by "Edit mesh"; consumed by the host, which opens the sub-screen.
+    pub mesh_edit_requested: bool,
 
     /// Pending delete awaiting confirmation because the definition is still
     /// placed on one or more maps. `None` when no delete is in progress, or
@@ -103,6 +124,11 @@ pub struct LandscapeEditorState {
     /// `show()` call. Set to `true` by `reset_for_new_campaign()` so that the
     /// first render after opening a campaign populates `defs` from disk.
     pub needs_initial_load: bool,
+    /// Set when the definitions were read from disk successfully. Guards
+    /// campaign saves against writing `[]` over a file that was never loaded.
+    pub loaded_from_file: bool,
+    /// Why the last attempt to read the definitions file failed, if it did.
+    load_error: Option<String>,
 }
 
 /// State for a landscape-definition delete that requires confirmation
@@ -161,7 +187,6 @@ impl LandscapeEditorState {
         self.category_filter = None;
         self.selected_landscape = None;
         self.mode = LandscapeEditorMode::List;
-        self.edit_index = None;
         self.edit_buffer = None;
         self.tags_buffer.clear();
         self.description_buffer.clear();
@@ -169,9 +194,40 @@ impl LandscapeEditorState {
         self.texture_validation_cache = None;
         self.mesh_scale_preview_cache = None;
         self.available_meshes.clear();
-        self.mesh_scale_buffer = 1.0;
         self.pending_delete_confirm = None;
         self.needs_initial_load = true;
+        self.loaded_from_file = false;
+        self.load_error = None;
+        self.mesh_edit_requested = false;
+    }
+
+    /// The definition being edited and its mesh ID, for the mesh sub-screen.
+    pub fn mesh_caller(&self) -> Option<(MeshCaller, u32)> {
+        let definition = self.edit_buffer.as_ref()?;
+        let caller = MeshCaller {
+            kind: MeshKind::Landscape,
+            id: definition.id,
+            name: definition.name.clone(),
+            placement: PlacementContext {
+                landscape_default_scale: definition.default_scale,
+                ..PlacementContext::default()
+            },
+            tint: definition.color_tint,
+        };
+        Some((caller, definition.mesh_id?))
+    }
+
+    /// Assigns a mesh to the definition being edited; saving it persists it.
+    pub fn assign_mesh(&mut self, mesh_id: u32) {
+        if let Some(definition) = self.edit_buffer.as_mut() {
+            definition.mesh_id = Some(mesh_id);
+        }
+    }
+
+    /// Drops values read from mesh files, after one was rewritten.
+    pub fn invalidate_mesh_cache(&mut self) {
+        self.texture_validation_cache = None;
+        self.mesh_scale_preview_cache = None;
     }
 
     /// Renders the landscape definition list and selected definition preview.
@@ -197,16 +253,7 @@ impl LandscapeEditorState {
         ctx: &mut EditorContext<'_>,
     ) {
         if self.needs_initial_load {
-            if let Some(dir) = ctx.campaign_dir {
-                let path = dir.join(ctx.data_file);
-                if path.exists() {
-                    if let Ok(contents) = std::fs::read_to_string(&path) {
-                        if let Ok(loaded) = ron::from_str::<Vec<LandscapeDefinition>>(&contents) {
-                            *defs = loaded;
-                        }
-                    }
-                }
-            }
+            self.auto_load(defs, ctx);
             self.needs_initial_load = false;
         }
 
@@ -217,29 +264,91 @@ impl LandscapeEditorState {
             .with_id_salt("landscape_toolbar")
             .show(ui);
 
-        match toolbar_action {
-            ToolbarAction::New => {
-                self.requested_signal = Some(LandscapeEditorSignal::OpenInObjImporter);
-                ui.ctx().request_repaint();
-            }
-            ToolbarAction::Reload => {
-                handle_reload(defs, ctx.campaign_dir, ctx.data_file, ctx.status_message);
-            }
-            other => handle_toolbar_action(
-                other,
-                defs,
-                |d: &LandscapeDefinition| d.id,
-                &mut false,
-                ctx,
-                "landscape.ron",
-                "landscape definitions",
-            ),
+        if toolbar_action != ToolbarAction::None {
+            self.apply_toolbar_action(toolbar_action, defs, ctx);
+            ui.ctx().request_repaint();
         }
 
         if self.mode == LandscapeEditorMode::Edit {
             self.show_edit(ui, defs, ctx);
         } else {
             self.show_list(ui, defs, ctx);
+        }
+    }
+
+    /// Reads the definitions file on the first render after a campaign change.
+    /// A missing file is valid; an unreadable one is reported and remembered.
+    fn auto_load(&mut self, defs: &mut Vec<LandscapeDefinition>, ctx: &mut EditorContext<'_>) {
+        let Some(dir) = ctx.campaign_dir else {
+            return;
+        };
+        let path = dir.join(ctx.data_file);
+        if !path.exists() {
+            return;
+        }
+        match read_landscape_file(&path) {
+            Ok(loaded) => {
+                *defs = loaded;
+                self.loaded_from_file = true;
+                self.load_error = None;
+            }
+            Err(error) => {
+                let message = error.to_string();
+                *ctx.status_message = format!("Landscape definitions not loaded: {message}");
+                self.load_error = Some(message);
+            }
+        }
+    }
+
+    /// Runs a toolbar action. If it changes or removes the definition being
+    /// edited, the form is closed so that stale values cannot be saved over it.
+    fn apply_toolbar_action(
+        &mut self,
+        action: ToolbarAction,
+        defs: &mut Vec<LandscapeDefinition>,
+        ctx: &mut EditorContext<'_>,
+    ) {
+        if action == ToolbarAction::New {
+            self.requested_signal = Some(LandscapeEditorSignal::OpenInObjImporter);
+            return;
+        }
+        if action == ToolbarAction::Save && defs.is_empty() {
+            if let Some(error) = &self.load_error {
+                *ctx.status_message =
+                    format!("Not saving an empty list over a file that failed to load: {error}");
+                return;
+            }
+        }
+
+        let edited = self.edit_buffer.as_ref().map(|buffer| buffer.id);
+        let before = edited.and_then(|id| defs.iter().find(|def| def.id == id).cloned());
+
+        if action == ToolbarAction::Reload {
+            if handle_reload(defs, ctx.campaign_dir, ctx.data_file, ctx.status_message) {
+                self.loaded_from_file = true;
+                self.load_error = None;
+            }
+        } else {
+            handle_toolbar_action(
+                action,
+                defs,
+                |d: &LandscapeDefinition| d.id,
+                &mut false,
+                ctx,
+                "landscape.ron",
+                "landscape definitions",
+            );
+        }
+        self.texture_validation_cache = None;
+        self.mesh_scale_preview_cache = None;
+
+        if let Some(id) = edited {
+            if defs.iter().find(|def| def.id == id) != before.as_ref() {
+                self.close_edit();
+                ctx.status_message.push_str(&format!(
+                    " \u{2013} closed the edit form because definition #{id} changed"
+                ));
+            }
         }
     }
 
@@ -423,7 +532,7 @@ impl LandscapeEditorState {
             if idx < defs.len() {
                 let usage_count = count_landscape_placements(campaign_dir, defs[idx].id);
                 if usage_count == 0 {
-                    self.remove_landscape_definition(idx, defs, campaign_dir, ctx.unsaved_changes);
+                    self.remove_landscape_definition(idx, defs, ctx);
                     ui.ctx().request_repaint();
                 } else {
                     // Still placed on at least one map — deleting now would leave
@@ -438,10 +547,15 @@ impl LandscapeEditorState {
             }
         }
 
-        self.show_delete_confirmation(ui, defs, campaign_dir, ctx.unsaved_changes);
+        self.show_delete_confirmation(ui, defs, ctx);
     }
 
-    /// Removes `defs[idx]` and its associated mesh registry entry (if any).
+    /// Removes `defs[idx]`, writes the definitions file, and unregisters the
+    /// definition's mesh once no other definition uses it.
+    ///
+    /// The mesh is unregistered only after the definitions file was written, so
+    /// the file on disk never refers to a missing mesh. Failures are reported
+    /// through `ctx.status_message`.
     ///
     /// Shared by the immediate-delete path (unused definitions) and the
     /// confirmation dialog's "Delete Anyway" button (definitions still
@@ -450,8 +564,7 @@ impl LandscapeEditorState {
         &mut self,
         idx: usize,
         defs: &mut Vec<LandscapeDefinition>,
-        campaign_dir: Option<&Path>,
-        unsaved_changes: &mut bool,
+        ctx: &mut EditorContext<'_>,
     ) {
         let deleted = defs.remove(idx);
         // Adjust the stored selection so it stays valid after the removal.
@@ -460,14 +573,29 @@ impl LandscapeEditorState {
             Some(sel) if sel > idx => self.selected_landscape = Some(sel - 1),
             _ => {}
         }
-        // Remove the associated mesh registry entry when the landscape
-        // had a custom mesh — keeps landscape_mesh_registry.ron in sync.
-        if let (Some(mesh_id), Some(dir)) = (deleted.mesh_id, campaign_dir) {
-            let _ = remove_landscape_mesh_registry_entry(dir, mesh_id);
-        }
         self.texture_validation_cache = None;
         self.mesh_scale_preview_cache = None;
-        *unsaved_changes = true;
+        *ctx.unsaved_changes = true;
+
+        let Some(dir) = ctx.campaign_dir else {
+            return;
+        };
+        if let Err(error) = write_landscape_file(&dir.join(ctx.data_file), defs) {
+            *ctx.status_message = format!("Deleted '{}', but {error}", deleted.name);
+            return;
+        }
+        let Some(mesh_id) = deleted.mesh_id else {
+            return;
+        };
+        if defs.iter().any(|def| def.mesh_id == Some(mesh_id)) {
+            return;
+        }
+        if let Err(error) = remove_landscape_mesh_registry_entry(dir, mesh_id) {
+            *ctx.status_message = format!(
+                "Deleted '{}', but mesh #{mesh_id} is still registered: {error}",
+                deleted.name
+            );
+        }
     }
 
     /// Renders the "still placed on a map" delete confirmation dialog, if a
@@ -476,8 +604,7 @@ impl LandscapeEditorState {
         &mut self,
         ui: &mut egui::Ui,
         defs: &mut Vec<LandscapeDefinition>,
-        campaign_dir: Option<&Path>,
-        unsaved_changes: &mut bool,
+        ctx: &mut EditorContext<'_>,
     ) {
         let Some(pending) = self.pending_delete_confirm.clone() else {
             return;
@@ -507,12 +634,7 @@ impl LandscapeEditorState {
                     }
                     if ui.button("Delete Anyway").clicked() {
                         if let Some(idx) = defs.iter().position(|def| def.id == pending.id) {
-                            self.remove_landscape_definition(
-                                idx,
-                                defs,
-                                campaign_dir,
-                                unsaved_changes,
-                            );
+                            self.remove_landscape_definition(idx, defs, ctx);
                         }
                         self.pending_delete_confirm = None;
                     }
@@ -537,40 +659,33 @@ impl LandscapeEditorState {
             return;
         }
         let def = &defs[idx];
-        self.edit_index = Some(idx);
         self.tags_buffer = def.tags.join(", ");
         self.description_buffer = def.description.clone().unwrap_or_default();
         self.icon_buffer = def.icon.clone().unwrap_or_default();
         self.available_meshes = load_available_meshes(campaign_dir);
-        self.mesh_scale_buffer = load_mesh_scale(def.mesh_id, &self.available_meshes, campaign_dir);
         self.edit_buffer = Some(def.clone());
         self.mode = LandscapeEditorMode::Edit;
     }
 
-    fn apply_edit(&mut self, defs: &mut [LandscapeDefinition]) {
-        let (Some(idx), Some(mut buf)) = (self.edit_index, self.edit_buffer.take()) else {
-            return;
-        };
-        buf.tags = self
+    /// The edit buffer combined with the text fields edited beside it.
+    fn edited_definition(&self) -> Option<LandscapeDefinition> {
+        let mut definition = self.edit_buffer.clone()?;
+        definition.tags = self
             .tags_buffer
             .split(',')
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty())
             .collect();
-        buf.description = if self.description_buffer.is_empty() {
-            None
-        } else {
-            Some(self.description_buffer.clone())
-        };
-        buf.icon = if self.icon_buffer.is_empty() {
-            None
-        } else {
-            Some(self.icon_buffer.clone())
-        };
-        if idx < defs.len() {
-            defs[idx] = buf;
-        }
-        self.edit_index = None;
+        definition.description =
+            Some(self.description_buffer.clone()).filter(|text| !text.is_empty());
+        definition.icon = Some(self.icon_buffer.clone()).filter(|text| !text.is_empty());
+        Some(definition)
+    }
+
+    /// Discards the edit buffer and returns to the list.
+    fn close_edit(&mut self) {
+        self.edit_buffer = None;
+        self.mode = LandscapeEditorMode::List;
     }
 
     fn show_edit(
@@ -685,16 +800,12 @@ impl LandscapeEditorState {
                         }
                         ui.end_row();
 
-                        // Mesh scale is only meaningful when a mesh is linked.
-                        // Editing this value updates CreatureDefinition.scale in the
-                        // mesh .ron file on Save, correcting import-time scale errors.
                         if buf.mesh_id.is_some() {
-                            ui.label("Mesh scale:");
-                            ui.add(
-                                egui::DragValue::new(&mut self.mesh_scale_buffer)
-                                    .speed(0.001)
-                                    .range(0.001..=100.0),
-                            );
+                            ui.label("Mesh file:");
+                            if ui.button("🛠 Edit mesh").clicked() {
+                                self.mesh_edit_requested = true;
+                                ui.ctx().request_repaint();
+                            }
                             ui.end_row();
                         }
 
@@ -725,50 +836,56 @@ impl LandscapeEditorState {
         // SDK Rule 12: use horizontal_wrapped so buttons don't clip on narrow windows.
         ui.horizontal_wrapped(|ui| {
             if ui.button("⬅ Back to List").clicked() {
-                self.edit_buffer = None;
-                self.edit_index = None;
-                self.mode = LandscapeEditorMode::List;
+                self.close_edit();
                 ui.ctx().request_repaint();
             }
             if ui.button("💾 Save").clicked() {
-                // Capture mesh info before apply_edit consumes the buffer.
-                let mesh_id = self.edit_buffer.as_ref().and_then(|b| b.mesh_id);
-                let mesh_scale = self.mesh_scale_buffer;
-
-                self.apply_edit(defs);
-                *ctx.unsaved_changes = true;
-
-                // Write landscape.ron immediately so changes persist even if
-                // the user exits without doing File > Save Campaign.
-                if let Some(dir) = ctx.campaign_dir {
-                    let landscape_path = dir.join(ctx.data_file);
-                    let ron_config = ron::ser::PrettyConfig::new()
-                        .struct_names(false)
-                        .enumerate_arrays(false);
-                    if let Ok(contents) = ron::ser::to_string_pretty(&defs, ron_config) {
-                        // Immediate best-effort persist; surface write failures so the
-                        // user knows their edits did not reach disk before Save Campaign.
-                        if let Err(e) = fs::write(&landscape_path, contents) {
-                            eprintln!("Failed to write landscape.ron: {e}");
-                        }
-                    }
-
-                    // Write the updated mesh scale to the linked mesh .ron file.
-                    if let Some(mid) = mesh_id {
-                        let _ = save_mesh_scale(dir, mid, &self.available_meshes, mesh_scale);
-                    }
-                }
-
-                self.mode = LandscapeEditorMode::List;
+                self.save_edit(defs, ctx);
                 ui.ctx().request_repaint();
             }
             if ui.button("✕ Cancel").clicked() {
-                self.edit_buffer = None;
-                self.edit_index = None;
-                self.mode = LandscapeEditorMode::List;
+                self.close_edit();
                 ui.ctx().request_repaint();
             }
         });
+    }
+
+    /// Writes `landscape.ron` with the edited definition and returns to the list.
+    ///
+    /// On any failure the form stays open with the author's values so the save
+    /// can be retried, and the reason is reported through `ctx.status_message`.
+    /// `defs` is only updated once the definitions file has been written.
+    fn save_edit(&mut self, defs: &mut [LandscapeDefinition], ctx: &mut EditorContext<'_>) {
+        let Some(edited) = self.edited_definition() else {
+            return;
+        };
+        let Some(idx) = defs.iter().position(|def| def.id == edited.id) else {
+            *ctx.status_message = format!(
+                "Cannot save: landscape definition #{} no longer exists",
+                edited.id
+            );
+            return;
+        };
+
+        let Some(dir) = ctx.campaign_dir else {
+            defs[idx] = edited;
+            *ctx.unsaved_changes = true;
+            self.close_edit();
+            return;
+        };
+
+        // Write immediately so changes persist even if the user exits without
+        // doing File > Save Campaign.
+        let mut updated = defs.to_vec();
+        updated[idx] = edited.clone();
+        if let Err(error) = write_landscape_file(&dir.join(ctx.data_file), &updated) {
+            *ctx.status_message = format!("Landscape not saved: {error}");
+            return;
+        }
+        defs[idx] = edited;
+        *ctx.unsaved_changes = true;
+
+        self.close_edit();
     }
 
     fn filtered_rows(&self, defs: &[LandscapeDefinition]) -> Vec<usize> {
@@ -894,6 +1011,36 @@ fn landscape_texture_validation_status(
     }
 }
 
+fn read_landscape_file(path: &Path) -> Result<Vec<LandscapeDefinition>, LandscapeFileError> {
+    let contents = fs::read_to_string(path).map_err(|source| LandscapeFileError::Read {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    ron::from_str(&contents).map_err(|error| LandscapeFileError::Parse {
+        path: path.to_path_buf(),
+        message: error.to_string(),
+    })
+}
+
+fn write_landscape_file(
+    path: &Path,
+    defs: &[LandscapeDefinition],
+) -> Result<(), LandscapeFileError> {
+    let config = ron::ser::PrettyConfig::new()
+        .struct_names(false)
+        .enumerate_arrays(false);
+    let contents = ron::ser::to_string_pretty(defs, config).map_err(|source| {
+        LandscapeFileError::Serialize {
+            path: path.to_path_buf(),
+            source,
+        }
+    })?;
+    fs::write(path, contents).map_err(|source| LandscapeFileError::Write {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
 /// Reads `data/landscape_mesh_registry.ron` and returns the list of available
 /// mesh entries for the Mesh picker ComboBox in the edit form.
 ///
@@ -952,78 +1099,6 @@ fn parse_top_level_scale(contents: &str) -> Option<f32> {
     None
 }
 
-/// Updates the top-level `scale:` field in a `CreatureDefinition` RON file
-/// by replacing just that one line in-place.
-///
-/// Does NOT deserialize/reserialize the full struct — that would reformat a
-/// 50 000-line mesh file and lose all original whitespace/structure.
-///
-/// Returns `true` when the file was successfully written, `false` on any error.
-/// Errors are intentionally swallowed — a scale write failure must never block
-/// the primary `landscape.ron` save or crash the editor.
-fn save_mesh_scale(
-    campaign_dir: &Path,
-    mesh_id: u32,
-    available_meshes: &[CreatureReference],
-    scale: f32,
-) -> bool {
-    let Some(reference) = available_meshes.iter().find(|m| m.id == mesh_id) else {
-        return false;
-    };
-    let mesh_path = campaign_dir.join(&reference.filepath);
-    let Ok(contents) = fs::read_to_string(&mesh_path) else {
-        return false;
-    };
-    let Some(updated) = replace_top_level_scale(&contents, scale) else {
-        return false;
-    };
-    fs::write(&mesh_path, updated).is_ok()
-}
-
-/// Replaces the top-level `scale: <float>` line in a `CreatureDefinition` RON
-/// string without touching the rest of the file.
-///
-/// Scans the last 20 lines to locate the line. Returns `None` if not found.
-fn replace_top_level_scale(contents: &str, new_scale: f32) -> Option<String> {
-    let lines: Vec<&str> = contents.lines().collect();
-    let n = lines.len();
-    let start = n.saturating_sub(20);
-
-    // Find the last top-level `scale: <float>` line (not a Vec3 tuple).
-    let target_idx = (start..n).rev().find(|&i| {
-        if let Some(rest) = lines[i].trim().strip_prefix("scale:") {
-            let value = rest.trim().trim_end_matches(',');
-            return !value.starts_with('(') && value.parse::<f32>().is_ok();
-        }
-        false
-    })?;
-
-    let indent = lines[target_idx].len() - lines[target_idx].trim_start().len();
-    let spaces = " ".repeat(indent);
-
-    // Format the float so it always has a decimal point (RON requires it for f32).
-    let scale_str = if new_scale.fract() == 0.0 {
-        format!("{:.1}", new_scale)
-    } else {
-        format!("{}", new_scale)
-    };
-
-    let ends_with_newline = contents.ends_with('\n');
-    let mut result = String::with_capacity(contents.len());
-    for (i, line) in lines.iter().enumerate() {
-        if i == target_idx {
-            result.push_str(&format!("{}scale: {},\n", spaces, scale_str));
-        } else {
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-    if !ends_with_newline && result.ends_with('\n') {
-        result.pop();
-    }
-    Some(result)
-}
-
 /// Counts how many map placements across the whole campaign reference
 /// `landscape_id`.
 ///
@@ -1056,31 +1131,47 @@ fn count_landscape_placements(campaign_dir: Option<&Path>, landscape_id: Landsca
 
 /// Removes the `landscape_mesh_registry.ron` entry whose `id` matches `mesh_id`.
 ///
-/// Called when a [`LandscapeDefinition`] that references a custom mesh is
-/// deleted, so the registry stays in sync with the definition list.
+/// Called when the last [`LandscapeDefinition`] that references a custom mesh
+/// is deleted, so the registry stays in sync with the definition list.
 ///
-/// Silently succeeds if the registry file does not exist, if the ID is not
-/// present, or if any I/O error occurs — a failed registry pruning must never
-/// block the delete operation in the UI.
+/// Returns `true` when an entry was removed and the file rewritten, and `false`
+/// when there is no registry or it does not list `mesh_id`.
 ///
-/// Returns `true` when an entry was actually removed and the file rewritten.
-fn remove_landscape_mesh_registry_entry(campaign_dir: &Path, mesh_id: u32) -> bool {
-    let registry_path = campaign_dir.join("data/landscape_mesh_registry.ron");
-    let Ok(contents) = fs::read_to_string(&registry_path) else {
-        return false;
+/// # Errors
+///
+/// Returns [`LandscapeFileError`] when the registry exists but cannot be read,
+/// parsed or rewritten.
+fn remove_landscape_mesh_registry_entry(
+    campaign_dir: &Path,
+    mesh_id: u32,
+) -> Result<bool, LandscapeFileError> {
+    let path = campaign_dir.join("data/landscape_mesh_registry.ron");
+    let contents = match fs::read_to_string(&path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(source) => return Err(LandscapeFileError::Read { path, source }),
     };
-    let Ok(mut refs) = ron::from_str::<Vec<CreatureReference>>(&contents) else {
-        return false;
+    let mut refs: Vec<CreatureReference> = match ron::from_str(&contents) {
+        Ok(refs) => refs,
+        Err(error) => {
+            return Err(LandscapeFileError::Parse {
+                path,
+                message: error.to_string(),
+            })
+        }
     };
     let before = refs.len();
     refs.retain(|entry| entry.id != mesh_id);
     if refs.len() == before {
-        return false; // nothing to remove
+        return Ok(false);
     }
-    let Ok(updated) = ron::ser::to_string_pretty(&refs, ron::ser::PrettyConfig::new()) else {
-        return false;
+    let updated = match ron::ser::to_string_pretty(&refs, ron::ser::PrettyConfig::new()) {
+        Ok(updated) => updated,
+        Err(source) => return Err(LandscapeFileError::Serialize { path, source }),
     };
-    fs::write(&registry_path, updated).is_ok()
+    fs::write(&path, updated)
+        .map(|()| true)
+        .map_err(|source| LandscapeFileError::Write { path, source })
 }
 
 #[cfg(test)]
@@ -1170,15 +1261,14 @@ mod tests {
         state.enter_edit(0, &defs, None);
 
         assert_eq!(state.mode, LandscapeEditorMode::Edit);
-        assert_eq!(state.edit_index, Some(0));
-        assert!(state.edit_buffer.is_some());
+        assert_eq!(state.edit_buffer.as_ref().map(|def| def.id), Some(42));
         assert_eq!(state.tags_buffer, "oak, short");
         assert!(state.description_buffer.is_empty());
         assert!(state.icon_buffer.is_empty());
     }
 
     #[test]
-    fn test_apply_edit_writes_back_to_defs() {
+    fn test_save_edit_writes_back_to_defs() {
         let mut defs = vec![landscape_definition(
             1,
             "Oak Tree",
@@ -1193,18 +1283,17 @@ mod tests {
         state.tags_buffer = "oak, short".to_string();
         state.description_buffer = "A small oak.".to_string();
 
-        state.apply_edit(&mut defs);
+        save(&mut state, &mut defs, None);
 
         assert_eq!(defs[0].name, "Short Oak");
         assert_eq!(defs[0].tags, vec!["oak", "short"]);
         assert_eq!(defs[0].description.as_deref(), Some("A small oak."));
-        // apply_edit writes data back and clears the buffer; the caller
-        // (show_edit) is responsible for transitioning mode back to List.
         assert!(state.edit_buffer.is_none());
+        assert_eq!(state.mode, LandscapeEditorMode::List);
     }
 
     #[test]
-    fn test_apply_edit_empty_description_becomes_none() {
+    fn test_save_edit_empty_description_becomes_none() {
         let mut defs = vec![landscape_definition(
             1,
             "Rock",
@@ -1215,7 +1304,7 @@ mod tests {
         state.enter_edit(0, &defs, None);
         state.description_buffer = String::new();
 
-        state.apply_edit(&mut defs);
+        save(&mut state, &mut defs, None);
 
         assert!(defs[0].description.is_none());
     }
@@ -1392,7 +1481,7 @@ mod tests {
         )
         .unwrap();
 
-        let removed = remove_landscape_mesh_registry_entry(dir.path(), 11001);
+        let removed = remove_landscape_mesh_registry_entry(dir.path(), 11001).unwrap();
         assert!(removed, "should report that an entry was removed");
 
         let contents = fs::read_to_string(&registry_path).unwrap();
@@ -1425,7 +1514,7 @@ mod tests {
         )
         .unwrap();
 
-        let removed = remove_landscape_mesh_registry_entry(dir.path(), 99999);
+        let removed = remove_landscape_mesh_registry_entry(dir.path(), 99999).unwrap();
         assert!(!removed, "should return false when id is not in registry");
 
         // File should be unchanged.
@@ -1440,7 +1529,7 @@ mod tests {
 
         let dir = tempdir().unwrap();
         // No registry file created.
-        let removed = remove_landscape_mesh_registry_entry(dir.path(), 11000);
+        let removed = remove_landscape_mesh_registry_entry(dir.path(), 11000).unwrap();
         assert!(!removed);
     }
 
@@ -1505,7 +1594,7 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_edit_saves_mesh_id_assignment() {
+    fn test_save_edit_saves_mesh_id_assignment() {
         use antares::domain::world::landscape::LandscapeFlags;
 
         let mut defs = vec![antares::domain::world::landscape::LandscapeDefinition {
@@ -1526,7 +1615,7 @@ mod tests {
         // Simulate the user picking mesh #11000 in the ComboBox.
         state.edit_buffer.as_mut().unwrap().mesh_id = Some(11000);
 
-        state.apply_edit(&mut defs);
+        save(&mut state, &mut defs, None);
 
         assert_eq!(
             defs[0].mesh_id,
@@ -1536,7 +1625,7 @@ mod tests {
     }
 
     // =========================================================================
-    // parse_top_level_scale / replace_top_level_scale unit tests
+    // parse_top_level_scale unit tests
     // =========================================================================
 
     fn make_creature_ron(scale: f32) -> String {
@@ -1589,46 +1678,317 @@ mod tests {
         assert!(parse_top_level_scale(ron).is_none());
     }
 
-    #[test]
-    fn test_replace_top_level_scale_updates_value() {
-        let original = make_creature_ron(0.01);
-        let updated = replace_top_level_scale(&original, 1.0).unwrap();
-        assert!(
-            updated.contains("scale: 1.0,"),
-            "updated file should contain 'scale: 1.0,'"
+    const MESH_A: u32 = 11000;
+    const MESH_B: u32 = 11001;
+    const MESH_A_PATH: &str = "assets/landscape/mesh_a.ron";
+    const MESH_B_PATH: &str = "assets/landscape/mesh_b.ron";
+
+    /// Temporary campaign with two registered meshes and one definition that
+    /// links mesh A.
+    fn mesh_campaign(
+        scale_a: f32,
+        scale_b: f32,
+    ) -> (tempfile::TempDir, PathBuf, Vec<LandscapeDefinition>) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::create_dir_all(root.join("assets/landscape")).unwrap();
+        let registry: Vec<CreatureReference> = [(MESH_A, MESH_A_PATH), (MESH_B, MESH_B_PATH)]
+            .iter()
+            .map(|(id, path)| CreatureReference {
+                id: *id,
+                name: format!("Mesh {id}"),
+                filepath: (*path).to_string(),
+            })
+            .collect();
+        fs::write(
+            root.join("data/landscape_mesh_registry.ron"),
+            ron::ser::to_string_pretty(&registry, ron::ser::PrettyConfig::new()).unwrap(),
+        )
+        .unwrap();
+        fs::write(root.join(MESH_A_PATH), make_creature_ron(scale_a)).unwrap();
+        fs::write(root.join(MESH_B_PATH), make_creature_ron(scale_b)).unwrap();
+        let mut def = landscape_definition(1, "Oak Tree", LandscapeCategory::Tree, &[]);
+        def.mesh_id = Some(MESH_A);
+        (dir, root, vec![def])
+    }
+
+    /// Runs the Save button's logic and returns the resulting status message.
+    fn save(
+        state: &mut LandscapeEditorState,
+        defs: &mut [LandscapeDefinition],
+        root: Option<&PathBuf>,
+    ) -> String {
+        let mut unsaved = false;
+        let mut status = String::new();
+        let mut merge = false;
+        let mut ctx = EditorContext::new(
+            root,
+            "data/landscape.ron",
+            &mut unsaved,
+            &mut status,
+            &mut merge,
         );
-        assert!(
-            !updated.contains("scale: 0.01,"),
-            "old value should be gone"
-        );
+        state.save_edit(defs, &mut ctx);
+        status
     }
 
     #[test]
-    fn test_replace_top_level_scale_preserves_mesh_transforms_scale() {
-        let original = make_creature_ron(0.01);
-        let updated = replace_top_level_scale(&original, 2.5).unwrap();
-        // The mesh_transforms scale tuple must be untouched.
-        assert!(
-            updated.contains("scale: (1.0, 1.0, 1.0),"),
-            "mesh_transforms scale tuple should be preserved"
+    fn test_save_edit_leaves_mesh_files_untouched() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        fs::create_dir_all(root.join("data")).unwrap();
+        fs::create_dir_all(root.join("assets")).unwrap();
+        // CRLF endings would not survive any rewrite of the file.
+        let mesh = make_creature_ron(3.0).replace('\n', "\r\n");
+        fs::write(root.join("assets/mesh.ron"), &mesh).unwrap();
+        let mut def = landscape_definition(1, "Oak Tree", LandscapeCategory::Tree, &[]);
+        def.mesh_id = Some(11000);
+        let mut defs = vec![def];
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        let (mut unsaved, mut status, mut merge) = (false, String::new(), false);
+        let mut ctx = EditorContext::new(
+            Some(&root),
+            "data/landscape.ron",
+            &mut unsaved,
+            &mut status,
+            &mut merge,
         );
-        assert!(
-            updated.contains("scale: 2.5,"),
-            "top-level scale should be updated to 2.5"
+
+        state.save_edit(&mut defs, &mut ctx);
+
+        assert_eq!(
+            fs::read(root.join("assets/mesh.ron")).unwrap(),
+            mesh.as_bytes()
         );
+        assert_eq!(state.mode, LandscapeEditorMode::List);
     }
 
     #[test]
-    fn test_replace_top_level_scale_returns_none_when_not_found() {
-        let ron = "(id: 1, name: \"test\", meshes: [])";
-        assert!(replace_top_level_scale(ron, 1.0).is_none());
+    fn test_save_edit_reports_landscape_write_failure() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        // A directory at the target path makes the write fail.
+        fs::create_dir(root.join("data/landscape.ron")).unwrap();
+
+        let status = save(&mut state, &mut defs, Some(&root));
+
+        assert!(status.contains("failed to write"), "{status}");
+        assert!(status.contains("landscape.ron"), "{status}");
+        assert_eq!(state.mode, LandscapeEditorMode::Edit);
+        assert!(state.edit_buffer.is_some());
+    }
+
+    // =========================================================================
+    // Failed saves, reloads and deletes
+    // =========================================================================
+
+    /// Runs `body` with a context for the campaign at `root`; returns the
+    /// resulting status message.
+    fn with_ctx(root: &PathBuf, body: impl FnOnce(&mut EditorContext<'_>)) -> String {
+        let mut unsaved = false;
+        let mut status = String::new();
+        let mut merge = false;
+        let mut ctx = EditorContext::new(
+            Some(root),
+            "data/landscape.ron",
+            &mut unsaved,
+            &mut status,
+            &mut merge,
+        );
+        body(&mut ctx);
+        status
     }
 
     #[test]
-    fn test_parse_and_replace_roundtrip() {
-        let original = make_creature_ron(0.01);
-        assert!((parse_top_level_scale(&original).unwrap() - 0.01).abs() < 1e-6);
-        let updated = replace_top_level_scale(&original, 1.0).unwrap();
-        assert!((parse_top_level_scale(&updated).unwrap() - 1.0).abs() < 1e-6);
+    fn test_failed_save_edit_leaves_definitions_unchanged_and_can_be_retried() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let path = root.join("data/landscape.ron");
+        fs::create_dir(&path).unwrap();
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        state.edit_buffer.as_mut().unwrap().name = "Tall Oak".to_string();
+
+        save(&mut state, &mut defs, Some(&root));
+        assert_eq!(defs[0].name, "Oak Tree");
+
+        fs::remove_dir(&path).unwrap();
+        save(&mut state, &mut defs, Some(&root));
+
+        assert_eq!(defs[0].name, "Tall Oak");
+        assert_eq!(read_landscape_file(&path).unwrap(), defs);
+        assert_eq!(state.mode, LandscapeEditorMode::List);
+    }
+
+    #[test]
+    fn test_save_edit_follows_definition_id_after_reorder() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        defs.push(landscape_definition(
+            2,
+            "Rock",
+            LandscapeCategory::Rock,
+            &[],
+        ));
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        state.edit_buffer.as_mut().unwrap().name = "Tall Oak".to_string();
+        defs.reverse();
+
+        save(&mut state, &mut defs, Some(&root));
+
+        assert_eq!(defs[0].name, "Rock");
+        assert_eq!(defs[1].name, "Tall Oak");
+    }
+
+    #[test]
+    fn test_save_edit_of_removed_definition_overwrites_nothing() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        defs[0] = landscape_definition(2, "Rock", LandscapeCategory::Rock, &[]);
+
+        let status = save(&mut state, &mut defs, Some(&root));
+
+        assert!(status.contains("no longer exists"), "{status}");
+        assert_eq!(defs[0].name, "Rock");
+        assert!(!root.join("data/landscape.ron").exists());
+    }
+
+    #[test]
+    fn test_reload_closes_edit_form_when_edited_definition_changed() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let on_disk = vec![landscape_definition(
+            2,
+            "Rock",
+            LandscapeCategory::Rock,
+            &[],
+        )];
+        write_landscape_file(&root.join("data/landscape.ron"), &on_disk).unwrap();
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+
+        let status = with_ctx(&root, |ctx| {
+            state.apply_toolbar_action(ToolbarAction::Reload, &mut defs, ctx);
+        });
+
+        assert_eq!(defs, on_disk);
+        assert_eq!(state.mode, LandscapeEditorMode::List);
+        assert!(state.edit_buffer.is_none());
+        assert!(status.contains("closed the edit form"), "{status}");
+    }
+
+    #[test]
+    fn test_reload_keeps_edit_form_when_edited_definition_is_unchanged() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        write_landscape_file(&root.join("data/landscape.ron"), &defs).unwrap();
+        let mut state = LandscapeEditorState::new();
+        state.enter_edit(0, &defs, Some(&root));
+        state.edit_buffer.as_mut().unwrap().name = "Tall Oak".to_string();
+
+        with_ctx(&root, |ctx| {
+            state.apply_toolbar_action(ToolbarAction::Reload, &mut defs, ctx);
+        });
+
+        assert_eq!(state.mode, LandscapeEditorMode::Edit);
+        assert_eq!(state.edit_buffer.as_ref().unwrap().name, "Tall Oak");
+    }
+
+    #[test]
+    fn test_auto_load_reports_unparsable_file_and_blocks_empty_save() {
+        let (_dir, root, _) = mesh_campaign(0.5, 1.0);
+        let path = root.join("data/landscape.ron");
+        fs::write(&path, "not ron").unwrap();
+        let mut defs = Vec::new();
+        let mut state = LandscapeEditorState::new();
+
+        let status = with_ctx(&root, |ctx| state.auto_load(&mut defs, ctx));
+        assert!(status.contains("failed to parse"), "{status}");
+        assert!(!state.loaded_from_file);
+
+        let status = with_ctx(&root, |ctx| {
+            state.apply_toolbar_action(ToolbarAction::Save, &mut defs, ctx);
+        });
+        assert!(status.contains("Not saving"), "{status}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "not ron");
+    }
+
+    #[test]
+    fn test_auto_load_success_marks_definitions_as_loaded() {
+        let (_dir, root, defs) = mesh_campaign(0.5, 1.0);
+        write_landscape_file(&root.join("data/landscape.ron"), &defs).unwrap();
+        let mut loaded = Vec::new();
+        let mut state = LandscapeEditorState::new();
+
+        let status = with_ctx(&root, |ctx| state.auto_load(&mut loaded, ctx));
+
+        assert!(status.is_empty(), "unexpected status: {status}");
+        assert_eq!(loaded, defs);
+        assert!(state.loaded_from_file);
+    }
+
+    #[test]
+    fn test_delete_writes_definitions_and_unregisters_unused_mesh() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let mut state = LandscapeEditorState::new();
+
+        let status = with_ctx(&root, |ctx| {
+            state.remove_landscape_definition(0, &mut defs, ctx);
+        });
+
+        assert!(status.is_empty(), "unexpected status: {status}");
+        let on_disk = read_landscape_file(&root.join("data/landscape.ron")).unwrap();
+        assert!(on_disk.is_empty());
+        let meshes = load_available_meshes(Some(&root));
+        assert!(meshes.iter().all(|mesh| mesh.id != MESH_A));
+        assert!(meshes.iter().any(|mesh| mesh.id == MESH_B));
+    }
+
+    #[test]
+    fn test_delete_keeps_mesh_that_another_definition_uses() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        let mut twin = defs[0].clone();
+        twin.id = 2;
+        defs.push(twin);
+        let mut state = LandscapeEditorState::new();
+
+        with_ctx(&root, |ctx| {
+            state.remove_landscape_definition(0, &mut defs, ctx)
+        });
+
+        assert!(load_available_meshes(Some(&root))
+            .iter()
+            .any(|mesh| mesh.id == MESH_A));
+    }
+
+    #[test]
+    fn test_delete_reports_unparsable_mesh_registry() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        fs::write(root.join("data/landscape_mesh_registry.ron"), "not ron").unwrap();
+        let mut state = LandscapeEditorState::new();
+
+        let status = with_ctx(&root, |ctx| {
+            state.remove_landscape_definition(0, &mut defs, ctx);
+        });
+
+        assert!(status.contains("still registered"), "{status}");
+        assert!(status.contains("landscape_mesh_registry.ron"), "{status}");
+    }
+
+    #[test]
+    fn test_delete_keeps_mesh_registered_when_definitions_cannot_be_written() {
+        let (_dir, root, mut defs) = mesh_campaign(0.5, 1.0);
+        fs::create_dir(root.join("data/landscape.ron")).unwrap();
+        let mut state = LandscapeEditorState::new();
+
+        let status = with_ctx(&root, |ctx| {
+            state.remove_landscape_definition(0, &mut defs, ctx);
+        });
+
+        assert!(status.contains("failed to write"), "{status}");
+        assert!(load_available_meshes(Some(&root))
+            .iter()
+            .any(|mesh| mesh.id == MESH_A));
     }
 }

@@ -29,11 +29,12 @@
 use crate::application::resources::GameContent;
 use crate::domain::types::{ItemId, MapId, Position};
 use crate::domain::visual::item_mesh::ItemMeshDescriptor;
+use crate::domain::visual::CreatureDefinition;
 use crate::domain::world::terrain::TERRAIN_GROUND;
 use crate::domain::world::MapEvent;
 use crate::game::components::billboard::Billboard;
 use crate::game::components::dropped_item::DroppedItem;
-use crate::game::resources::{DroppedItemRegistry, GlobalState};
+use crate::game::resources::{DroppedItemRegistry, GlbHandleCache, GlobalState};
 use crate::game::systems::creature_spawning::spawn_creature;
 use crate::game::systems::map::{MapEntity, TileCoord};
 use bevy::prelude::*;
@@ -80,6 +81,12 @@ const DROPPED_ITEM_FLOOR_CLEARANCE: f32 = 0.3;
 /// world Y ≈ 0.60 and the blade tip at Y ≈ 1.17 — well within the first-
 /// person camera's field of view (eye height 1.2).
 const DROPPED_ITEM_GRASS_FLOOR_CLEARANCE: f32 = 0.6;
+
+/// Gap (world units) between the floor plane and the bottom of a GLB-backed
+/// dropped item on flat terrain.
+///
+/// GLB items are solid standing models, so they rest almost on the floor.
+const DROPPED_ITEM_GLB_FLOOR_CLEARANCE: f32 = 0.05;
 
 /// X-axis rotation (radians) baked into every non-shadow child mesh transform
 /// so that items stand upright in the XY plane.
@@ -252,6 +259,84 @@ impl Plugin for ItemWorldPlugin {
     }
 }
 
+/// Applies the upright X tilt of a dropped item to every mesh transform except
+/// the shadow quad, which stays flat on the floor.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::{CreatureDefinition, MeshTransform};
+/// use antares::game::systems::item_world_events::stand_item_meshes_upright;
+///
+/// let mut definition = CreatureDefinition {
+///     mesh_transforms: vec![MeshTransform::identity()],
+///     ..CreatureDefinition::default()
+/// };
+/// stand_item_meshes_upright(&mut definition);
+/// assert!(definition.mesh_transforms[0].rotation[0] < 0.0);
+/// ```
+pub fn stand_item_meshes_upright(creature_def: &mut CreatureDefinition) {
+    for (i, mt) in creature_def.mesh_transforms.iter_mut().enumerate() {
+        let is_shadow =
+            creature_def.meshes.get(i).and_then(|m| m.name.as_deref()) == Some("shadow_quad");
+        if !is_shadow {
+            mt.rotation[0] = DROPPED_ITEM_UPRIGHT_TILT;
+        }
+    }
+}
+
+/// Computes the world-space Y of a dropped item's spawn origin.
+///
+/// GLB-backed definitions (`glb_path` set, `meshes` empty) are lifted by
+/// [`CreatureDefinition::foot_ground_offset`]
+/// (`glb_y_offset * scale * glb_axis_scale[1]`) so the bottom of the model sits
+/// just above the floor.
+///
+/// Inline-mesh definitions are authored on the XZ plane. After the upright
+/// −π/2 X-rotation the minimum-Z vertex is the lowest point, so the origin is
+/// raised until that point clears the floor, never going below
+/// [`DROPPED_ITEM_MIN_HEIGHT`]. The shadow quad is ignored.
+///
+/// Vegetated tiles use a larger clearance so items are not buried in grass.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::visual::CreatureDefinition;
+/// use antares::game::systems::item_world_events::dropped_item_spawn_y;
+///
+/// let mesh = CreatureDefinition::default();
+/// assert!(dropped_item_spawn_y(&mesh, true) >= dropped_item_spawn_y(&mesh, false));
+/// ```
+pub fn dropped_item_spawn_y(creature_def: &CreatureDefinition, has_vegetation: bool) -> f32 {
+    if creature_def.glb_path.is_some() && creature_def.meshes.is_empty() {
+        let clearance = if has_vegetation {
+            DROPPED_ITEM_FLOOR_CLEARANCE
+        } else {
+            DROPPED_ITEM_GLB_FLOOR_CLEARANCE
+        };
+        return clearance + creature_def.foot_ground_offset();
+    }
+
+    let clearance = if has_vegetation {
+        DROPPED_ITEM_GRASS_FLOOR_CLEARANCE
+    } else {
+        DROPPED_ITEM_FLOOR_CLEARANCE
+    };
+    let item_min_z = creature_def
+        .meshes
+        .iter()
+        .filter(|m| m.name.as_deref() != Some("shadow_quad"))
+        .flat_map(|m| m.vertices.iter().map(|v| v[2]))
+        .fold(f32::INFINITY, f32::min);
+
+    if item_min_z.is_finite() && item_min_z < 0.0 {
+        (clearance - item_min_z * creature_def.scale).max(DROPPED_ITEM_MIN_HEIGHT)
+    } else {
+        clearance.max(DROPPED_ITEM_MIN_HEIGHT)
+    }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Systems
 // ─────────────────────────────────────────────────────────────────────────────
@@ -288,6 +373,8 @@ pub fn spawn_dropped_item_system(
     mut events: MessageReader<ItemDroppedEvent>,
     content: Option<Res<GameContent>>,
     global_state: Option<Res<GlobalState>>,
+    asset_server: Res<AssetServer>,
+    glb_cache: Option<Res<GlbHandleCache>>,
 ) {
     let Some(content) = content else {
         // Content not loaded yet; events will be lost this frame.
@@ -355,13 +442,7 @@ pub fn spawn_dropped_item_system(
         // the face normal from +Y to local −Z.  The Billboard component added
         // below then rotates the parent around Y so local −Z always faces the
         // camera.
-        for (i, mt) in creature_def.mesh_transforms.iter_mut().enumerate() {
-            let is_shadow =
-                creature_def.meshes.get(i).and_then(|m| m.name.as_deref()) == Some("shadow_quad");
-            if !is_shadow {
-                mt.rotation[0] = DROPPED_ITEM_UPRIGHT_TILT;
-            }
-        }
+        stand_item_meshes_upright(&mut creature_def);
 
         // Deterministic Y-axis rotation derived from tile coords.
         // Used as the initial facing direction; Billboard keeps the item facing
@@ -382,44 +463,12 @@ pub fn spawn_dropped_item_system(
             .map(|t| t.terrain)
             .unwrap_or(TERRAIN_GROUND);
 
-        let effective_floor_clearance =
-            if content.0.terrain.get_by_id(tile_terrain).is_some_and(|d| {
-                use crate::domain::world::terrain::TerrainVegetation;
-                d.vegetation != TerrainVegetation::None
-            }) {
-                DROPPED_ITEM_GRASS_FLOOR_CLEARANCE
-            } else {
-                DROPPED_ITEM_FLOOR_CLEARANCE
-            };
+        let has_vegetation = content.0.terrain.get_by_id(tile_terrain).is_some_and(|d| {
+            use crate::domain::world::terrain::TerrainVegetation;
+            d.vegetation != TerrainVegetation::None
+        });
 
-        // Compute the item's dynamic spawn Y so its lowest vertex clears the floor.
-        //
-        // Item geometry is authored on the XZ plane (all Y ≈ 0).  After the
-        // upright tilt (−π/2 around X), a vertex at (x, 0, z) becomes (x, z, 0)
-        // in child-local space and is then scaled by `creature_def.scale`.  The
-        // world-space Y of the item bottom is therefore:
-        //   spawn_y + min_z × scale
-        // We want that to be at least effective_floor_clearance:
-        //   spawn_y ≥ effective_floor_clearance − min_z × scale
-        // Shadow-quad meshes are excluded because they remain flat on the floor
-        // and their Z values are irrelevant to the upright geometry.
-        let item_min_z = creature_def
-            .meshes
-            .iter()
-            .filter(|m| m.name.as_deref() != Some("shadow_quad"))
-            .flat_map(|m| m.vertices.iter().map(|v| v[2]))
-            .fold(f32::INFINITY, f32::min);
-
-        let item_spawn_y = if item_min_z.is_finite() && item_min_z < 0.0 {
-            // Raise the origin so the lowest vertex clears the floor, but never
-            // below DROPPED_ITEM_MIN_HEIGHT (keeps small items visible).
-            (effective_floor_clearance - item_min_z * creature_def.scale)
-                .max(DROPPED_ITEM_MIN_HEIGHT)
-        } else {
-            // No negative-Z geometry: use effective clearance directly so even
-            // flat items (rings, scrolls) sit above grass blades.
-            effective_floor_clearance.max(DROPPED_ITEM_MIN_HEIGHT)
-        };
+        let item_spawn_y = dropped_item_spawn_y(&creature_def, has_vegetation);
 
         // World-space position: tile centre at the dynamically computed height.
         let world_pos = Vec3::new(
@@ -431,15 +480,18 @@ pub fn spawn_dropped_item_system(
         // Spawn the mesh hierarchy via the shared creature spawning path.
         // `spawn_creature` returns the parent entity; we then patch it with
         // the DroppedItem marker and map-cleanup components.
+        // Pass the GLB cache so GLB-backed item mesh definitions use WorldAssetRoot.
         let entity = spawn_creature(
             &mut commands,
             &creature_def,
             &mut meshes,
             &mut materials,
+            &asset_server,
             world_pos,
             None, // use creature definition scale
             None, // no animation
             None, // facing handled by jitter rotation below
+            glb_cache.as_deref(),
         );
 
         // Apply the random Y jitter (spawn_creature sets facing → North by
@@ -791,5 +843,177 @@ mod tests {
     #[test]
     fn test_tile_center_offset_is_half() {
         assert!((TILE_CENTER_OFFSET - 0.5_f32).abs() < f32::EPSILON);
+    }
+
+    // ===== GLB floor-clearance tests =====
+
+    fn glb_item(scale: f32, glb_y_offset: f32) -> CreatureDefinition {
+        CreatureDefinition {
+            id: 999,
+            name: "GlbItem".to_string(),
+            meshes: vec![],
+            mesh_transforms: vec![],
+            scale,
+            color_tint: None,
+            glb_path: Some("assets/meshes/test_triangle.glb".to_string()),
+            glb_y_offset,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
+        }
+    }
+
+    /// The scaled `glb_y_offset` lifts a GLB item so its bottom clears the floor.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_applies_scaled_y_offset() {
+        let y = dropped_item_spawn_y(&glb_item(2.0, 0.95), false);
+        assert!((y - (DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 1.9)).abs() < 1e-6);
+    }
+
+    /// A GLB item whose origin is already at its base only gets the clearance.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_zero_offset_uses_clearance() {
+        let y = dropped_item_spawn_y(&glb_item(1.0, 0.0), false);
+        assert!((y - DROPPED_ITEM_GLB_FLOOR_CLEARANCE).abs() < 1e-6);
+    }
+
+    /// A stretched GLB item is lifted by the stretched base offset.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_scales_offset_with_axis_scale_y() {
+        let mut def = glb_item(2.0, 0.95);
+        def.glb_axis_scale = [1.0, 1.5, 1.0];
+        let y = dropped_item_spawn_y(&def, false);
+        assert!((y - (DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 0.95 * 2.0 * 1.5)).abs() < 1e-5);
+    }
+
+    /// Vegetated tiles lift GLB items higher than flat tiles.
+    #[test]
+    fn test_dropped_item_spawn_y_glb_on_vegetation_is_higher() {
+        let def = glb_item(0.5, 0.95);
+        assert!(dropped_item_spawn_y(&def, true) > dropped_item_spawn_y(&def, false));
+    }
+
+    // ===== GLB spawn transform =====
+
+    /// Content with one item whose mesh is a turned and stretched GLB model.
+    fn content_with_adjusted_glb_item(item_id: ItemId) -> GameContent {
+        use crate::domain::items::database::ItemMeshDatabase;
+        use crate::domain::items::types::{ConsumableData, ConsumableEffect, Item, ItemType};
+
+        let dir = tempfile::tempdir().expect("temp campaign");
+        std::fs::write(
+            dir.path().join("registry.ron"),
+            r#"[(id: 9001, name: "GlbItem", filepath: "item.ron")]"#,
+        )
+        .expect("write registry");
+        let mut definition = glb_item(2.0, 0.5);
+        definition.id = 9001;
+        definition.glb_yaw = 90.0;
+        definition.glb_axis_scale = [1.0, 3.0, 1.5];
+        std::fs::write(
+            dir.path().join("item.ron"),
+            ron::to_string(&definition).expect("serialize mesh"),
+        )
+        .expect("write mesh");
+
+        let mut db = crate::sdk::database::ContentDatabase::new();
+        db.item_meshes =
+            ItemMeshDatabase::load_from_registry(&dir.path().join("registry.ron"), dir.path())
+                .expect("load item meshes");
+        db.items
+            .add_item(Item {
+                id: item_id,
+                name: "Idol".to_string(),
+                item_type: ItemType::Consumable(ConsumableData {
+                    effect: ConsumableEffect::HealHp(1),
+                    is_combat_usable: false,
+                    duration_minutes: None,
+                }),
+                base_cost: 1,
+                sell_cost: 1,
+                alignment_restriction: None,
+                constant_bonus: None,
+                temporary_bonus: None,
+                spell_effect: None,
+                max_charges: 0,
+                is_cursed: false,
+                icon_path: None,
+                tags: vec![],
+                mesh_descriptor_override: None,
+                mesh_id: Some(9001),
+            })
+            .expect("add item");
+        GameContent::new(db)
+    }
+
+    /// A dropped GLB item composes its yaw and axis scale under the spawn
+    /// rotation and billboard, on a model node of its own.
+    #[test]
+    fn test_spawn_dropped_item_system_applies_glb_yaw_and_axis_scale() {
+        use crate::game::systems::glb_model::GlbModelNode;
+
+        let (map_id, tile_x, tile_y, item_id) = (1, 4, 7, 42);
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            bevy::asset::AssetPlugin::default(),
+            bevy::transform::TransformPlugin,
+        ));
+        app.init_asset::<Mesh>();
+        app.init_asset::<StandardMaterial>();
+        app.init_asset::<bevy::world_serialization::WorldAsset>();
+        app.add_message::<ItemDroppedEvent>();
+        app.init_resource::<DroppedItemRegistry>();
+        app.insert_resource(content_with_adjusted_glb_item(item_id));
+        app.add_systems(Update, spawn_dropped_item_system);
+
+        app.world_mut().write_message(ItemDroppedEvent {
+            item_id,
+            charges: 0,
+            map_id,
+            tile_x,
+            tile_y,
+        });
+        app.update();
+
+        let mut roots = app
+            .world_mut()
+            .query_filtered::<Entity, With<DroppedItem>>();
+        let root = roots.single(app.world()).expect("one dropped item");
+        assert!(app.world().get::<Billboard>(root).is_some());
+        assert!(app.world().get::<WorldAssetRoot>(root).is_none());
+        let children = app.world().get::<Children>(root).expect("model node");
+        assert_eq!(children.len(), 1);
+        let node = children[0];
+        assert!(app.world().get::<GlbModelNode>(node).is_some());
+        assert!(app.world().get::<WorldAssetRoot>(node).is_some());
+
+        let world = app
+            .world()
+            .get::<GlobalTransform>(node)
+            .expect("global transform")
+            .compute_transform();
+        let jitter = deterministic_drop_rotation(map_id, tile_x, tile_y, item_id);
+        let expected_rotation = Quat::from_rotation_y(jitter + 90.0_f32.to_radians());
+        assert!(
+            world.rotation.angle_between(expected_rotation) < 1e-3,
+            "rotation {:?}",
+            world.rotation
+        );
+        assert!(
+            world.scale.abs_diff_eq(Vec3::new(2.0, 6.0, 3.0), 1e-4),
+            "scale {:?}",
+            world.scale
+        );
+        let expected_translation = Vec3::new(
+            tile_x as f32 + TILE_CENTER_OFFSET,
+            DROPPED_ITEM_GLB_FLOOR_CLEARANCE + 0.5 * 2.0 * 3.0,
+            tile_y as f32 + TILE_CENTER_OFFSET,
+        );
+        assert!(
+            world.translation.abs_diff_eq(expected_translation, 1e-4),
+            "translation {:?}",
+            world.translation
+        );
     }
 }

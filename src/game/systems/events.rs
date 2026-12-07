@@ -4,7 +4,7 @@
 use crate::application::resources::GameContent;
 use crate::domain::world::EventResult;
 use crate::domain::world::MapEvent;
-use crate::game::resources::{GlobalState, LockInteractionPending};
+use crate::game::resources::{GlbHandleCache, GlobalState, LockInteractionPending};
 use crate::game::systems::dialogue::{SimpleDialogue, StartDialogue};
 use crate::game::systems::furniture_rendering::{
     resolve_furniture_fields, spawn_furniture_with_rendering,
@@ -222,16 +222,27 @@ fn handle_events(
                     is_portal: true,
                 });
             }
-            MapEvent::Sign { text, name, .. } => {
-                // Show sign text in a dialogue bubble
+            MapEvent::Sign {
+                text,
+                description,
+                name,
+                ..
+            } => {
+                // The short `text` is painted on the board, so interacting
+                // presents the description. Signs without one repeat the text.
+                let message = if description.trim().is_empty() {
+                    text
+                } else {
+                    description
+                };
                 simple_dialogue_writer.write(SimpleDialogue {
-                    text: text.clone(),
+                    text: message.clone(),
                     speaker_name: name.clone(),
                     speaker_entity: None,
                     fallback_position: Some(trigger.position),
                 });
 
-                let msg = format!("{}: {}", name, text);
+                let msg = format!("{}: {}", name, message);
                 tracing::info!("{}", msg);
                 if let Some(ref mut writer) = game_log_writer {
                     writer.write(GameLogEvent {
@@ -789,14 +800,15 @@ fn handle_events(
                     .map(|creature_def| {
                         let x = trigger.position.x as f32;
                         let z = trigger.position.y as f32;
-                        let world_pos =
-                            Vec3::new(x + 0.5, creature_def.foot_ground_offset(), z + 0.5);
+                        let floor_pos = Vec3::new(x + 0.5, 0.0, z + 0.5);
+                        let default_glb_cache = GlbHandleCache::default();
+                        let effective_glb_cache = &default_glb_cache;
                         spawn_imported_furniture_mesh(
                             commands,
                             meshes_res,
                             materials_res,
                             asset_server,
-                            world_pos,
+                            floor_pos,
                             *rotation_y,
                             resolved_scale,
                             map_id,
@@ -805,6 +817,7 @@ fn handle_events(
                             resolved_tint,
                             resolved_type,
                             &resolved_flags,
+                            effective_glb_cache,
                         );
                     })
                     .is_some();
@@ -3295,6 +3308,47 @@ mod trap_treasure_tests {
             .world_mut()
             .resource_mut::<Messages<MapEventTriggered>>();
         writer.write(MapEventTriggered { event, position });
+    }
+
+    /// Interacts with a sign and returns the text of the resulting bubble.
+    fn sign_bubble_text(description: &str, text: &str) -> String {
+        let mut app = build_trap_treasure_app(GameState::new());
+        fire_event(
+            &mut app,
+            MapEvent::Sign {
+                name: "Inn Sign".to_string(),
+                description: description.to_string(),
+                text: text.to_string(),
+                time_condition: None,
+                facing: None,
+                mesh_id: None,
+                dialogue_id: None,
+            },
+            event_pos(),
+        );
+        app.update();
+
+        let messages = app.world().resource::<Messages<SimpleDialogue>>();
+        let mut cursor = messages.get_cursor();
+        cursor
+            .read(messages)
+            .next()
+            .expect("sign interaction must show a bubble")
+            .text
+            .clone()
+    }
+
+    #[test]
+    fn test_sign_interaction_presents_description() {
+        assert_eq!(
+            sign_bubble_text("A welcoming inn.", "Inn"),
+            "A welcoming inn."
+        );
+    }
+
+    #[test]
+    fn test_sign_interaction_empty_description_falls_back_to_text() {
+        assert_eq!(sign_bubble_text("  ", "Inn"), "Inn");
     }
 
     // ── Test 1: Trap damage applies to living members, skips dead ───────

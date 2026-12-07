@@ -27,7 +27,7 @@ tar = "0.4"
 sha2 = "0.11"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6.0"
-bevy = { version = "0.19", default-features = true }
+bevy = { version = "0.19", default-features = true, features = ["ktx2", "zstd_rust", "jpeg"] }
 bevy_egui = "0.41"
 wayland-client = "0.31.15"
 wayland-sys = "0.31.11"
@@ -37,6 +37,7 @@ ordered-float = "5.3"
 image = { version = "0.25", features = ["png"] }
 noise = "0.9"
 bytemuck = { version = "1", features = ["derive"] }
+ab_glyph = "0.2.32"
 
 [[bin]]
 name = "antares"
@@ -45,6 +46,10 @@ path = "src/bin/antares.rs"
 [[bin]]
 name = "antares-sdk"
 path = "src/bin/antares_sdk.rs"
+
+[[bin]]
+name = "glb-migrate"
+path = "src/bin/glb_migrate.rs"
 
 [[bin]]
 name = "generate-foliage-textures"

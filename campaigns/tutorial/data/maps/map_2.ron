@@ -8025,7 +8025,7 @@
         ): Sign(
             name: "Town Exit Sign",
             description: "A sign directing travelers to the town exit.",
-            text: "Exit to town.",
+            text: "Exit to Town",
             time_condition: None,
             facing: Some(East),
         ),
@@ -8099,7 +8099,7 @@
             loot: [
                 13,
                 23,
-                32,
+                30,
             ],
         ),
         (

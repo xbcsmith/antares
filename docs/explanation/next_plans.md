@@ -599,6 +599,161 @@ We need to add a tray icon for the game like the ones we added for the SDK.
 
 ✅ PLAN WRITTEN - [Game Tray Icon Implementation Plan](./game_tray_icon_implementation_plan.md)
 
+---
+
+### On-Hit Weapon Damage
+
+Let a weapon deal extra elemental damage at the moment it hits, for example a
+sword that adds electrical damage. This is instant damage only. It is
+independent of [Damage-Over-Time](#damage-over-time): a weapon may have either,
+both, or neither.
+
+#### Background
+
+- A player weapon attack is built by `get_character_attack` in
+  `src/domain/combat/engine.rs` as a single `Attack` with one damage roll and one
+  `AttackType`. Melee weapons are always `Physical`.
+- `WeaponData` (architecture.md Section 4) has no field for extra damage.
+  Adding one is a core data structure change and needs explicit approval.
+- `resolve_attack` applies percentage resistances to player targets only.
+  Monster targets get no elemental reduction there, and the boolean
+  `MonsterResistances` immunities need to be honoured.
+
+#### Step 1 — Data model
+
+- Add an optional field to `WeaponData`, for example
+  `on_hit_damage: Option<OnHitDamage>` with `#[serde(default)]`
+- `OnHitDamage` holds a `DiceRoll`, an element (fire, cold, electricity,
+  energy, acid, poison) and a chance to trigger (100 percent by default)
+- Use an enum for the element, not a free-form string
+- Update `architecture.md`
+
+```ron
+on_hit_damage: Some((
+    damage: (count: 1, sides: 6, bonus: 0),
+    element: Electricity,
+    chance: 100,
+)),
+```
+
+#### Step 2 — Combat resolution
+
+- Roll the extra damage only when the base attack hits
+- Resolve it separately from the physical damage, so that resistance or
+  immunity to the element reduces only the extra part
+- Do not add the might bonus to it
+- Apply it in both the melee and ranged paths
+- Show it as its own entry in the combat log and floating damage numbers
+
+#### Step 3 — SDK and validation
+
+- Add the fields to the Campaign Builder items editor
+- Validate dice values and a chance of 1 to 100
+
+#### Step 4 — Tests
+
+- Hit, miss, chance not triggered, resistant target, immune monster, ranged
+- Add fixture weapons to `data/test_campaign/`
+
+#### Affected files (expected)
+
+| File | Change |
+|------|--------|
+| `src/domain/items/types.rs` | `OnHitDamage` and the new `WeaponData` field |
+| `src/domain/combat/engine.rs` | Resolve the extra damage and monster immunity |
+| `src/game/systems/combat.rs` | Melee and ranged paths, combat log |
+| `src/sdk/validation.rs` | Validate the new field |
+| `sdk/campaign_builder/src/items_editor.rs` | Editing controls |
+| `data/test_campaign/data/items.ron` | Fixture weapons |
+| `docs/reference/architecture.md` | Document the field |
+
+Write a plan with a phased approach to add on-hit weapon damage. THINK HARD and follow the rules in @PLAN.md
+
+---
+
+### Damage-Over-Time
+
+Let a weapon hit leave a condition that keeps dealing damage, for example a
+poison covered dagger that does no extra damage on the hit itself. This is
+independent of [On-Hit Weapon Damage](#on-hit-weapon-damage).
+
+#### Background
+
+- `ConditionEffect::DamageOverTime { damage, element }` already exists, and
+  `CombatState::advance_round` applies it each round. The `poison` condition
+  uses it.
+- Weapons cannot apply a condition. `Attack::special_effect` exists, but
+  `get_character_attack` never sets it for a weapon.
+- Gaps to close:
+  - The attack paths push onto `active_conditions` directly, so repeat hits
+    stack copies. `add_condition` refreshes the existing one instead.
+  - `apply_condition_dot_effects` ignores `element`, so resistances and
+    immunities have no effect on damage over time.
+  - Round damage returned by `advance_turn` is discarded or only written to the
+    debug log, so the player never sees it.
+  - `advance_round` does not call `check_combat_end` after applying damage.
+    Verify that a combat ends correctly when the last enemy dies this way.
+  - `Rounds(n)` is decremented before damage is applied, so `Rounds(3)` deals
+    damage only twice. Decide whether to fix the order or document it.
+
+#### Step 1 — Data model
+
+- Add an optional field to `WeaponData`, for example
+  `on_hit_condition: Option<OnHitCondition>` with `#[serde(default)]`. This
+  also needs approval as a core data structure change.
+- `OnHitCondition` holds a condition id, a chance to apply and an optional
+  duration override
+- A condition id is a `String`, so `WeaponData` could no longer derive `Copy`;
+  account for that in the plan
+
+```ron
+on_hit_condition: Some((
+    condition_id: "poison",
+    chance: 50,
+    duration: Some(Rounds(4)),
+)),
+```
+
+#### Step 2 — Combat behaviour
+
+- Apply the condition only on a hit, in both the melee and ranged paths
+- Refresh rather than stack when the target already has it
+- Honour elemental resistance and immunity on each tick
+- Report application, each tick and expiry in the combat log
+- End combat correctly when a tick kills the last combatant on a side
+
+#### Step 3 — Content, SDK and validation
+
+- Add a `burning` condition (fire) alongside `poison`
+- Validate that every `condition_id` exists
+- Add a condition picker to the Campaign Builder items editor
+- Candidate items: poisoned dagger (damage over time only), Inferno Great Sword
+  (burn for three damage ticks)
+
+#### Step 4 — Tests
+
+- Tick count, refresh without stacking, chance not triggered, immune target,
+  death by tick ending combat
+- Add fixture weapons and conditions to `data/test_campaign/`
+
+#### Affected files (expected)
+
+| File | Change |
+|------|--------|
+| `src/domain/items/types.rs` | `OnHitCondition` and the new `WeaponData` field |
+| `src/domain/combat/engine.rs` | Apply condition, tick order, combat end check |
+| `src/domain/magic/spell_effects.rs` | Element-aware damage over time |
+| `src/game/systems/combat.rs` | Melee and ranged paths, combat log |
+| `src/sdk/validation.rs` | Validate condition references |
+| `sdk/campaign_builder/src/items_editor.rs` | Condition picker |
+| `campaigns/tutorial/data/conditions.ron` | Add `burning` |
+| `data/test_campaign/data/` | Fixture items and conditions |
+| `docs/reference/architecture.md` | Document the field |
+
+Write a plan with a phased approach to add damage-over-time weapons. THINK HARD and follow the rules in @PLAN.md
+
+---
+
 ## Bugs
 
 Portraits should support jpg images.

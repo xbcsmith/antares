@@ -70,6 +70,19 @@ struct Args {
 fn main() {
     let args = Args::parse();
 
+    // Pre-initialise the IoTaskPool with a 32 MiB per-thread stack before
+    // DefaultPlugins gets a chance to set it up with the default (~2 MiB on
+    // macOS/Linux).  The Bevy GLTF loader uses recursive descent JSON parsing
+    // which, for large landscape mesh GLBs (18–30 MB), can easily overflow a
+    // 2 MiB stack, crashing the IO Task Pool thread with "stack overflow".
+    // get_or_init is a no-op if the pool was already created.
+    bevy::tasks::IoTaskPool::get_or_init(|| {
+        bevy::tasks::TaskPoolBuilder::new()
+            .thread_name("IO Task Pool".to_string())
+            .stack_size(32 * 1024 * 1024) // 32 MiB
+            .build()
+    });
+
     if let Some(log_path) = &args.log {
         // Make log file path available to our LogPlugin custom layer
         std::env::set_var("ANTARES_LOG_FILE", log_path.to_string_lossy().to_string());
@@ -481,6 +494,14 @@ impl Plugin for AntaresPlugin {
         app.insert_resource(antares::application::resources::GameContent::new(
             content_db,
         ));
+
+        // Initialise the GLB handle cache resource so it is available to the
+        // pre-loader and map spawn systems during the Startup schedule.
+        // GlbHandleCache is also initialised in MapRenderingPlugin::build();
+        // init_resource is idempotent so this is safe.
+        // The glb_scene_loader_system itself is registered in MapRenderingPlugin
+        // to guarantee it runs before spawn_map_system in the startup chain.
+        app.init_resource::<antares::game::resources::GlbHandleCache>();
 
         // Register dialogue and quest plugins so their systems are available
         app.add_plugins(antares::game::systems::dialogue::DialoguePlugin);

@@ -36,9 +36,12 @@ use crate::color_palette::{palette_entries, PaletteEntry};
 use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::CreatureCategory;
 use crate::logging::{category, Logger};
+use crate::mesh_bounds::MeshBoundsError;
+use crate::mesh_glb_io::{glb_y_offset_from_file, TextureKind};
 use crate::obj_importer::{
-    ExportType, ImportSourceFormat, ImportedMaterialSwatch, ImportedMesh, ImportedMeshColorSource,
-    ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode, ObjImporterState,
+    ExportType, GlbExportMode, ImportSourceFormat, ImportedMaterialSwatch, ImportedMesh,
+    ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
+    ObjImporterState,
 };
 use crate::ui_helpers::TwoColumnLayout;
 use antares::domain::items::{
@@ -155,6 +158,9 @@ enum ObjImporterExportError {
     #[error("Failed to save creature asset: {0}")]
     CreatureAsset(#[from] CreatureAssetError),
 
+    #[error("Cannot measure the GLB ground offset: {0}")]
+    GroundOffset(#[from] MeshBoundsError),
+
     #[error("Failed to serialize RON asset: {0}")]
     Serialization(#[from] ron::Error),
 
@@ -175,6 +181,10 @@ enum ObjImporterExportError {
 
     #[error("Cannot create a new item: all {} item IDs are in use", u8::MAX as u16 + 1)]
     ItemIdSpaceExhausted,
+
+    /// The source GLB file could not be copied to the campaign asset directory.
+    #[error("Failed to copy GLB file to campaign assets: {0}")]
+    GlbCopy(String),
 }
 
 /// Renders the OBJ importer tab and returns a signal when export completes.
@@ -393,7 +403,8 @@ fn render_export_category_control(
                 });
             if state.category != category_before {
                 let new_cat = creature_category_from_str(&state.category);
-                state.creature_id = suggest_next_creature_id_from_dir(campaign_dir, new_cat);
+                state.creature_id =
+                    suggest_next_creature_id_from_dir(campaign_dir, &state.creatures_file, new_cat);
                 ui.ctx().request_repaint();
             }
         }
@@ -484,12 +495,14 @@ fn render_export_category_control(
 /// - Every ID in the range is already taken.
 fn suggest_next_creature_id_from_dir(
     campaign_dir: Option<&Path>,
+    creatures_file: &str,
     category: CreatureCategory,
 ) -> u32 {
     let range = category.id_range();
     let used_ids: std::collections::HashSet<u32> = campaign_dir
         .map(|dir| {
             CreatureAssetManager::new(dir.to_path_buf())
+                .with_registry_path(creatures_file)
                 .list_creature_stubs()
                 .unwrap_or_default()
         })
@@ -745,6 +758,7 @@ fn render_idle_mode(
                     let current_cat = creature_category_from_str(&state.category);
                     state.creature_id = suggest_next_creature_id_from_dir(
                         campaign_dir.map(|p| p.as_path()),
+                        &state.creatures_file,
                         current_cat,
                     );
                 }
@@ -857,6 +871,33 @@ fn render_loaded_mode(
                 }
             });
             ui.end_row();
+
+            if state.source_format == ImportSourceFormat::Glb {
+                ui.label("Export Format:");
+                ui.horizontal(|ui| {
+                    if ui
+                        .radio_value(
+                            &mut state.glb_export_mode,
+                            GlbExportMode::ConvertToRon,
+                            "RON Mesh (convert geometry)",
+                        )
+                        .changed()
+                    {
+                        ui.ctx().request_repaint();
+                    }
+                    if ui
+                        .radio_value(
+                            &mut state.glb_export_mode,
+                            GlbExportMode::RawGlb,
+                            "Raw GLB (copy file, preserve full PBR)",
+                        )
+                        .changed()
+                    {
+                        ui.ctx().request_repaint();
+                    }
+                });
+                ui.end_row();
+            }
 
             if state.export_type != ExportType::ObjectMesh {
                 ui.label("Category:");
@@ -1021,6 +1062,7 @@ fn render_loaded_mode(
                             let current_cat = creature_category_from_str(&state.category);
                             state.creature_id = suggest_next_creature_id_from_dir(
                                 campaign_dir.map(|p| p.as_path()),
+                                &state.creatures_file,
                                 current_cat,
                             );
                         }
@@ -1059,9 +1101,17 @@ fn render_loaded_mode(
             ui.ctx().request_repaint();
         }
 
-        let export_enabled = campaign_dir.is_some() && !state.meshes.is_empty();
+        let is_raw_glb = state.glb_export_mode == GlbExportMode::RawGlb
+            && state.source_format == ImportSourceFormat::Glb;
+        let export_enabled = campaign_dir.is_some()
+            && (!state.meshes.is_empty() || (is_raw_glb && state.source_path.is_some()));
+        let export_button_label = if is_raw_glb {
+            "Export GLB"
+        } else {
+            "Export RON"
+        };
         if ui
-            .add_enabled(export_enabled, egui::Button::new("Export RON"))
+            .add_enabled(export_enabled, egui::Button::new(export_button_label))
             .clicked()
         {
             state.mode = ImporterMode::Exporting;
@@ -1777,7 +1827,11 @@ fn has_texture_backed_glb_meshes(state: &ObjImporterState) -> bool {
 }
 
 fn is_texture_backed_importer_mesh(mesh: &ImportedMesh) -> bool {
-    mesh.mesh_def.texture_path.is_some() || mesh.texture_payload.is_some()
+    mesh.mesh_def.texture_path.is_some()
+        || mesh
+            .texture_payloads
+            .iter()
+            .any(|(k, _)| *k == TextureKind::BaseColor)
 }
 
 fn imported_swatch_hover_text(swatch: &ImportedMaterialSwatch) -> String {
@@ -1883,6 +1937,215 @@ fn build_creature_definition(
         meshes,
         scale: state.scale,
         color_tint: None,
+        glb_path: None,
+        glb_y_offset: 0.0,
+        glb_scene_index: 0,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
+    })
+}
+
+/// Export a source `.glb` file directly into the campaign asset tree without
+/// converting geometry to RON vertex data.
+///
+/// Copies `state.source_path` to `assets/meshes/{type}/{name}.glb` and writes a
+/// companion `CreatureDefinition` `.ron` file (with `meshes: []` and `glb_path`
+/// set to the campaign-relative GLB path) at the same location with a `.ron`
+/// extension.  Registry entries are updated the same way as the ConvertToRon path.
+///
+/// # Errors
+///
+/// Returns [`ObjImporterExportError::MissingName`] when the creature name is empty.
+/// Returns [`ObjImporterExportError::GlbCopy`] when the source path is absent or
+/// the file copy fails.
+fn export_raw_glb(
+    state: &ObjImporterState,
+    campaign_dir: &Path,
+    landscape_file: &str,
+) -> Result<ExportOutcome, ObjImporterExportError> {
+    let name = state.creature_name.trim();
+    if name.is_empty() {
+        return Err(ObjImporterExportError::MissingName);
+    }
+
+    let source_glb = state
+        .source_path
+        .as_ref()
+        .ok_or_else(|| ObjImporterExportError::GlbCopy("No source GLB path set".to_string()))?;
+
+    // Determine the numeric ID used by this export type.
+    let export_id = match state.export_type {
+        ExportType::Furniture => state.furniture_id,
+        ExportType::Landscape => state.landscape_mesh_id,
+        ExportType::Creature | ExportType::Item | ExportType::ObjectMesh => state.creature_id,
+    };
+
+    let file_stem = sanitized_export_stem(name, export_id, state.export_type);
+    let category_path = sanitize_category_path(&state.category);
+
+    // Compute campaign-relative GLB destination and absolute destination path.
+    let (glb_relative, glb_absolute) = match state.export_type {
+        ExportType::Creature => {
+            let rel = format!("assets/meshes/creatures/{}.glb", file_stem);
+            let abs = campaign_dir
+                .join("assets/meshes/creatures")
+                .join(format!("{}.glb", file_stem));
+            (rel, abs)
+        }
+        ExportType::Item => {
+            if category_path.is_empty() {
+                let rel = format!("assets/meshes/items/{}.glb", file_stem);
+                let abs = campaign_dir
+                    .join("assets/meshes/items")
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            } else {
+                let rel = format!("assets/meshes/items/{}/{}.glb", category_path, file_stem);
+                let abs = campaign_dir
+                    .join("assets/meshes/items")
+                    .join(&category_path)
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            }
+        }
+        ExportType::Furniture => {
+            if category_path.is_empty() {
+                let rel = format!("assets/meshes/furniture/{}.glb", file_stem);
+                let abs = campaign_dir
+                    .join("assets/meshes/furniture")
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            } else {
+                let rel = format!(
+                    "assets/meshes/furniture/{}/{}.glb",
+                    category_path, file_stem
+                );
+                let abs = campaign_dir
+                    .join("assets/meshes/furniture")
+                    .join(&category_path)
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            }
+        }
+        ExportType::Landscape => {
+            if category_path.is_empty() {
+                let rel = format!("assets/meshes/landscape/{}.glb", file_stem);
+                let abs = campaign_dir
+                    .join("assets/meshes/landscape")
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            } else {
+                let rel = format!(
+                    "assets/meshes/landscape/{}/{}.glb",
+                    category_path, file_stem
+                );
+                let abs = campaign_dir
+                    .join("assets/meshes/landscape")
+                    .join(&category_path)
+                    .join(format!("{}.glb", file_stem));
+                (rel, abs)
+            }
+        }
+        ExportType::ObjectMesh => {
+            let rel = format!("assets/meshes/objects/{}.glb", file_stem);
+            let abs = campaign_dir
+                .join("assets/meshes/objects")
+                .join(format!("{}.glb", file_stem));
+            (rel, abs)
+        }
+    };
+
+    // Companion .ron file lives at the same path but with a .ron extension.
+    let ron_relative = glb_relative.replace(".glb", ".ron");
+    let ron_absolute = campaign_dir.join(&ron_relative);
+
+    // Ground offset so the base of the scene the game loads (index 0) sits at
+    // Y = 0. Measured before anything is written, so a failure leaves no files.
+    let glb_scene_index = 0;
+    let glb_y_offset = glb_y_offset_from_file(source_glb, glb_scene_index)?;
+
+    // Create destination directory (same for both .glb and .ron).
+    if let Some(parent) = glb_absolute.parent() {
+        fs::create_dir_all(parent).map_err(|e| ObjImporterExportError::GlbCopy(e.to_string()))?;
+    }
+
+    // Copy source .glb to campaign assets.
+    fs::copy(source_glb, &glb_absolute)
+        .map_err(|e| ObjImporterExportError::GlbCopy(format!("copy failed: {}", e)))?;
+
+    // Build a GLB-only CreatureDefinition (no inline vertex data).
+    let creature = CreatureDefinition {
+        id: export_id,
+        name: name.to_string(),
+        meshes: vec![],
+        mesh_transforms: vec![],
+        scale: state.scale,
+        color_tint: None,
+        glb_path: Some(glb_relative.clone()),
+        glb_y_offset,
+        glb_scene_index,
+        glb_yaw: 0.0,
+        glb_axis_scale: [1.0, 1.0, 1.0],
+    };
+
+    // Write companion .ron file.
+    if let Some(parent) = ron_absolute.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let ron_contents = ron::ser::to_string_pretty(&creature, ron::ser::PrettyConfig::new())?;
+    fs::write(&ron_absolute, ron_contents)?;
+
+    // Update registries (same logic as the RON export path).
+    match state.export_type {
+        ExportType::Creature => {
+            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf())
+                .with_registry_path(&state.creatures_file);
+            manager.save_creature_at_path(&ron_relative, &creature)?;
+        }
+        ExportType::Item => {
+            upsert_mesh_registry_entry(
+                campaign_dir,
+                "data/item_mesh_registry.ron",
+                creature.id,
+                &creature.name,
+                &ron_relative,
+            )?;
+            upsert_item_definition(campaign_dir, state, &creature)?;
+        }
+        ExportType::Furniture => {
+            upsert_mesh_registry_entry(
+                campaign_dir,
+                "data/furniture_mesh_registry.ron",
+                creature.id,
+                &creature.name,
+                &ron_relative,
+            )?;
+            upsert_furniture_definition(campaign_dir, state, &creature)?;
+        }
+        ExportType::Landscape => {
+            upsert_mesh_registry_entry(
+                campaign_dir,
+                "data/landscape_mesh_registry.ron",
+                creature.id,
+                &creature.name,
+                &ron_relative,
+            )?;
+            upsert_landscape_definition(campaign_dir, landscape_file, state, &creature)?;
+        }
+        ExportType::ObjectMesh => {
+            upsert_object_mesh_registry_entry(campaign_dir, &creature.name, &ron_relative)?;
+        }
+    }
+
+    Ok(ExportOutcome {
+        export_type: state.export_type,
+        absolute_path: ron_absolute,
+        status_message: format!(
+            "Exported Raw GLB '{}' to {} (companion .ron at {})",
+            creature.name,
+            glb_absolute.display(),
+            ron_relative
+        ),
     })
 }
 
@@ -1908,6 +2171,14 @@ fn export_state_to_campaign_with_landscape_file(
         });
     }
 
+    // Raw GLB export: bypass RON geometry conversion, copy file directly.
+    // Only available when the source is actually a GLB file; OBJ sources fall through.
+    if state.glb_export_mode == GlbExportMode::RawGlb
+        && state.source_format == ImportSourceFormat::Glb
+    {
+        return export_raw_glb(state, campaign_dir, landscape_file);
+    }
+
     let mut creature = build_creature_definition(state)?;
     match state.export_type {
         ExportType::Furniture => creature.id = state.furniture_id,
@@ -1926,7 +2197,8 @@ fn export_state_to_campaign_with_landscape_file(
 
     match state.export_type {
         ExportType::Creature => {
-            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf());
+            let manager = CreatureAssetManager::new(campaign_dir.to_path_buf())
+                .with_registry_path(&state.creatures_file);
             manager.save_creature_at_path(&relative_path, &creature)?;
         }
         ExportType::Item => {
@@ -2435,10 +2707,12 @@ fn copy_imported_textures_into_campaign(
                     let hint = if !file_name_hint.is_empty() {
                         file_name_hint
                     } else {
-                        let payload = state
-                            .meshes
-                            .get(mesh_index)
-                            .and_then(|m| m.texture_payload.as_ref());
+                        let payload = state.meshes.get(mesh_index).and_then(|m| {
+                            m.texture_payloads
+                                .iter()
+                                .find(|(k, _)| *k == TextureKind::BaseColor)
+                                .map(|(_, p)| p)
+                        });
                         embedded_texture_file_name(payload, mesh_index)
                     };
                     let dest_relative = unique_texture_destination_by_hint(
@@ -2458,6 +2732,56 @@ fn copy_imported_textures_into_campaign(
             }
             ResolvedTextureSource::Missing => {
                 return Err(ObjImporterExportError::MissingTexture { mesh_name });
+            }
+        }
+    }
+
+    // ── Write additional PBR texture payloads (normal, occlusion, metallic_roughness, emissive) ──
+    for (mesh_index, mesh_def) in creature.meshes.iter_mut().enumerate() {
+        let state_mesh = match state.meshes.get(mesh_index) {
+            Some(m) => m,
+            None => continue,
+        };
+
+        for (kind, payload) in state_mesh
+            .texture_payloads
+            .iter()
+            .filter(|(k, _)| *k != TextureKind::BaseColor)
+        {
+            let Some(bytes) = payload.bytes.as_ref() else {
+                continue;
+            };
+            let kind_prefix = match kind {
+                TextureKind::NormalMap => "normal",
+                TextureKind::OcclusionMap => "occlusion",
+                TextureKind::MetallicRoughness => "metallic_roughness",
+                TextureKind::Emissive => "emissive",
+                TextureKind::BaseColor => unreachable!(),
+            };
+            let hint = format!("{}_{}", kind_prefix, payload.file_name_hint);
+            let hash = compute_content_hash(bytes);
+            let dest_str = if let Some(existing) = content_hash_to_dest.get(&hash) {
+                existing.clone()
+            } else {
+                let dest_relative =
+                    unique_texture_destination_by_hint(&texture_dir, &hint, &mut used_destinations);
+                let dest_absolute = campaign_dir.join(&dest_relative);
+                if let Some(parent) = dest_absolute.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::write(&dest_absolute, bytes)?;
+                let dest_str = dest_relative.to_string_lossy().replace('\\', "/");
+                content_hash_to_dest.insert(hash, dest_str.clone());
+                dest_str
+            };
+
+            let mat = mesh_def.material.get_or_insert_with(Default::default);
+            match kind {
+                TextureKind::NormalMap => mat.normal_map_path = Some(dest_str),
+                TextureKind::OcclusionMap => mat.occlusion_map_path = Some(dest_str),
+                TextureKind::MetallicRoughness => mat.metallic_roughness_map_path = Some(dest_str),
+                TextureKind::Emissive => mat.emissive_map_path = Some(dest_str),
+                TextureKind::BaseColor => unreachable!(),
             }
         }
     }
@@ -2487,11 +2811,12 @@ fn resolve_imported_texture_source(
     }
 
     // 2. Embedded GLB bytes take priority over filesystem paths.
-    if let Some(payload) = state
-        .meshes
-        .get(mesh_index)
-        .and_then(|mesh| mesh.texture_payload.as_ref())
-    {
+    if let Some(payload) = state.meshes.get(mesh_index).and_then(|mesh| {
+        mesh.texture_payloads
+            .iter()
+            .find(|(k, _)| *k == TextureKind::BaseColor)
+            .map(|(_, p)| p)
+    }) {
         if let Some(bytes) = payload.bytes.clone() {
             return ResolvedTextureSource::EmbeddedBytes {
                 bytes,
@@ -2817,9 +3142,11 @@ mod tests {
     };
     use crate::creature_id_manager::CreatureCategory;
     use crate::logging::Logger;
+    use crate::mesh_glb_io::TextureKind;
     use crate::obj_importer::{
-        ExportType, ImportSourceFormat, ImportedMaterialSwatch, ImportedMeshColorSource,
-        ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode, ObjImporterState,
+        ExportType, GlbExportMode, ImportSourceFormat, ImportedMaterialSwatch,
+        ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
+        ObjImporterState,
     };
     use antares::domain::items::{Item, ItemType};
     use antares::domain::types::{LANDSCAPE_ID_MIN, LANDSCAPE_MESH_ID_MIN};
@@ -2899,6 +3226,7 @@ mod tests {
             roughness: 0.7,
             emissive: None,
             alpha_mode: AlphaMode::Opaque,
+            ..Default::default()
         });
         state.meshes[0].set_color([0.25, 0.5, 0.75, 0.5]);
 
@@ -2987,24 +3315,30 @@ mod tests {
 
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("textures/body.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "Body Texture.PNG".to_string(),
-            file_name_hint: "Body Texture.PNG".to_string(),
-            bytes: None,
-            source_path: Some(body_texture.clone()),
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "Body Texture.PNG".to_string(),
+                file_name_hint: "Body Texture.PNG".to_string(),
+                bytes: None,
+                source_path: Some(body_texture.clone()),
+                mime_type: None,
+            },
+        )];
         let mut second_mesh = state.meshes[0].clone();
         second_mesh.name = "wing".to_string();
         second_mesh.mesh_def.name = Some("wing".to_string());
         second_mesh.mesh_def.texture_path = Some("textures/wing.jpg".to_string());
-        second_mesh.texture_payload = Some(ImportedTexturePayload {
-            source_label: "wing-diffuse.jpg".to_string(),
-            file_name_hint: "wing-diffuse.jpg".to_string(),
-            bytes: None,
-            source_path: Some(wing_texture.clone()),
-            mime_type: None,
-        });
+        second_mesh.texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "wing-diffuse.jpg".to_string(),
+                file_name_hint: "wing-diffuse.jpg".to_string(),
+                bytes: None,
+                source_path: Some(wing_texture.clone()),
+                mime_type: None,
+            },
+        )];
         state.meshes.push(second_mesh);
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
@@ -3025,13 +3359,16 @@ mod tests {
         let campaign_dir = tempdir().unwrap();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("textures/missing.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "missing.png".to_string(),
-            file_name_hint: "missing.png".to_string(),
-            bytes: None,
-            source_path: Some(campaign_dir.path().join("missing.png")),
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "missing.png".to_string(),
+                file_name_hint: "missing.png".to_string(),
+                bytes: None,
+                source_path: Some(campaign_dir.path().join("missing.png")),
+                mime_type: None,
+            },
+        )];
 
         let error = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap_err();
         assert!(matches!(
@@ -3273,6 +3610,24 @@ mod tests {
         )
     }
 
+    /// A minimal GLB whose POSITION accessor min Y is negative (model is half underground).
+    fn build_sunken_triangle_glb() -> Vec<u8> {
+        let mut bin = Vec::new();
+        // Positions: Y ranges from -0.5 to 0.5 (model straddles Y=0)
+        for pos in [[-1.0f32, -0.5, 0.0], [1.0, -0.5, 0.0], [0.0, 0.5, 0.0]] {
+            for f in pos {
+                bin.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        for idx in [0u16, 1, 2] {
+            bin.extend_from_slice(&idx.to_le_bytes());
+        }
+        build_test_glb(
+            r#"{"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"name":"Sunken","primitives":[{"attributes":{"POSITION":0},"indices":1,"mode":4}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3","min":[-1.0,-0.5,0.0],"max":[1.0,0.5,0.0]},{"bufferView":1,"componentType":5123,"count":3,"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":6}],"buffers":[{"byteLength":42}]}"#,
+            Some(&bin),
+        )
+    }
+
     // ─── Phase 3 tests ────────────────────────────────────────────────────────
 
     /// OBJ path dispatches to the OBJ loader and leaves `source_format == Obj`.
@@ -3338,8 +3693,10 @@ mod tests {
         let texture_bytes = b"PNG_FAKE_BYTES_FOR_TEST".to_vec();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("texture_0.png", texture_bytes.clone()));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_0.png", texture_bytes.clone()),
+        )];
 
         let _outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
 
@@ -3361,10 +3718,10 @@ mod tests {
         let campaign_dir = tempdir().unwrap();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload = Some(glb_embedded_payload(
-            "texture_0.png",
-            b"fake_png_data".to_vec(),
-        ));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_0.png", b"fake_png_data".to_vec()),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3384,19 +3741,19 @@ mod tests {
         let campaign_dir = tempdir().unwrap();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload = Some(glb_embedded_payload(
-            "texture_0.png",
-            b"body_bytes".to_vec(),
-        ));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_0.png", b"body_bytes".to_vec()),
+        )];
 
         let mut wing = state.meshes[0].clone();
         wing.name = "wing".to_string();
         wing.mesh_def.name = Some("wing".to_string());
         wing.mesh_def.texture_path = Some("__glb_embedded_1".to_string());
-        wing.texture_payload = Some(glb_embedded_payload(
-            "texture_1.png",
-            b"wing_bytes".to_vec(),
-        ));
+        wing.texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_1.png", b"wing_bytes".to_vec()),
+        )];
         state.meshes.push(wing);
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
@@ -3427,14 +3784,19 @@ mod tests {
         let shared_bytes = b"shared_texture_data".to_vec();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("texture_0.png", shared_bytes.clone()));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_0.png", shared_bytes.clone()),
+        )];
 
         let mut second = state.meshes[0].clone();
         second.name = "detail".to_string();
         second.mesh_def.name = Some("detail".to_string());
         second.mesh_def.texture_path = Some("__glb_embedded_1".to_string());
-        second.texture_payload = Some(glb_embedded_payload("texture_0.png", shared_bytes));
+        second.texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("texture_0.png", shared_bytes),
+        )];
         state.meshes.push(second);
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
@@ -3466,13 +3828,16 @@ mod tests {
         let campaign_dir = tempdir().unwrap();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "missing".to_string(),
-            file_name_hint: "texture_0.png".to_string(),
-            bytes: None,       // No embedded bytes
-            source_path: None, // No filesystem path
-            mime_type: Some("image/png".to_string()),
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "missing".to_string(),
+                file_name_hint: "texture_0.png".to_string(),
+                bytes: None,       // No embedded bytes
+                source_path: None, // No filesystem path
+                mime_type: Some("image/png".to_string()),
+            },
+        )];
 
         let error = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap_err();
 
@@ -3492,13 +3857,16 @@ mod tests {
         let campaign_dir = tempdir().unwrap();
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "Mystery Texture".to_string(),
-            file_name_hint: "mystery_texture.bin".to_string(),
-            bytes: Some(b"unknown_mime_texture".to_vec()),
-            source_path: None,
-            mime_type: Some("image/webp".to_string()),
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "Mystery Texture".to_string(),
+                file_name_hint: "mystery_texture.bin".to_string(),
+                bytes: Some(b"unknown_mime_texture".to_vec()),
+                source_path: None,
+                mime_type: Some("image/webp".to_string()),
+            },
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3552,13 +3920,16 @@ mod tests {
 
         let mut state = triangle_mesh_state();
         state.meshes[0].mesh_def.texture_path = Some("textures/body.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "body.png".to_string(),
-            file_name_hint: "body.png".to_string(),
-            bytes: None,                             // OBJ: no embedded bytes
-            source_path: Some(body_texture.clone()), // OBJ: resolved filesystem path
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "body.png".to_string(),
+                file_name_hint: "body.png".to_string(),
+                bytes: None,                             // OBJ: no embedded bytes
+                source_path: Some(body_texture.clone()), // OBJ: resolved filesystem path
+                mime_type: None,
+            },
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3600,7 +3971,7 @@ mod tests {
         let mut state = triangle_mesh_state();
         state.creature_name = "Dragon".to_string();
         state.meshes[0].mesh_def.texture_path = Some(original_path.to_string());
-        state.meshes[0].texture_payload = None; // already campaign-relative, no copy needed
+        state.meshes[0].texture_payloads = Vec::new(); // already campaign-relative, no copy needed
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -3624,8 +3995,10 @@ mod tests {
         state.export_type = ExportType::Item;
         state.creature_name = "Magic Sword".to_string();
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("sword_albedo.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("sword_albedo.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4580,8 +4953,10 @@ mod tests {
         state.creature_name = "Oak Tree".to_string();
         state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN + 42;
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("oak_leaves.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("oak_leaves.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4612,13 +4987,16 @@ mod tests {
         state.category = "Tree".to_string();
         state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN + 77;
         state.meshes[0].mesh_def.texture_path = Some("textures/bark.png".to_string());
-        state.meshes[0].texture_payload = Some(ImportedTexturePayload {
-            source_label: "Bark Texture.PNG".to_string(),
-            file_name_hint: "Bark Texture.PNG".to_string(),
-            bytes: None,
-            source_path: Some(bark_texture),
-            mime_type: None,
-        });
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            ImportedTexturePayload {
+                source_label: "Bark Texture.PNG".to_string(),
+                file_name_hint: "Bark Texture.PNG".to_string(),
+                bytes: None,
+                source_path: Some(bark_texture),
+                mime_type: None,
+            },
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4649,8 +5027,10 @@ mod tests {
         state.creature_name = "Oak Table".to_string();
         state.furniture_id = 10042;
         state.meshes[0].mesh_def.texture_path = Some("__glb_embedded_0".to_string());
-        state.meshes[0].texture_payload =
-            Some(glb_embedded_payload("table_wood.png", texture_bytes));
+        state.meshes[0].texture_payloads = vec![(
+            TextureKind::BaseColor,
+            glb_embedded_payload("table_wood.png", texture_bytes),
+        )];
 
         let outcome = export_state_to_campaign(&state, Some(campaign_dir.path())).unwrap();
         let exported = fs::read_to_string(&outcome.absolute_path).unwrap();
@@ -4768,23 +5148,23 @@ mod tests {
         // Without a campaign directory every category should fall back to the
         // first ID in its range.
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Monsters),
             1
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Npcs),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Npcs),
             1000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Templates),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Templates),
             2000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Variants),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Variants),
             3000
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(None, CreatureCategory::Custom),
+            suggest_next_creature_id_from_dir(None, "", CreatureCategory::Custom),
             4000
         );
     }
@@ -4806,20 +5186,29 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             };
             manager.save_creature(&creature).unwrap();
         }
 
         // The next available monster ID should be 3, skipping 1 and 2.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(
+                Some(temp_dir.path()),
+                "",
+                CreatureCategory::Monsters
+            ),
             3
         );
 
         // NPCs and other categories are untouched, so should still return
         // their respective range starts.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Npcs),
+            suggest_next_creature_id_from_dir(Some(temp_dir.path()), "", CreatureCategory::Npcs),
             1000
         );
     }
@@ -4829,11 +5218,15 @@ mod tests {
         let temp_dir = tempdir().unwrap();
         // No creatures saved — should return the first ID of each range.
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Monsters),
+            suggest_next_creature_id_from_dir(
+                Some(temp_dir.path()),
+                "",
+                CreatureCategory::Monsters
+            ),
             1
         );
         assert_eq!(
-            suggest_next_creature_id_from_dir(Some(temp_dir.path()), CreatureCategory::Custom),
+            suggest_next_creature_id_from_dir(Some(temp_dir.path()), "", CreatureCategory::Custom),
             4000
         );
     }
@@ -4851,7 +5244,7 @@ mod tests {
 
         // User switches to Monsters.
         let new_cat = creature_category_from_str("Monsters");
-        state.creature_id = suggest_next_creature_id_from_dir(None, new_cat);
+        state.creature_id = suggest_next_creature_id_from_dir(None, "", new_cat);
         state.category = "Monsters".to_string();
 
         assert!(
@@ -4874,7 +5267,7 @@ mod tests {
         // (No campaign_dir, so disk I/O is skipped and range-start is returned.)
         if state.export_type == ExportType::Creature {
             let current_cat = creature_category_from_str(&state.category);
-            state.creature_id = suggest_next_creature_id_from_dir(None, current_cat);
+            state.creature_id = suggest_next_creature_id_from_dir(None, "", current_cat);
         }
 
         // With no campaign dir, suggest_next_creature_id_from_dir returns the
@@ -4898,13 +5291,13 @@ mod tests {
 
         // User switches category to Monsters in idle mode.
         let new_cat = creature_category_from_str("Monsters");
-        state.creature_id = suggest_next_creature_id_from_dir(None, new_cat);
+        state.creature_id = suggest_next_creature_id_from_dir(None, "", new_cat);
         state.category = "Monsters".to_string();
 
         // Then loads a model; the load also re-suggests (same result when no campaign).
         if state.export_type == ExportType::Creature {
             let current_cat = creature_category_from_str(&state.category);
-            state.creature_id = suggest_next_creature_id_from_dir(None, current_cat);
+            state.creature_id = suggest_next_creature_id_from_dir(None, "", current_cat);
         }
 
         let monster_range = CreatureCategory::Monsters.id_range();
@@ -4916,6 +5309,240 @@ mod tests {
         assert_eq!(
             state.creature_id, 1,
             "no monsters in campaign, so ID must be 1"
+        );
+    }
+
+    // ─── Phase 2 Raw GLB export tests ────────────────────────────────────────
+
+    /// Raw GLB export copies the source .glb file to the expected destination
+    /// under `assets/meshes/landscape/`.
+    #[test]
+    fn test_raw_glb_export_copies_file_to_campaign_assets() {
+        let campaign = tempdir().unwrap();
+        let glb_bytes = build_minimal_triangle_glb();
+
+        // Write source GLB to a temp file.
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("source.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "test_mesh".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        let expected_glb = campaign
+            .path()
+            .join("assets/meshes/landscape/test_mesh.glb");
+        assert!(expected_glb.exists(), "Expected GLB at {:?}", expected_glb);
+    }
+
+    /// The companion .ron written during Raw GLB export must have `glb_path` set
+    /// and `meshes` empty.
+    #[test]
+    fn test_raw_glb_export_registry_entry_has_glb_path_and_empty_meshes() {
+        let campaign = tempdir().unwrap();
+        let glb_bytes = build_minimal_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("dragon.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "dragon".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        // Read and parse the companion .ron.
+        let ron_path = campaign.path().join("assets/meshes/landscape/dragon.ron");
+        assert!(
+            ron_path.exists(),
+            "Companion .ron must exist at {:?}",
+            ron_path
+        );
+
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+
+        assert!(
+            creature.meshes.is_empty(),
+            "Raw GLB registry entry must have empty meshes"
+        );
+        assert_eq!(
+            creature.glb_path,
+            Some("assets/meshes/landscape/dragon.glb".to_string()),
+            "Registry entry must have glb_path set to the campaign-relative GLB path"
+        );
+    }
+
+    /// When `source_format` is `Obj`, the `RawGlb` export mode is ignored and
+    /// the export falls through to the standard RON path (which requires non-empty meshes).
+    #[test]
+    fn test_raw_glb_export_not_available_for_obj_source() {
+        let campaign = tempdir().unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Obj; // NOT Glb
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Creature;
+        state.creature_name = "test_creature".to_string();
+        // No meshes loaded — the RON path requires them.
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+
+        // Must fall through to the RON path which requires non-empty meshes.
+        assert!(
+            matches!(result, Err(ObjImporterExportError::NoMeshesLoaded)),
+            "OBJ source with RawGlb mode must fall through to RON path; got: {:?}",
+            result
+        );
+    }
+
+    /// Raw GLB creature export writes the companion .ron to
+    /// `assets/meshes/creatures/` and updates `data/creatures.ron` registry.
+    #[test]
+    fn test_raw_glb_creature_export_writes_registry_entry() {
+        let campaign = tempdir().unwrap();
+        let glb_bytes = build_minimal_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("goblin.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Creature;
+        state.creature_id = 4001;
+        state.creature_name = "goblin".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        // The creatures registry must be updated.
+        let registry_path = campaign.path().join("data/creatures.ron");
+        assert!(registry_path.exists(), "creatures.ron must exist");
+        let registry_contents = fs::read_to_string(&registry_path).unwrap();
+        assert!(
+            registry_contents.contains("goblin"),
+            "creatures.ron must contain the exported creature name"
+        );
+
+        // The companion .ron must have glb_path set.
+        let ron_path = campaign.path().join("assets/meshes/creatures/goblin.ron");
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+        assert!(creature.meshes.is_empty());
+        assert_eq!(
+            creature.glb_path,
+            Some("assets/meshes/creatures/goblin.glb".to_string())
+        );
+    }
+
+    /// Raw GLB export must compute `glb_y_offset` from the source file's POSITION
+    /// accessor min Y and write it into the companion RON.
+    ///
+    /// When the model is half-buried (min Y = -0.5), the RON must record
+    /// `glb_y_offset: 0.5` so the game-world renderer lifts it to ground level.
+    #[test]
+    fn test_raw_glb_export_writes_computed_glb_y_offset() {
+        let campaign = tempdir().unwrap();
+        // Source GLB: POSITION accessor min Y = -0.5 → expected offset = 0.5
+        let glb_bytes = build_sunken_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("sunken.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "sunken".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        let ron_path = campaign.path().join("assets/meshes/landscape/sunken.ron");
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+
+        assert!(
+            (creature.glb_y_offset - 0.5).abs() < 1e-4,
+            "expected glb_y_offset ~0.5 for min Y = -0.5, got {}",
+            creature.glb_y_offset
+        );
+    }
+
+    /// When the source GLB's model base is already at Y=0, the companion RON
+    /// must record `glb_y_offset: 0.0` (no lift needed).
+    #[test]
+    fn test_raw_glb_export_writes_zero_y_offset_when_no_lift_needed() {
+        let campaign = tempdir().unwrap();
+        // Minimal triangle: POSITION min Y = 0.0 → no lift needed
+        let glb_bytes = build_minimal_triangle_glb();
+
+        let src_dir = tempdir().unwrap();
+        let src_path = src_dir.path().join("flat.glb");
+        fs::write(&src_path, &glb_bytes).unwrap();
+
+        let mut state = ObjImporterState::new();
+        state.source_format = ImportSourceFormat::Glb;
+        state.glb_export_mode = GlbExportMode::RawGlb;
+        state.export_type = ExportType::Landscape;
+        state.landscape_mesh_id = LANDSCAPE_MESH_ID_MIN;
+        state.creature_name = "flat".to_string();
+        state.source_path = Some(src_path);
+
+        let result = export_state_to_campaign_with_landscape_file(
+            &state,
+            Some(campaign.path()),
+            "data/landscape.ron",
+        );
+        assert!(result.is_ok(), "Expected Ok, got: {:?}", result);
+
+        let ron_path = campaign.path().join("assets/meshes/landscape/flat.ron");
+        let ron_contents = fs::read_to_string(&ron_path).unwrap();
+        let creature: CreatureDefinition = ron::from_str(&ron_contents).unwrap();
+
+        assert_eq!(
+            creature.glb_y_offset, 0.0,
+            "model base at Y=0 must produce glb_y_offset 0.0"
         );
     }
 }

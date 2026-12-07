@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use crate::context_menu::ContextMenuManager;
-use crate::creature_assets::CreatureAssetManager;
+use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::{CreatureCategory, CreatureIdManager};
 use crate::creature_undo_redo::CreatureUndoRedoManager;
 use crate::creatures_workflow::CreatureWorkflowState;
 use crate::keyboard_shortcuts::ShortcutManager;
-use crate::preview_features::PreviewState;
-use crate::preview_features::PreviewStatistics;
-use crate::preview_renderer::PreviewRenderer;
+use crate::mesh_bounds::PlacementContext;
+use crate::mesh_definition_editor::{
+    validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
+};
+use crate::mesh_edit_screen::{show_mesh_panes, MeshPane};
+use crate::mesh_preview::{MeshPreview, PreviewRequest};
+use crate::mesh_store::{MeshKind, MeshStore};
 use crate::ui_helpers::{
     autocomplete_creature_asset_selector, extract_creature_asset_candidates,
     show_standard_list_item, ActionButtons, EditorToolbar, ItemAction, MetadataBadge,
@@ -20,17 +24,13 @@ use antares::domain::visual::{CreatureDefinition, CreatureReference};
 use eframe::egui;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
-
-mod preview_panel;
 
 /// Errors produced by creature editor operations.
 #[derive(Debug, thiserror::Error)]
 pub enum CreatureEditorError {
-    #[error("preview renderer is not available")]
-    PreviewRendererUnavailable,
     #[error("Save As requires an open campaign directory")]
     NoCampaignDirectory,
     #[error("Save As path cannot be empty")]
@@ -43,12 +43,10 @@ pub enum CreatureEditorError {
     MissingRonExtension,
     #[error("Save As filename cannot be empty")]
     EmptyFilename,
-    #[error("Failed to create Save As directory '{0}': {1}")]
-    DirectoryCreationError(String, String),
-    #[error("Failed to serialize creature for Save As: {0}")]
-    SerializationError(String),
+    #[error("Save As will not overwrite the existing file '{0}'")]
+    SavePathExists(String),
     #[error("Failed to write Save As asset '{0}': {1}")]
-    WriteError(String, String),
+    SaveFailed(String, String),
     #[error("Cannot revert: selected creature is no longer available")]
     RevertCreatureUnavailable,
     #[error("Cannot revert while in registry mode")]
@@ -89,13 +87,27 @@ pub const OPEN_CREATURE_TEMPLATES_SENTINEL: &str = "__campaign_builder::open_cre
 /// ```
 pub const RELOAD_CREATURES_SENTINEL: &str = "__campaign_builder::reload_creatures__";
 
-/// Minimum allowed value for the creature-level scale slider.
-///
-/// Allows very small creatures (e.g. insects, tiny familiars) down to 0.001 units.
-pub const CREATURE_SCALE_MIN: f64 = 0.001;
+/// The creature fields the shared mesh panel can change.
+fn panel_fields(definition: &CreatureDefinition) -> PanelFields {
+    (
+        (
+            definition.name.clone(),
+            definition.scale,
+            definition.glb_y_offset,
+            definition.glb_path.clone(),
+            definition.glb_scene_index,
+            definition.color_tint,
+        ),
+        (definition.glb_yaw, definition.glb_axis_scale),
+    )
+}
 
-/// Maximum allowed value for the creature-level scale slider.
-pub const CREATURE_SCALE_MAX: f64 = 5.0;
+/// Snapshot of [`panel_fields`]: identity and size fields, then the GLB
+/// rotation and stretch.
+type PanelFields = (
+    (String, f32, f32, Option<String>, usize, Option<[f32; 4]>),
+    (f32, [f32; 3]),
+);
 
 /// Editor mode for creatures
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,8 +127,6 @@ pub struct CreaturesEditorState {
     pub import_export_buffer: String,
     pub show_preview: bool,
 
-    // Preview state
-    pub preview_dirty: bool,
     /// Dirty flag for validation state. Set `true` whenever meshes, transforms,
     /// or creature-level properties change. Cleared to `false` by
     /// `show_edit_mode` after `refresh_validation_state` runs.
@@ -124,10 +134,6 @@ pub struct CreaturesEditorState {
     /// Counts validation refreshes in tests so dirty-guard behaviour is asserted.
     #[cfg(test)]
     pub validation_refresh_count: usize,
-    /// When `true` (the default), preview syncs automatically on every dirty
-    /// event. When `false`, preview syncs only when the Refresh button is
-    /// clicked. Auto-disabled for dense models (> 50,000 triangles).
-    pub live_preview_enabled: bool,
 
     // Registry Management UI
     pub category_filter: Option<CreatureCategory>,
@@ -151,6 +157,11 @@ pub struct CreaturesEditorState {
     /// so that a new-campaign or app-restart state never triggers a premature
     /// save.
     pub loaded_from_file: bool,
+    /// Loads and saves creature meshes, tracking what is on disk so external
+    /// changes are never overwritten by stale definitions.
+    pub mesh_store: MeshStore,
+    /// Asset path of the creature currently validated for registration.
+    register_asset_validated_path: Option<String>,
 
     /// Set to `true` whenever a creature is added, updated, deleted, or
     /// duplicated in the in-memory list.
@@ -190,13 +201,6 @@ pub struct CreaturesEditorState {
     /// creature asset candidates cache should be refreshed.
     pub last_campaign_dir: Option<PathBuf>,
 
-    // Preview Controls
-    pub show_grid: bool,
-    pub show_wireframe: bool,
-    pub show_normals: bool,
-    pub show_axes: bool,
-    pub background_color: [f32; 4],
-    pub camera_distance: f32,
     pub show_save_as_dialog: bool,
     pub save_as_path_buffer: String,
 
@@ -209,12 +213,10 @@ pub struct CreaturesEditorState {
     pub shortcut_manager: ShortcutManager,
     /// Context menu registry for mesh list and preview panels.
     pub context_menu_manager: ContextMenuManager,
-    /// Enhanced preview state (camera, lighting, grid, statistics).
-    pub preview_state: PreviewState,
-    /// Embedded renderer used by the center preview panel.
-    preview_renderer: Option<PreviewRenderer>,
-    /// Last preview subsystem error shown in fallback UI.
-    preview_error: Option<String>,
+    /// Shared mesh definition panel of the edit screen.
+    mesh_panel: MeshDefinitionEditorState,
+    /// Preview of the edited creature.
+    mesh_preview: MeshPreview,
 }
 
 /// Sort order for registry list
@@ -262,22 +264,6 @@ struct RegisterAssetValidationResult {
 
 impl Default for CreaturesEditorState {
     fn default() -> Self {
-        let mut preview_renderer = None;
-        let mut preview_error = None;
-        match std::panic::catch_unwind(PreviewRenderer::new) {
-            Ok(renderer) => {
-                preview_renderer = Some(renderer);
-            }
-            Err(_) => {
-                preview_error = Some(
-                    "Preview renderer initialization failed; falling back to diagnostics UI"
-                        .to_string(),
-                );
-            }
-        }
-
-        let preview_state = PreviewState::new();
-
         Self {
             mode: CreaturesEditorMode::List,
             search_query: String::new(),
@@ -286,11 +272,9 @@ impl Default for CreaturesEditorState {
             show_import_dialog: false,
             import_export_buffer: String::new(),
             show_preview: true,
-            preview_dirty: false,
             validation_dirty: true,
             #[cfg(test)]
             validation_refresh_count: 0,
-            live_preview_enabled: true,
             category_filter: None,
             show_registry_stats: true,
             id_manager: CreatureIdManager::new(),
@@ -303,16 +287,12 @@ impl Default for CreaturesEditorState {
             validation_info: Vec::new(),
             last_validated_mesh_index: None,
             registry_view_cache: RegistryViewCache::default(),
-            show_grid: preview_state.options.show_grid,
-            show_wireframe: preview_state.options.show_wireframe,
-            show_normals: preview_state.options.show_normals,
-            show_axes: preview_state.options.show_axes,
-            background_color: preview_state.options.background_color,
-            camera_distance: 5.0,
             show_save_as_dialog: false,
             save_as_path_buffer: String::new(),
 
             loaded_from_file: false,
+            mesh_store: MeshStore::new(MeshKind::Creature),
+            register_asset_validated_path: None,
             registry_dirty: false,
             registry_delete_confirm_pending: false,
 
@@ -331,9 +311,8 @@ impl Default for CreaturesEditorState {
             undo_redo: CreatureUndoRedoManager::new(),
             shortcut_manager: ShortcutManager::new(),
             context_menu_manager: ContextMenuManager::new(),
-            preview_state,
-            preview_renderer,
-            preview_error,
+            mesh_panel: MeshDefinitionEditorState::default(),
+            mesh_preview: MeshPreview::default(),
         }
     }
 }
@@ -351,6 +330,11 @@ impl CreaturesEditorState {
             mesh_transforms: vec![],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -361,7 +345,7 @@ impl CreaturesEditorState {
     /// * `ui` - The egui UI context
     /// * `creatures` - Mutable reference to the creatures list for editing
     /// * `campaign_dir` - Optional campaign directory path for file operations
-    /// * `creatures_file` - Name of the creatures file
+    /// * `creatures_file` - Campaign-relative path of the creature registry
     /// * `unsaved_changes` - Flag to track if there are unsaved changes
     ///
     /// # Returns
@@ -372,9 +356,12 @@ impl CreaturesEditorState {
         ui: &mut egui::Ui,
         creatures: &mut Vec<CreatureDefinition>,
         campaign_dir: &Option<PathBuf>,
-        _creatures_file: &str,
+        creatures_file: &str,
         unsaved_changes: &mut bool,
     ) -> Option<String> {
+        if !creatures_file.is_empty() {
+            self.mesh_store.set_registry_path(creatures_file);
+        }
         match self.mode {
             CreaturesEditorMode::List => {
                 self.show_registry_mode(ui, creatures, campaign_dir, unsaved_changes)
@@ -382,6 +369,21 @@ impl CreaturesEditorState {
             CreaturesEditorMode::Add | CreaturesEditorMode::Edit => {
                 self.show_edit_mode(ui, creatures, campaign_dir, unsaved_changes)
             }
+        }
+    }
+
+    /// Removes a deleted creature's files. Returns a description of what went
+    /// wrong; a creature that was never written to disk is not a failure.
+    fn delete_creature_files(
+        &self,
+        campaign_dir: Option<&Path>,
+        creature_id: CreatureId,
+    ) -> Option<String> {
+        let manager = CreatureAssetManager::new(campaign_dir?.to_path_buf())
+            .with_registry_path(self.mesh_store.registry_path());
+        match manager.delete_creature(creature_id) {
+            Ok(()) | Err(CreatureAssetError::CreatureNotFound(_)) => None,
+            Err(error) => Some(format!("its files were not fully removed: {error}")),
         }
     }
 
@@ -775,20 +777,17 @@ impl CreaturesEditorState {
                         let creature_id = creatures[idx].id;
                         let name = creatures[idx].name.clone();
                         // Clean up the .ron file and any exclusive textures from disk.
-                        // Ignore errors — the creature may not have been saved to disk yet.
-                        if let Some(ref dir) = *campaign_dir {
-                            let asset_manager = CreatureAssetManager::new(dir.clone());
-                            // Delete is best-effort: the creature may not have
-                            // been saved to disk yet, so a failure is expected.
-                            #[allow(clippy::let_underscore_must_use)]
-                            let _ = asset_manager.delete_creature(creature_id);
-                        }
+                        let cleanup_error =
+                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
                         creatures.remove(idx);
                         self.selected_registry_entry = None;
                         self.registry_delete_confirm_pending = false;
                         *unsaved_changes = true;
                         self.registry_dirty = true;
-                        result_message = Some(format!("Deleted creature '{}'", name));
+                        result_message = Some(match cleanup_error {
+                            Some(error) => format!("Deleted creature '{name}', but {error}"),
+                            None => format!("Deleted creature '{name}'"),
+                        });
                     }
                 }
             }
@@ -1005,6 +1004,9 @@ impl CreaturesEditorState {
             if let Some(creature) = self.register_asset_validated_creature.take() {
                 let name = creature.name.clone();
                 let id = creature.id;
+                if let Some(path) = self.register_asset_validated_path.take() {
+                    self.mesh_store.assign_path(id, &path);
+                }
                 creatures.push(creature);
                 *unsaved_changes = true;
                 self.show_register_asset_dialog = false;
@@ -1083,6 +1085,7 @@ impl CreaturesEditorState {
 
         match Self::validate_creature_asset_file(full_path, existing_creatures) {
             Ok(creature) => {
+                self.register_asset_validated_path = Some(normalized);
                 self.register_asset_validated_creature = Some(creature);
                 self.register_asset_error = None;
             }
@@ -1175,6 +1178,7 @@ impl CreaturesEditorState {
 
                 match validation_result.result {
                     Ok(creature) => {
+                        self.register_asset_validated_path = Some(current_path);
                         self.register_asset_validated_creature = Some(creature);
                         self.register_asset_error = None;
                     }
@@ -1626,20 +1630,17 @@ impl CreaturesEditorState {
                         let creature_id = creatures[idx].id;
                         let name = creatures[idx].name.clone();
                         // Clean up the .ron file and any exclusive textures from disk.
-                        // Ignore errors — the creature may not have been saved to disk yet.
-                        if let Some(ref dir) = *campaign_dir {
-                            let asset_manager = CreatureAssetManager::new(dir.clone());
-                            // Delete is best-effort: the creature may not have
-                            // been saved to disk yet, so a failure is expected.
-                            #[allow(clippy::let_underscore_must_use)]
-                            let _ = asset_manager.delete_creature(creature_id);
-                        }
+                        let cleanup_error =
+                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
                         creatures.remove(idx);
                         self.selected_creature = None;
                         self.mode = CreaturesEditorMode::List;
                         *unsaved_changes = true;
                         self.registry_dirty = true;
-                        result_message = Some(format!("Deleted creature: {}", name));
+                        result_message = Some(match cleanup_error {
+                            Some(error) => format!("Deleted creature: {name}, but {error}"),
+                            None => format!("Deleted creature: {name}"),
+                        });
                     }
                 }
             }
@@ -1671,13 +1672,12 @@ impl CreaturesEditorState {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("⬅ Back to List").clicked() {
                     self.mode = CreaturesEditorMode::List;
-                    self.preview_dirty = false;
                     ui.ctx().request_repaint();
                 }
 
                 if ui.button("💾 Save").clicked() {
                     // Validate creature
-                    if let Err(e) = self.edit_buffer.validate() {
+                    if let Err(e) = validate_mesh_edit(&self.edit_buffer, campaign_dir.as_deref()) {
                         result_message = Some(format!("Validation error: {}", e));
                     } else {
                         match self.mode {
@@ -1691,6 +1691,8 @@ impl CreaturesEditorState {
                             CreaturesEditorMode::Edit => {
                                 if let Some(idx) = self.selected_creature {
                                     if idx < creatures.len() {
+                                        self.mesh_store
+                                            .change_id(creatures[idx].id, self.edit_buffer.id);
                                         creatures[idx] = self.edit_buffer.clone();
                                         *unsaved_changes = true;
                                         self.registry_dirty = true;
@@ -1705,13 +1707,11 @@ impl CreaturesEditorState {
                         }
 
                         self.mode = CreaturesEditorMode::List;
-                        self.preview_dirty = false;
                     }
                 }
 
                 if ui.button("❌ Cancel").clicked() {
                     self.mode = CreaturesEditorMode::List;
-                    self.preview_dirty = false;
                 }
 
                 if ui.button("📋 Browse Templates").clicked() {
@@ -1732,12 +1732,8 @@ impl CreaturesEditorState {
 
         ui.separator();
 
-        // Bottom panel for creature-level properties — must be registered BEFORE
-        // CentralPanel, which consumes all remaining space and must be last.
-        egui::Panel::bottom("creature_properties_bottom")
-            .resizable(true)
-            .min_size(100.0)
-            .show(ui, |ui| {
+        show_mesh_panes(ui, "creature_edit", 0.0, |ui, pane| match pane {
+            MeshPane::Form => {
                 if let Some(msg) = self.show_creature_level_properties(
                     ui,
                     creatures,
@@ -1746,10 +1742,17 @@ impl CreaturesEditorState {
                 ) {
                     result_message = Some(msg);
                 }
-            });
-
-        egui::CentralPanel::default().show(ui, |ui| {
-            self.show_preview_panel(ui);
+            }
+            MeshPane::Preview => self.mesh_preview.show(
+                ui,
+                &PreviewRequest {
+                    campaign_dir: campaign_dir.as_deref(),
+                    kind: MeshKind::Creature,
+                    definition: &self.edit_buffer,
+                    placement: PlacementContext::default(),
+                    context_tint: None,
+                },
+            ),
         });
 
         if self.show_save_as_dialog {
@@ -1870,64 +1873,10 @@ impl CreaturesEditorState {
                     }
                 });
                 ui.end_row();
-
-                ui.label("Name:");
-                if ui
-                    .text_edit_singleline(&mut self.edit_buffer.name)
-                    .changed()
-                {
-                    *unsaved_changes = true;
-                    self.preview_dirty = true;
-                    self.validation_dirty = true;
-                }
-                ui.end_row();
-
-                ui.label("Scale:");
-                if ui
-                    .add(
-                        egui::Slider::new(
-                            &mut self.edit_buffer.scale,
-                            (CREATURE_SCALE_MIN as f32)..=(CREATURE_SCALE_MAX as f32),
-                        )
-                        .text("units")
-                        .logarithmic(true)
-                        .min_decimals(3)
-                        .max_decimals(3),
-                    )
-                    .changed()
-                {
-                    *unsaved_changes = true;
-                    self.preview_dirty = true;
-                    self.validation_dirty = true;
-                }
-                ui.end_row();
-
-                ui.label("Color Tint:");
-                ui.horizontal(|ui| {
-                    let has_tint = self.edit_buffer.color_tint.is_some();
-                    let mut enable_tint = has_tint;
-
-                    if ui.checkbox(&mut enable_tint, "").changed() {
-                        if enable_tint {
-                            self.edit_buffer.color_tint = Some([1.0, 1.0, 1.0, 1.0]);
-                        } else {
-                            self.edit_buffer.color_tint = None;
-                        }
-                        *unsaved_changes = true;
-                        self.preview_dirty = true;
-                        self.validation_dirty = true;
-                    }
-
-                    if let Some(tint) = &mut self.edit_buffer.color_tint {
-                        if ui.color_edit_button_rgba_unmultiplied(tint).changed() {
-                            *unsaved_changes = true;
-                            self.preview_dirty = true;
-                            self.validation_dirty = true;
-                        }
-                    }
-                });
-                ui.end_row();
             });
+
+        ui.add_space(4.0);
+        self.show_definition_panel(ui, creatures, campaign_dir, unsaved_changes);
 
         ui.add_space(4.0);
         ui.collapsing("🗃 Meshes", |ui| {
@@ -1975,7 +1924,7 @@ impl CreaturesEditorState {
                 });
         }
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("💾 Save Asset").clicked() {
                 // Handled by parent Save button
             }
@@ -2015,6 +1964,49 @@ impl CreaturesEditorState {
         result_message
     }
 
+    /// Name, scale, offset, GLB and tint of the edited creature, in the panel
+    /// shared by every mesh editor.
+    fn show_definition_panel(
+        &mut self,
+        ui: &mut egui::Ui,
+        creatures: &[CreatureDefinition],
+        campaign_dir: &Option<PathBuf>,
+        unsaved_changes: &mut bool,
+    ) {
+        let users = self.shared_file_users(creatures);
+        let context = MeshPanelContext {
+            campaign_dir: campaign_dir.as_deref(),
+            kind: MeshKind::Creature,
+            placement: PlacementContext::default(),
+            users: &users,
+        };
+        let before = panel_fields(&self.edit_buffer);
+        self.mesh_panel.show(ui, &mut self.edit_buffer, &context);
+        if panel_fields(&self.edit_buffer) != before {
+            *unsaved_changes = true;
+            self.validation_dirty = true;
+        }
+    }
+
+    /// Registered creatures stored in the same file as the edited one.
+    fn shared_file_users(&self, creatures: &[CreatureDefinition]) -> Vec<(u32, String)> {
+        if self.mode != CreaturesEditorMode::Edit {
+            return Vec::new();
+        }
+        let path = self
+            .selected_creature
+            .and_then(|index| creatures.get(index))
+            .and_then(|creature| self.mesh_store.known_path(creature.id));
+        let Some(path) = path else {
+            return Vec::new();
+        };
+        creatures
+            .iter()
+            .filter(|c| self.mesh_store.known_path(c.id).as_ref() == Some(&path))
+            .map(|c| (c.id, c.name.clone()))
+            .collect()
+    }
+
     /// Show the mesh metadata editing panel for the current creature's meshes.
     ///
     /// Renders a scrollable grid with per-mesh name, colour, texture path, and
@@ -2045,10 +2037,11 @@ impl CreaturesEditorState {
         let sel_idx = self.selected_mesh_metadata_index;
         let mut clicked_idx: Option<usize> = None;
         let mut validation_dirty_new = false;
-        let mut preview_dirty_new = false;
 
-        egui::ScrollArea::vertical()
+        // Scrolls sideways too: the table is wider than a narrow form column.
+        egui::ScrollArea::both()
             .id_salt("mesh_metadata_scroll")
+            .max_width(ui.available_width())
             .max_height(160.0)
             .auto_shrink([true, false])
             .show(ui, |ui| {
@@ -2088,7 +2081,6 @@ impl CreaturesEditorState {
                                     .changed()
                                 {
                                     *unsaved_changes = true;
-                                    preview_dirty_new = true;
                                     validation_dirty_new = true;
                                 }
 
@@ -2135,9 +2127,6 @@ impl CreaturesEditorState {
         if validation_dirty_new {
             self.validation_dirty = true;
         }
-        if preview_dirty_new {
-            self.preview_dirty = true;
-        }
 
         // Apply row click — update selected mesh for the material sub-panel.
         if let Some(idx) = clicked_idx {
@@ -2148,7 +2137,6 @@ impl CreaturesEditorState {
         if let Some(idx) = sel_idx {
             if idx < self.edit_buffer.meshes.len() {
                 let mut mat_unsaved = false;
-                let mut mat_preview_dirty = false;
 
                 ui.collapsing(format!("\u{1F3A8} Material (Mesh {})", idx + 1), |ui| {
                     let mesh = &mut self.edit_buffer.meshes[idx];
@@ -2165,7 +2153,6 @@ impl CreaturesEditorState {
                             mesh.material = None;
                         }
                         mat_unsaved = true;
-                        mat_preview_dirty = true;
                     }
 
                     if let Some(mat) = &mut mesh.material {
@@ -2175,7 +2162,6 @@ impl CreaturesEditorState {
                                 .changed()
                             {
                                 mat_unsaved = true;
-                                mat_preview_dirty = true;
                             }
                             ui.label("Base Color");
                         });
@@ -2185,7 +2171,6 @@ impl CreaturesEditorState {
                             .changed()
                         {
                             mat_unsaved = true;
-                            mat_preview_dirty = true;
                         }
 
                         if ui
@@ -2193,7 +2178,6 @@ impl CreaturesEditorState {
                             .changed()
                         {
                             mat_unsaved = true;
-                            mat_preview_dirty = true;
                         }
 
                         let mut alpha_mode = mat.alpha_mode;
@@ -2207,7 +2191,6 @@ impl CreaturesEditorState {
                         if alpha_mode != mat.alpha_mode {
                             mat.alpha_mode = alpha_mode;
                             mat_unsaved = true;
-                            mat_preview_dirty = true;
                         }
                     }
                 });
@@ -2215,9 +2198,6 @@ impl CreaturesEditorState {
                 // Apply material flags after the closure has released its borrows.
                 if mat_unsaved {
                     *unsaved_changes = true;
-                }
-                if mat_preview_dirty {
-                    self.preview_dirty = true;
                 }
             }
         }
@@ -2260,7 +2240,6 @@ impl CreaturesEditorState {
                 if let Some(idx) = self.selected_creature {
                     if let Some(creature) = creatures.get(idx) {
                         self.edit_buffer = creature.clone();
-                        self.preview_dirty = true;
                         self.validation_dirty = true;
                         self.show_validation_panel = false;
                         self.refresh_validation_state();
@@ -2272,7 +2251,6 @@ impl CreaturesEditorState {
             }
             CreaturesEditorMode::Add => {
                 self.edit_buffer = Self::default_creature();
-                self.preview_dirty = true;
                 self.validation_dirty = true;
                 self.show_validation_panel = false;
                 self.refresh_validation_state();
@@ -2338,14 +2316,12 @@ impl CreaturesEditorState {
         new_creature.id = self.next_available_id(creatures);
         new_creature.name = stem.replace('_', " ");
 
-        self.write_creature_asset_file(campaign_dir, &normalized, &new_creature)?;
+        let new_idx =
+            self.save_new_creature(creatures, campaign_dir, &normalized, &new_creature)?;
 
-        creatures.push(new_creature.clone());
-        let new_idx = creatures.len() - 1;
         self.selected_creature = Some(new_idx);
         self.mode = CreaturesEditorMode::Edit;
         self.edit_buffer = new_creature.clone();
-        self.preview_dirty = true;
         self.validation_dirty = true;
         self.workflow
             .enter_asset_editor(&normalized, &new_creature.name);
@@ -2358,36 +2334,49 @@ impl CreaturesEditorState {
         ))
     }
 
-    fn write_creature_asset_file(
-        &self,
+    /// Adds `creature` and immediately writes it to `relative_path`, which must
+    /// not exist yet. Returns the creature's index. On failure `creatures` is
+    /// left without it.
+    fn save_new_creature(
+        &mut self,
+        creatures: &mut Vec<CreatureDefinition>,
         campaign_dir: &Option<PathBuf>,
         relative_path: &str,
         creature: &CreatureDefinition,
-    ) -> Result<(), CreatureEditorError> {
+    ) -> Result<usize, CreatureEditorError> {
         let base_dir = campaign_dir
             .as_ref()
             .ok_or(CreatureEditorError::NoCampaignDirectory)?;
-        let absolute_path = base_dir.join(relative_path);
+        if base_dir.join(relative_path).exists() {
+            return Err(CreatureEditorError::SavePathExists(
+                relative_path.to_string(),
+            ));
+        }
+        let failed =
+            |message: String| CreatureEditorError::SaveFailed(relative_path.to_string(), message);
 
-        if let Some(parent) = absolute_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|error| {
-                CreatureEditorError::DirectoryCreationError(
-                    parent.display().to_string(),
-                    error.to_string(),
-                )
-            })?;
+        self.mesh_store.assign_path(creature.id, relative_path);
+        let mut with_new = creatures.clone();
+        with_new.push(creature.clone());
+        let mut entries = self.mesh_store.entries_for(&with_new);
+        let failure = match self
+            .mesh_store
+            .save_entry(base_dir, &mut entries, creature.id)
+        {
+            Ok(report) if report.errors.is_empty() => None,
+            Ok(report) => Some(report.problems().join("; ")),
+            Err(error) => Some(error.to_string()),
+        };
+        if let Some(message) = failure {
+            self.mesh_store.unassign_path(creature.id);
+            return Err(failed(message));
         }
 
-        let ron_config = ron::ser::PrettyConfig::new()
-            .struct_names(false)
-            .enumerate_arrays(false)
-            .depth_limit(3);
-        let contents = ron::ser::to_string_pretty(creature, ron_config)
-            .map_err(|error| CreatureEditorError::SerializationError(error.to_string()))?;
-
-        std::fs::write(&absolute_path, contents).map_err(|error| {
-            CreatureEditorError::WriteError(absolute_path.display().to_string(), error.to_string())
-        })
+        *creatures = entries.into_iter().map(|e| e.definition).collect();
+        creatures
+            .iter()
+            .position(|c| c.id == creature.id)
+            .ok_or_else(|| failed("the saved creature disappeared".to_string()))
     }
 
     fn show_save_as_dialog_window(
@@ -2480,6 +2469,11 @@ impl CreaturesEditorState {
     ///     mesh_transforms: vec![],
     ///     scale: 1.0,
     ///     color_tint: None,
+    ///     glb_path: None,
+    ///     glb_y_offset: 0.0,
+    ///     glb_scene_index: 0,
+    ///     glb_yaw: 0.0,
+    ///     glb_axis_scale: [1.0, 1.0, 1.0],
     /// };
     /// let creatures = vec![creature];
     /// state.open_for_editing(&creatures, 0, "goblin.ron");
@@ -2497,18 +2491,9 @@ impl CreaturesEditorState {
             self.mode = CreaturesEditorMode::Edit;
             self.selected_creature = Some(index);
             self.edit_buffer = creature.clone();
-            self.preview_dirty = true;
             self.validation_dirty = true;
-            // Live Preview defaults on for small creatures and auto-disables
-            // for dense imports. Mid-sized creatures preserve the user's current
-            // preference so manual pause/resume choices are not overwritten.
-            let total_tris: usize = creature.meshes.iter().map(|m| m.indices.len() / 3).sum();
-            if total_tris <= 5_000 {
-                self.live_preview_enabled = true;
-            } else if total_tris > 50_000 {
-                self.live_preview_enabled = false;
-            }
-            self.preview_error = None;
+            self.mesh_panel.reset();
+            self.mesh_preview.reset();
             self.workflow.enter_asset_editor(file_name, &creature.name);
         }
     }
@@ -2531,15 +2516,9 @@ impl CreaturesEditorState {
     pub fn back_to_registry(&mut self) {
         self.mode = CreaturesEditorMode::List;
         self.selected_creature = None;
-        self.preview_dirty = false;
-        self.preview_error = None;
         self.registry_delete_confirm_pending = false;
-        self.preview_state.statistics = PreviewStatistics::new();
-        if let Some(renderer) = self.preview_renderer.as_mut() {
-            renderer.update_creature(None);
-            renderer.set_selected_mesh_index(None);
-            renderer.set_mesh_visibility(Vec::new());
-        }
+        self.mesh_panel.reset();
+        self.mesh_preview.reset();
         self.workflow.return_to_registry();
     }
 
@@ -2645,13 +2624,6 @@ impl CreaturesEditorState {
             .get_shortcut(action)
             .map(|s| s.to_string())
     }
-
-    #[cfg(test)]
-    fn previewed_creature_for_tests(&self) -> Option<CreatureDefinition> {
-        self.preview_renderer
-            .as_ref()
-            .and_then(PreviewRenderer::get_creature)
-    }
 }
 
 #[cfg(test)]
@@ -2690,6 +2662,7 @@ mod tests {
 
     /// `registry_dirty` is set to `true` by the add/edit/delete paths so
     /// the parent can persist the change and invalidate editor caches.
+    #[allow(clippy::field_reassign_with_default)]
     #[test]
     fn test_registry_dirty_set_after_mutation() {
         let mut state = CreaturesEditorState::default();
@@ -3060,59 +3033,6 @@ mod tests {
         assert_eq!(creature.color_tint, None);
     }
 
-    /// CREATURE_SCALE_MIN must be exactly 0.001 so that the slider reaches the
-    /// sub-tenth range required for tiny creatures.
-    #[test]
-    fn test_creature_scale_min_is_0_001() {
-        assert!(
-            (CREATURE_SCALE_MIN - 0.001).abs() < f64::EPSILON,
-            "CREATURE_SCALE_MIN should be 0.001, got {}",
-            CREATURE_SCALE_MIN
-        );
-    }
-
-    /// CREATURE_SCALE_MAX must be exactly 5.0 to match the design requirement.
-    #[test]
-    fn test_creature_scale_max_is_5_0() {
-        assert!(
-            (CREATURE_SCALE_MAX - 5.0).abs() < f64::EPSILON,
-            "CREATURE_SCALE_MAX should be 5.0, got {}",
-            CREATURE_SCALE_MAX
-        );
-    }
-
-    /// The scale range must be strictly ordered: min < max, and both must be
-    /// positive.
-    #[test]
-    fn test_creature_scale_range_is_valid() {
-        let min = CREATURE_SCALE_MIN;
-        let max = CREATURE_SCALE_MAX;
-        assert!(min > 0.0, "CREATURE_SCALE_MIN must be positive");
-        assert!(
-            max > min,
-            "CREATURE_SCALE_MAX must be greater than CREATURE_SCALE_MIN"
-        );
-    }
-
-    /// The default creature scale (1.0) must fall within the allowed range so
-    /// that newly created creatures never start outside slider bounds.
-    #[test]
-    fn test_default_creature_scale_within_range() {
-        let creature = CreaturesEditorState::default_creature();
-        assert!(
-            creature.scale as f64 >= CREATURE_SCALE_MIN,
-            "default scale {} is below CREATURE_SCALE_MIN {}",
-            creature.scale,
-            CREATURE_SCALE_MIN
-        );
-        assert!(
-            creature.scale as f64 <= CREATURE_SCALE_MAX,
-            "default scale {} is above CREATURE_SCALE_MAX {}",
-            creature.scale,
-            CREATURE_SCALE_MAX
-        );
-    }
-
     #[test]
     fn test_registry_sort_by_enum() {
         assert_eq!(RegistrySortBy::Id, RegistrySortBy::Id);
@@ -3142,6 +3062,11 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 2,
@@ -3150,6 +3075,11 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 1051,
@@ -3158,6 +3088,11 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
         ];
         let (monsters, npcs, templates, variants, custom) = state.count_by_category(&creatures);
@@ -3186,6 +3121,11 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
             CreatureDefinition {
                 id: 5,
@@ -3194,6 +3134,11 @@ mod tests {
                 mesh_transforms: vec![],
                 scale: 1.0,
                 color_tint: None,
+                glb_path: None,
+                glb_y_offset: 0.0,
+                glb_scene_index: 0,
+                glb_yaw: 0.0,
+                glb_axis_scale: [1.0, 1.0, 1.0],
             },
         ];
         assert_eq!(state.next_available_id(&creatures), 6);
@@ -3212,64 +3157,6 @@ mod tests {
 
         state.mode = CreaturesEditorMode::List;
         assert_eq!(state.mode, CreaturesEditorMode::List);
-    }
-
-    #[test]
-    fn test_preview_dirty_flag() {
-        let mut state = CreaturesEditorState::new();
-        assert!(!state.preview_dirty);
-
-        state.preview_dirty = true;
-        assert!(state.preview_dirty);
-
-        state.preview_dirty = false;
-        assert!(!state.preview_dirty);
-    }
-
-    // -----------------------------------------------------------------------
-    // Preview integration lifecycle
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_preview_sync_clears_dirty_and_updates_statistics() {
-        let mut state = CreaturesEditorState::new();
-        let mut creature = make_creature(7, "Preview Goblin");
-        creature.meshes = vec![make_mesh("body")];
-        creature.mesh_transforms = vec![MeshTransform::identity()];
-
-        state.edit_buffer = creature;
-        state.preview_dirty = true;
-
-        let result = state.sync_preview_renderer_from_edit_buffer();
-
-        assert!(result.is_ok());
-        assert!(!state.preview_dirty);
-        assert_eq!(state.preview_state.statistics.mesh_count, 1);
-        assert_eq!(state.preview_state.statistics.vertex_count, 3);
-        assert_eq!(state.preview_state.statistics.triangle_count, 1);
-        assert_eq!(state.preview_state.statistics.selected_meshes, 0);
-    }
-
-    #[test]
-    fn test_preview_sync_reflects_transform_changes() {
-        let mut state = CreaturesEditorState::new();
-        let mut creature = make_creature(8, "Transform Goblin");
-        creature.meshes = vec![make_mesh("body")];
-        creature.mesh_transforms = vec![MeshTransform::identity()];
-
-        state.edit_buffer = creature;
-
-        state.preview_dirty = true;
-        assert!(state.sync_preview_renderer_from_edit_buffer().is_ok());
-
-        state.edit_buffer.mesh_transforms[0].translation = [1.5, -0.5, 0.25];
-        state.preview_dirty = true;
-        assert!(state.sync_preview_renderer_from_edit_buffer().is_ok());
-
-        let previewed = state
-            .previewed_creature_for_tests()
-            .expect("preview creature should be available");
-        assert_eq!(previewed.mesh_transforms[0].translation, [1.5, -0.5, 0.25]);
     }
 
     #[test]
@@ -3330,6 +3217,11 @@ mod tests {
             mesh_transforms: vec![],
             scale: 1.0,
             color_tint: None,
+            glb_path: None,
+            glb_y_offset: 0.0,
+            glb_scene_index: 0,
+            glb_yaw: 0.0,
+            glb_axis_scale: [1.0, 1.0, 1.0],
         }
     }
 
@@ -3380,7 +3272,6 @@ mod tests {
 
         assert!(result.contains("Reverted changes"));
         assert_eq!(state.edit_buffer.name, "Goblin");
-        assert!(state.preview_dirty);
     }
 
     #[test]
@@ -3505,9 +3396,39 @@ mod tests {
 
         assert!(result.is_err());
         let error = result.err().unwrap().to_string();
-        assert!(error.contains("Failed to create Save As directory"));
+        assert!(error.contains("Failed to write Save As asset"));
         assert_eq!(creatures.len(), 1, "failed write must not mutate registry");
         assert!(!unsaved_changes, "failed write must not set unsaved flag");
+        assert_eq!(state.mesh_store.known_path(2), None);
+    }
+
+    #[test]
+    fn test_perform_save_as_with_path_refuses_to_overwrite_a_file() {
+        let mut state = CreaturesEditorState::new();
+        let mut creatures = vec![make_creature(1, "Goblin")];
+        let mut unsaved_changes = false;
+        let root = tempfile::tempdir().expect("tempdir");
+        let existing = root.path().join("assets/creatures/goblin_elite.ron");
+        std::fs::create_dir_all(root.path().join("assets/creatures")).expect("dirs");
+        std::fs::write(&existing, "hand written").expect("existing file");
+        state.edit_buffer = creatures[0].clone();
+
+        let result = state.perform_save_as_with_path(
+            &mut creatures,
+            "assets/creatures/goblin_elite.ron",
+            &Some(root.path().to_path_buf()),
+            &mut unsaved_changes,
+        );
+
+        assert!(matches!(
+            result,
+            Err(CreatureEditorError::SavePathExists(_))
+        ));
+        assert_eq!(
+            std::fs::read_to_string(existing).expect("read"),
+            "hand written"
+        );
+        assert_eq!(creatures.len(), 1);
     }
 
     #[test]
@@ -3577,7 +3498,6 @@ mod tests {
         assert_eq!(state.selected_creature, Some(0));
         assert_eq!(state.mode, CreaturesEditorMode::Edit);
         assert_eq!(state.edit_buffer.name, "Goblin");
-        assert!(state.preview_dirty);
     }
 
     /// After opening via `open_for_editing()`, mutating `edit_buffer`, and
@@ -3742,7 +3662,6 @@ mod tests {
         assert_eq!(state.mode, CreaturesEditorMode::Edit);
         assert_eq!(state.selected_creature, Some(0));
         assert_eq!(state.edit_buffer.name, "Goblin");
-        assert!(state.preview_dirty);
     }
 
     /// The Duplicate action from the preview panel must append one new creature
@@ -3832,53 +3751,13 @@ mod tests {
         state.edit_buffer.meshes = vec![make_mesh("body")];
         state.edit_buffer.mesh_transforms = vec![MeshTransform::identity()];
         state.validation_dirty = false;
-        state.preview_dirty = false;
 
         state.edit_buffer.meshes[0].color = [0.25, 0.5, 0.75, 1.0];
-        state.preview_dirty = true;
         state.validation_dirty = true;
 
         assert!(
             state.validation_dirty,
             "mutating edit_buffer.meshes[0] must set validation_dirty"
-        );
-        assert!(
-            state.preview_dirty,
-            "mutating edit_buffer.meshes[0] must set preview_dirty"
-        );
-    }
-
-    #[test]
-    fn test_open_for_editing_small_creature_reenables_live_preview() {
-        let mut state = CreaturesEditorState::new();
-        state.live_preview_enabled = false;
-        let mut creature = make_creature(1, "Small Preview");
-        creature.meshes = vec![make_mesh("body")];
-        creature.mesh_transforms = vec![MeshTransform::identity()];
-
-        state.open_for_editing(&[creature], 0, "assets/creatures/small_preview.ron");
-
-        assert!(
-            state.live_preview_enabled,
-            "small creatures should restore the default live preview setting"
-        );
-    }
-
-    #[test]
-    fn test_open_for_editing_dense_creature_disables_live_preview() {
-        let mut state = CreaturesEditorState::new();
-        let mut creature = make_creature(1, "Dense Preview");
-        let mut mesh = make_mesh("dense_body");
-        mesh.vertices = (0..150_003).map(|i| [i as f32, 0.0, 0.0]).collect();
-        mesh.indices = (0..150_003_u32).collect();
-        creature.meshes = vec![mesh];
-        creature.mesh_transforms = vec![MeshTransform::identity()];
-
-        state.open_for_editing(&[creature], 0, "assets/creatures/dense_preview.ron");
-
-        assert!(
-            !state.live_preview_enabled,
-            "creatures above 50,000 triangles should auto-disable live preview"
         );
     }
 
@@ -4044,19 +3923,6 @@ mod tests {
             state.edit_buffer.meshes[0].name, None,
             "empty name string must be stored as None"
         );
-    }
-
-    /// Changing a mesh colour must set `preview_dirty` so the renderer syncs
-    /// on the next frame.
-    #[test]
-    fn test_mesh_color_edit_sets_preview_dirty() {
-        let mut state = CreaturesEditorState::default();
-        state.edit_buffer.meshes.push(make_mesh("body"));
-        state.preview_dirty = false;
-        // Simulate color change side-effect
-        state.edit_buffer.meshes[0].color = [1.0, 0.0, 0.0, 1.0];
-        state.preview_dirty = true;
-        assert!(state.preview_dirty, "color edit must set preview_dirty");
     }
 
     /// Editing a mesh texture path must set `unsaved_changes` and store the

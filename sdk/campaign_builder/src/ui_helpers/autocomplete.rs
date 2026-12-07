@@ -217,6 +217,7 @@ pub struct DispatchActionState<'a> {
 ///     buffer_tag: "item",
 ///     label: "Item:",
 ///     placeholder: "Start typing...",
+///     max_width: None,
 /// };
 /// assert_eq!(cfg.buffer_tag, "item");
 /// ```
@@ -229,6 +230,13 @@ pub struct AutocompleteSelectorConfig<'a> {
     pub label: &'a str,
     /// Placeholder text shown when the field is empty.
     pub placeholder: &'a str,
+    /// Optional maximum width cap for the text input in logical pixels.
+    ///
+    /// When `None` (default) the input expands to fill all available space.
+    /// Set to `Some(pixels)` to prevent the widget from growing beyond that width,
+    /// which is useful when placing the selector inside a `Grid` column where
+    /// `available_width()` would otherwise return the full window width.
+    pub max_width: Option<f32>,
 }
 
 /// Configuration bundle for [`autocomplete_list_selector_generic`].
@@ -440,7 +448,10 @@ pub fn autocomplete_entity_selector_generic(
         } else {
             0.0
         };
-        let width = (ui.available_width() - button_reserve).max(120.0);
+        let max_w = cfg.max_width.unwrap_or(f32::INFINITY);
+        let width = (ui.available_width() - button_reserve)
+            .max(120.0)
+            .min(max_w);
 
         let mut autocomplete = AutoCompleteTextEdit::new(&mut text_buffer, &candidates)
             .highlight_matches(true)
@@ -536,6 +547,7 @@ pub fn autocomplete_item_selector(
         buffer_tag: "item",
         label,
         placeholder: "Start typing item name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -610,6 +622,7 @@ pub fn autocomplete_quest_selector(
         buffer_tag: "quest",
         label,
         placeholder: "Start typing quest name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -663,6 +676,7 @@ pub fn autocomplete_monster_selector(
         buffer_tag: "monster",
         label,
         placeholder: "Start typing monster name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -845,6 +859,7 @@ pub fn autocomplete_condition_selector(
         buffer_tag: "condition",
         label,
         placeholder: "Start typing condition name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -909,6 +924,7 @@ pub fn autocomplete_map_selector(
         buffer_tag: "map",
         label,
         placeholder: "Start typing map name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -985,6 +1001,7 @@ pub fn autocomplete_npc_selector(
         buffer_tag: "npc",
         label,
         placeholder: "Start typing NPC name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -1042,6 +1059,7 @@ pub fn autocomplete_character_selector(
         buffer_tag: "character",
         label,
         placeholder: "Start typing character name or ID...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -1554,6 +1572,7 @@ pub fn autocomplete_race_selector(
         buffer_tag: "race",
         label,
         placeholder: "Start typing race name...",
+        max_width: Some(300.0),
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -1599,6 +1618,7 @@ pub fn autocomplete_class_selector(
         buffer_tag: "class",
         label,
         placeholder: "Start typing class name...",
+        max_width: Some(300.0),
     };
     let changed = autocomplete_entity_selector_generic(
         ui,
@@ -3198,6 +3218,7 @@ pub fn autocomplete_spell_selector(
         buffer_tag: "spell",
         label,
         placeholder: "Start typing spell name...",
+        max_width: None,
     };
     let changed = autocomplete_entity_selector_generic(
         ui,

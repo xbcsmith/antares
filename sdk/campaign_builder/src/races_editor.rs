@@ -1156,10 +1156,19 @@ impl RacesEditorState {
                         match self.save_race() {
                             Ok(_) => {
                                 *ctx.unsaved_changes = true;
-                                self.mode = RacesEditorMode::List;
+                                if let Some(dir) = ctx.campaign_dir {
+                                    let path = dir.join(ctx.data_file);
+                                    if let Err(e) = self.save_to_file(&path) {
+                                        *ctx.status_message =
+                                            format!("Failed to save races: {e}");
+                                    }
+                                }
                             }
                             Err(e) => {
-                                ui.label(egui::RichText::new(e.to_string()).color(egui::Color32::RED));
+                                ui.label(
+                                    egui::RichText::new(e.to_string())
+                                        .color(egui::Color32::RED),
+                                );
                             }
                         }
                     }

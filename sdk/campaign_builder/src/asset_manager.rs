@@ -142,6 +142,10 @@ pub enum AssetReference {
     Character { id: String, name: String },
     /// Referenced by an NPC
     Npc { id: String, name: String },
+    /// Mentioned by a campaign RON file, such as a mesh definition
+    File { path: String },
+    /// Loaded by the game from a fixed directory
+    Engine,
 }
 
 impl AssetReference {
@@ -156,6 +160,8 @@ impl AssetReference {
             AssetReference::Dialogue { id, name } => format!("Dialogue #{}: {}", id, name),
             AssetReference::Character { id, name } => format!("Character {}: {}", id, name),
             AssetReference::Npc { id, name } => format!("NPC {}: {}", id, name),
+            AssetReference::File { path } => format!("File {}", path),
+            AssetReference::Engine => "Loaded by the game".to_string(),
         }
     }
 
@@ -170,6 +176,8 @@ impl AssetReference {
             AssetReference::Dialogue { .. } => "Dialogue",
             AssetReference::Character { .. } => "Character",
             AssetReference::Npc { .. } => "NPC",
+            AssetReference::File { .. } => "File",
+            AssetReference::Engine => "Engine",
         }
     }
 }
@@ -658,6 +666,74 @@ pub struct AssetManager {
     total_size: u64,
     /// Tracked data files and their load status
     data_files: Vec<DataFileInfo>,
+    /// Why campaign files could not be searched for references. While set, no
+    /// asset is offered for cleanup.
+    reference_scan_error: Option<String>,
+}
+
+/// Campaign directories whose files the game loads by fixed path, so no data
+/// file needs to mention them.
+const ENGINE_ASSET_DIRS: [&str; 5] = [
+    "assets/shaders",
+    "assets/sprites/placeholders",
+    "assets/textures/grass",
+    "assets/textures/terrain",
+    "assets/textures/trees",
+];
+
+/// Result of [`AssetManager::delete_unreferenced`].
+///
+/// # Examples
+///
+/// ```
+/// use campaign_builder::asset_manager::CleanupOutcome;
+///
+/// let outcome = CleanupOutcome::default();
+/// assert!(outcome.summary("0 B").contains("deleted 0 files"));
+/// ```
+#[derive(Debug, Default)]
+pub struct CleanupOutcome {
+    /// Files that were removed.
+    pub deleted: Vec<PathBuf>,
+    /// Files kept because campaign data refers to them after all.
+    pub kept: Vec<PathBuf>,
+    /// Files that could not be removed, with the reason.
+    pub failed: Vec<(PathBuf, String)>,
+}
+
+impl CleanupOutcome {
+    /// One-line report for the status bar. `selected_size` describes the size
+    /// of the selection and is shown only when everything was deleted.
+    pub fn summary(&self, selected_size: &str) -> String {
+        if self.kept.is_empty() && self.failed.is_empty() {
+            return format!(
+                "✅ Successfully deleted {} files ({selected_size})",
+                self.deleted.len()
+            );
+        }
+        let mut text = format!("⚠️ Deleted {} files", self.deleted.len());
+        if !self.kept.is_empty() {
+            let names: Vec<String> = self.kept.iter().map(|p| p.display().to_string()).collect();
+            text.push_str(&format!(
+                ", kept {} still in use: {}",
+                names.len(),
+                names.join(", ")
+            ));
+        }
+        if !self.failed.is_empty() {
+            let reasons: Vec<String> = self
+                .failed
+                .iter()
+                .map(|(path, reason)| format!("{}: {reason}", path.display()))
+                .collect();
+            text.push_str(&format!(
+                ", {} failed: {}",
+                reasons.len(),
+                reasons.join(", ")
+            ));
+        }
+        text
+    }
 }
 
 /// Configuration for [`AssetManager::init_data_files`].
@@ -760,6 +836,7 @@ impl AssetManager {
             assets: HashMap::new(),
             total_size: 0,
             data_files: Vec::new(),
+            reference_scan_error: None,
         }
     }
 
@@ -1251,6 +1328,110 @@ impl AssetManager {
 
         // Scan NPCs for asset references (e.g., portrait images)
         self.scan_npcs_references(refs.npcs);
+
+        // Mesh definitions and other files not covered above. A failure is
+        // remembered in `reference_scan_error`, which disables cleanup.
+        self.reference_scan_error = self
+            .mark_file_references()
+            .err()
+            .map(|error| error.to_string());
+    }
+
+    /// Marks every asset mentioned by a campaign RON file, or loaded by the game
+    /// from a fixed directory, as referenced.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the campaign files cannot all be read.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use campaign_builder::asset_manager::AssetManager;
+    /// use std::path::PathBuf;
+    ///
+    /// let mut manager = AssetManager::new(PathBuf::from("my_campaign"));
+    /// manager.scan_directory()?;
+    /// manager.mark_file_references()?;
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn mark_file_references(&mut self) -> Result<(), std::io::Error> {
+        let references = crate::asset_refs::find_asset_references(&self.campaign_dir)?;
+        for asset in self.assets.values_mut() {
+            if ENGINE_ASSET_DIRS
+                .iter()
+                .any(|dir| asset.path.starts_with(dir))
+            {
+                asset.is_referenced = true;
+                if !asset.references.contains(&AssetReference::Engine) {
+                    asset.references.push(AssetReference::Engine);
+                }
+            }
+        }
+        for (asset_path, files) in references {
+            let Some(asset) = self.assets.get_mut(Path::new(&asset_path)) else {
+                continue;
+            };
+            asset.is_referenced = true;
+            for file in files {
+                let reference = AssetReference::File {
+                    path: file.display().to_string(),
+                };
+                if !asset.references.contains(&reference) {
+                    asset.references.push(reference);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Why the last reference scan could not read every campaign file.
+    pub fn reference_scan_error(&self) -> Option<&str> {
+        self.reference_scan_error.as_deref()
+    }
+
+    /// Deletes those of `paths` that no campaign data refers to, after reading
+    /// the campaign files again.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error, deleting nothing, when the campaign files cannot all
+    /// be read. Failures to remove single files are listed in the outcome.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use campaign_builder::asset_manager::AssetManager;
+    /// use std::path::PathBuf;
+    ///
+    /// let mut manager = AssetManager::new(PathBuf::from("my_campaign"));
+    /// manager.scan_directory()?;
+    /// let outcome = manager.delete_unreferenced(&[PathBuf::from("assets/unused.png")])?;
+    /// assert!(outcome.kept.is_empty());
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn delete_unreferenced(
+        &mut self,
+        paths: &[PathBuf],
+    ) -> Result<CleanupOutcome, std::io::Error> {
+        self.mark_file_references()?;
+        self.reference_scan_error = None;
+        let mut outcome = CleanupOutcome::default();
+        for path in paths {
+            if self
+                .assets
+                .get(path)
+                .is_some_and(|asset| asset.is_referenced)
+            {
+                outcome.kept.push(path.clone());
+                continue;
+            }
+            match self.remove_asset(path) {
+                Ok(()) => outcome.deleted.push(path.clone()),
+                Err(error) => outcome.failed.push((path.clone(), error.to_string())),
+            }
+        }
+        Ok(outcome)
     }
 
     /// Scans items for asset references
@@ -1556,6 +1737,9 @@ impl AssetManager {
     /// assert_eq!(candidates.len(), 0);
     /// ```
     pub fn get_cleanup_candidates(&self) -> Vec<&PathBuf> {
+        if self.reference_scan_error.is_some() {
+            return Vec::new();
+        }
         self.unreferenced_assets()
             .iter()
             .filter(|asset| {
@@ -1580,6 +1764,9 @@ impl AssetManager {
     ///
     /// Returns error if file deletion fails
     pub fn cleanup_unused(&mut self, dry_run: bool) -> Result<Vec<PathBuf>, std::io::Error> {
+        if !dry_run {
+            self.mark_file_references()?;
+        }
         // Collect paths to owned PathBufs to avoid borrow issues
         let candidates: Vec<PathBuf> = self
             .get_cleanup_candidates()
@@ -3539,5 +3726,115 @@ mod tests {
             .references
             .iter()
             .any(|r| matches!(r, AssetReference::Character { id, .. } if id == "fighter2")));
+    }
+
+    /// A campaign whose only references to its assets are in mesh definitions.
+    fn mesh_asset_campaign() -> (tempfile::TempDir, AssetManager) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("assets/items")).unwrap();
+        for name in ["skin.png", "model.glb", "unused.png"] {
+            std::fs::write(root.join("assets/items").join(name), b"x").unwrap();
+        }
+        std::fs::write(
+            root.join("assets/items/sword.ron"),
+            r#"(texture_path: Some("assets/items/skin.png"), glb_path: Some("assets/items/model.glb"))"#,
+        )
+        .unwrap();
+        let mut manager = AssetManager::new(root.to_path_buf());
+        manager.scan_directory().unwrap();
+        (dir, manager)
+    }
+
+    fn empty_refs() -> CampaignRefs<'static> {
+        CampaignRefs {
+            items: &[],
+            quests: &[],
+            dialogues: &[],
+            maps: &[],
+            classes: &[],
+            characters: &[],
+            npcs: &[],
+        }
+    }
+
+    #[test]
+    fn test_scan_references_counts_mesh_definition_textures_and_models() {
+        let (_dir, mut manager) = mesh_asset_campaign();
+
+        manager.scan_references(&empty_refs());
+
+        assert_eq!(
+            manager.get_cleanup_candidates(),
+            vec![&PathBuf::from("assets/items/unused.png")]
+        );
+        assert_eq!(
+            manager.get_asset_references(Path::new("assets/items/skin.png")),
+            vec![AssetReference::File {
+                path: PathBuf::from("assets/items/sword.ron")
+                    .display()
+                    .to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn test_delete_unreferenced_keeps_asset_referenced_since_last_scan() {
+        let (dir, mut manager) = mesh_asset_campaign();
+        manager.scan_references(&empty_refs());
+        let unused = PathBuf::from("assets/items/unused.png");
+        std::fs::write(
+            dir.path().join("assets/items/shield.ron"),
+            r#"(texture_path: Some("assets/items/unused.png"))"#,
+        )
+        .unwrap();
+
+        let outcome = manager
+            .delete_unreferenced(std::slice::from_ref(&unused))
+            .unwrap();
+
+        assert_eq!(outcome.kept, vec![unused.clone()]);
+        assert!(outcome.deleted.is_empty());
+        assert!(dir.path().join(unused).exists());
+    }
+
+    #[test]
+    fn test_delete_unreferenced_removes_unused_asset() {
+        let (dir, mut manager) = mesh_asset_campaign();
+        manager.scan_references(&empty_refs());
+        let unused = PathBuf::from("assets/items/unused.png");
+
+        let outcome = manager
+            .delete_unreferenced(std::slice::from_ref(&unused))
+            .unwrap();
+
+        assert_eq!(outcome.deleted, vec![unused.clone()]);
+        assert!(!dir.path().join(unused).exists());
+    }
+
+    #[test]
+    fn test_scan_references_protects_assets_the_game_loads_by_path() {
+        let (dir, mut manager) = mesh_asset_campaign();
+        std::fs::create_dir_all(dir.path().join("assets/shaders")).unwrap();
+        std::fs::write(dir.path().join("assets/shaders/grass.wgsl"), b"x").unwrap();
+        manager.scan_directory().unwrap();
+
+        manager.scan_references(&empty_refs());
+
+        assert_eq!(
+            manager.get_asset_references(Path::new("assets/shaders/grass.wgsl")),
+            vec![AssetReference::Engine]
+        );
+    }
+
+    #[test]
+    fn test_failed_reference_scan_offers_no_cleanup_candidates() {
+        let (dir, mut manager) = mesh_asset_campaign();
+        drop(dir);
+
+        manager.scan_references(&empty_refs());
+
+        assert!(manager.reference_scan_error().is_some());
+        assert!(manager.get_cleanup_candidates().is_empty());
     }
 }

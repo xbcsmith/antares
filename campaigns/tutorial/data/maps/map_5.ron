@@ -6037,7 +6037,7 @@
         ): Sign(
             name: "Inn Sign",
             description: "A welcoming sign for the Cozy Inn offering rest and lodging.",
-            text: "Welcome to the Cozy Inn! Rest and manage your party here.",
+            text: "Cozy Inn",
             time_condition: None,
             facing: None,
         ),
@@ -6065,7 +6065,7 @@
         ): Sign(
             name: "Temple Sign",
             description: "A notice describing the Temple of Healing and the services it provides.",
-            text: "Temple of Healing - The priests can restore your health.",
+            text: "Temple of Healing",
             time_condition: None,
             facing: None,
         ),
@@ -6093,7 +6093,7 @@
         ): Sign(
             name: "General Store Sign",
             description: "A sign advertising the general store where adventurers can buy and sell goods.",
-            text: "General Store - Buy and sell items for your adventures.",
+            text: "General Store",
             time_condition: None,
             facing: None,
         ),
@@ -6121,7 +6121,7 @@
         ): Sign(
             name: "Forest Direction Sign",
             description: "A directional sign pointing to the nearby forest.",
-            text: "To the Forrest",
+            text: "To the Forest",
             time_condition: None,
             facing: None,
         ),
@@ -6129,8 +6129,8 @@
             x: 19,
             y: 7,
         ): Teleport(
-            name: "Portal to Dark Forrest",
-            description: "A portal that transports the party to Dark Forrest (map 4) at (10,19).",
+            name: "Portal to Dark Forest",
+            description: "A portal that transports the party to Dark Forest (map 4) at (10,19).",
             destination: (
                 x: 11,
                 y: 19,
