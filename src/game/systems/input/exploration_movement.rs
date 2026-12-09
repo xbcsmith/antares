@@ -611,7 +611,7 @@ mod tests {
         use crate::domain::types::Position;
         use crate::domain::world::terrain::{
             builtin_terrain_db, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
-            TERRAIN_WATER,
+            DEFAULT_TERRAIN_UV_SCALE, TERRAIN_WATER,
         };
         use crate::domain::world::Map;
 
@@ -629,6 +629,8 @@ mod tests {
                 blocked: true,
                 height: 0.0,
                 color: [0.3, 0.1, 0.8],
+                normal_texture_path: None,
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
             })
             .unwrap();
 

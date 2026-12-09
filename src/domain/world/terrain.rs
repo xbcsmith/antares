@@ -24,6 +24,7 @@
 //! use antares::domain::types::{TerrainId, TERRAIN_ID_MIN};
 //! use antares::domain::world::terrain::{
 //!     TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+//!     DEFAULT_TERRAIN_UV_SCALE,
 //! };
 //!
 //! let mut db = TerrainDatabase::new();
@@ -37,6 +38,8 @@
 //!     blocked: false,
 //!     height: 0.0,
 //!     color: [0.6, 0.5, 0.4],
+//!     normal_texture_path: None,
+//!     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
 //! })
 //! .unwrap();
 //!
@@ -49,6 +52,16 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::domain::types::{TerrainId, TERRAIN_ID_MIN};
+
+// ===== Defaults =====
+
+/// Default world-space UV tiling multiplier for terrain textures.
+pub const DEFAULT_TERRAIN_UV_SCALE: f32 = 1.0;
+
+/// Serde default helper returning [`DEFAULT_TERRAIN_UV_SCALE`].
+fn default_terrain_uv_scale() -> f32 {
+    DEFAULT_TERRAIN_UV_SCALE
+}
 
 // ===== Errors =====
 
@@ -186,12 +199,14 @@ impl TerrainVegetation {
 /// A reusable terrain template loaded from `data/terrain.ron`.
 ///
 /// Each definition describes one terrain type: its visual properties
-/// (`texture_path`, `roughness`, `color`), its rendering shape
-/// (`mesh_style`), the vegetation it spawns (`vegetation`), and whether
-/// tiles of this type block party movement by default (`blocked`).
+/// (`texture_path`, `normal_texture_path`, `uv_scale`, `roughness`, `color`),
+/// its rendering shape (`mesh_style`), the vegetation it spawns
+/// (`vegetation`), and whether tiles of this type block party movement by
+/// default (`blocked`).
 ///
-/// The `mesh_style`, `vegetation`, `blocked`, and `height` fields are all
-/// optional in RON (they default to `Flat`, `None`, `false`, and `0.0`
+/// The `mesh_style`, `vegetation`, `blocked`, `height`, `normal_texture_path`,
+/// and `uv_scale` fields are all optional in RON (they default to `Flat`,
+/// `None`, `false`, `0.0`, `None`, and [`DEFAULT_TERRAIN_UV_SCALE`]
 /// respectively), so a minimal entry needs only `id`, `name`,
 /// `texture_path`, `roughness`, and `color`.
 ///
@@ -200,7 +215,7 @@ impl TerrainVegetation {
 /// ```
 /// use antares::domain::types::TERRAIN_ID_MIN;
 /// use antares::domain::world::terrain::{
-///     TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+///     TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
 /// };
 ///
 /// let ground = TerrainDefinition {
@@ -213,6 +228,8 @@ impl TerrainVegetation {
 ///     blocked: false,
 ///     height: 0.0,
 ///     color: [0.6, 0.5, 0.4],
+///     normal_texture_path: None,
+///     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
 /// };
 /// assert_eq!(ground.name, "Ground");
 /// assert!(!ground.blocked);
@@ -244,6 +261,12 @@ pub struct TerrainDefinition {
     pub height: f32,
     /// Automap RGB color used when rendering the tile on the mini-map.
     pub color: [f32; 3],
+    /// Optional relative path to a tangent-space normal map texture, prefixed with `assets/`.
+    #[serde(default)]
+    pub normal_texture_path: Option<String>,
+    /// World-space UV tiling multiplier applied when sampling this terrain's textures.
+    #[serde(default = "default_terrain_uv_scale")]
+    pub uv_scale: f32,
 }
 
 // ===== TerrainDatabase =====
@@ -262,6 +285,7 @@ pub struct TerrainDefinition {
 /// use antares::domain::types::TERRAIN_ID_MIN;
 /// use antares::domain::world::terrain::{
 ///     TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+///     DEFAULT_TERRAIN_UV_SCALE,
 /// };
 ///
 /// let mut db = TerrainDatabase::new();
@@ -275,6 +299,8 @@ pub struct TerrainDefinition {
 ///     blocked: false,
 ///     height: 0.0,
 ///     color: [0.6, 0.5, 0.4],
+///     normal_texture_path: None,
+///     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
 /// })
 /// .unwrap();
 ///
@@ -346,6 +372,7 @@ impl TerrainDatabase {
     /// use antares::domain::types::TERRAIN_ID_MIN;
     /// use antares::domain::world::terrain::{
     ///     TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+    ///     DEFAULT_TERRAIN_UV_SCALE,
     /// };
     ///
     /// let mut db = TerrainDatabase::new();
@@ -359,6 +386,8 @@ impl TerrainDatabase {
     ///     blocked: false,
     ///     height: 0.0,
     ///     color: [0.6, 0.5, 0.4],
+    ///     normal_texture_path: None,
+    ///     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
     /// };
     /// assert!(db.add(def).is_ok());
     /// ```
@@ -398,6 +427,7 @@ impl TerrainDatabase {
     /// use antares::domain::types::TERRAIN_ID_MIN;
     /// use antares::domain::world::terrain::{
     ///     TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+    ///     DEFAULT_TERRAIN_UV_SCALE,
     /// };
     ///
     /// let mut db = TerrainDatabase::new();
@@ -411,6 +441,8 @@ impl TerrainDatabase {
     ///     blocked: false,
     ///     height: 0.0,
     ///     color: [0.6, 0.5, 0.4],
+    ///     normal_texture_path: None,
+    ///     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
     /// }).unwrap();
     /// assert_eq!(db.get_by_name("Ground").unwrap().id, TERRAIN_ID_MIN);
     /// ```
@@ -489,7 +521,7 @@ impl TerrainDatabase {
     /// ```
     /// use antares::domain::world::terrain::{
     ///     TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
-    ///     builtin_terrain_db, TERRAIN_GRASS,
+    ///     builtin_terrain_db, DEFAULT_TERRAIN_UV_SCALE, TERRAIN_GRASS,
     /// };
     ///
     /// let mut base = builtin_terrain_db();
@@ -504,6 +536,8 @@ impl TerrainDatabase {
     ///     blocked: false,
     ///     height: 0.0,
     ///     color: [0.1, 0.7, 0.1],
+    ///     normal_texture_path: None,
+    ///     uv_scale: DEFAULT_TERRAIN_UV_SCALE,
     /// }).unwrap();
     ///
     /// base.merge(campaign);
@@ -635,6 +669,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.6_f32, 0.5, 0.4],
+            normal_texture_path: Some("assets/textures/terrain/ground_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_GRASS,
@@ -646,6 +682,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.3_f32, 0.6, 0.2],
+            normal_texture_path: Some("assets/textures/terrain/grass_n.png".to_string()),
+            uv_scale: 0.75,
         },
         TerrainDefinition {
             id: TERRAIN_WATER,
@@ -657,6 +695,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: true,
             height: 0.0,
             color: [0.1_f32, 0.3, 0.8],
+            normal_texture_path: Some("assets/textures/terrain/water_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_LAVA,
@@ -668,6 +708,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.8_f32, 0.3, 0.2],
+            normal_texture_path: Some("assets/textures/terrain/lava_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_SWAMP,
@@ -679,6 +721,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.35_f32, 0.3, 0.2],
+            normal_texture_path: Some("assets/textures/terrain/swamp_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_STONE,
@@ -690,6 +734,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.5_f32, 0.5, 0.5],
+            normal_texture_path: Some("assets/textures/terrain/stone_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_DIRT,
@@ -701,6 +747,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.55_f32, 0.4, 0.25],
+            normal_texture_path: Some("assets/textures/terrain/dirt_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
         TerrainDefinition {
             id: TERRAIN_FOREST,
@@ -712,6 +760,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 2.2,
             color: [0.1_f32, 0.4, 0.1],
+            normal_texture_path: Some("assets/textures/terrain/forest_floor_n.png".to_string()),
+            uv_scale: 0.75,
         },
         TerrainDefinition {
             id: TERRAIN_MOUNTAIN,
@@ -723,6 +773,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: true,
             height: 3.0,
             color: [0.4_f32, 0.4, 0.4],
+            normal_texture_path: Some("assets/textures/terrain/mountain_n.png".to_string()),
+            uv_scale: 0.5,
         },
         TerrainDefinition {
             id: TERRAIN_SAND,
@@ -734,6 +786,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.9_f32, 0.85, 0.6],
+            normal_texture_path: Some("assets/textures/terrain/sand_n.png".to_string()),
+            uv_scale: 0.75,
         },
         TerrainDefinition {
             id: TERRAIN_SNOW,
@@ -745,6 +799,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.95_f32, 0.95, 1.0],
+            normal_texture_path: Some("assets/textures/terrain/snow_n.png".to_string()),
+            uv_scale: 0.75,
         },
         TerrainDefinition {
             id: TERRAIN_ICE,
@@ -756,6 +812,8 @@ pub fn builtin_terrain_definitions() -> Vec<TerrainDefinition> {
             blocked: false,
             height: 0.0,
             color: [0.8_f32, 0.9, 1.0],
+            normal_texture_path: Some("assets/textures/terrain/ice_n.png".to_string()),
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         },
     ]
 }
@@ -777,6 +835,8 @@ mod tests {
             blocked: false,
             height: 0.0,
             color: [0.6, 0.5, 0.4],
+            normal_texture_path: None,
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         }
     }
 
@@ -838,12 +898,34 @@ mod tests {
             blocked: false,
             height: 0.1,
             color: [0.1, 0.4, 0.1],
+            normal_texture_path: Some("assets/textures/terrain/forest_normal.png".to_string()),
+            uv_scale: 0.75,
         };
 
         let ron = ron::to_string(&definition).unwrap();
         let roundtrip: TerrainDefinition = ron::from_str(&ron).unwrap();
 
         assert_eq!(roundtrip, definition);
+    }
+
+    #[test]
+    fn test_terrain_definition_ron_backward_compat_defaults_normal_and_uv_scale() {
+        let legacy_ron = r#"(
+            id: 13001,
+            name: "Grass",
+            texture_path: "assets/textures/terrain/grass.png",
+            roughness: 0.9,
+            mesh_style: Flat,
+            vegetation: GrassCover,
+            blocked: false,
+            height: 0.0,
+            color: (0.3, 0.6, 0.2),
+        )"#;
+
+        let parsed: TerrainDefinition = ron::from_str(legacy_ron).unwrap();
+
+        assert_eq!(parsed.normal_texture_path, None);
+        assert!((parsed.uv_scale - DEFAULT_TERRAIN_UV_SCALE).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -886,6 +968,8 @@ mod tests {
         assert_eq!(def.vegetation, TerrainVegetation::None);
         assert!(!def.blocked);
         assert_eq!(def.height, 0.0);
+        assert_eq!(def.normal_texture_path, None);
+        assert!((def.uv_scale - DEFAULT_TERRAIN_UV_SCALE).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -984,6 +1068,30 @@ mod tests {
     }
 
     #[test]
+    fn test_builtin_terrain_definitions_have_normal_texture_paths() {
+        let defs = builtin_terrain_definitions();
+        assert_eq!(defs.len(), 12);
+        for def in defs {
+            let normal_path = def.normal_texture_path.as_deref().unwrap_or_else(|| {
+                panic!(
+                    "built-in terrain {} ({}) must define normal_texture_path",
+                    def.name, def.id
+                )
+            });
+            assert!(
+                normal_path.starts_with("assets/textures/terrain/"),
+                "built-in terrain {} normal path {normal_path} must start with assets/textures/terrain/",
+                def.name
+            );
+            assert!(
+                normal_path.ends_with("_n.png"),
+                "built-in terrain {} normal path {normal_path} must end with _n.png",
+                def.name
+            );
+        }
+    }
+
+    #[test]
     fn test_builtin_terrain_db_water_and_mountain_are_blocked() {
         let db = builtin_terrain_db();
         assert!(db.get_by_id(TERRAIN_WATER).unwrap().blocked);
@@ -1071,6 +1179,8 @@ mod tests {
                 blocked: false,
                 height: 0.0,
                 color: [0.1, 0.8, 0.1],
+                normal_texture_path: None,
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
             })
             .unwrap();
         campaign
@@ -1084,6 +1194,8 @@ mod tests {
                 blocked: false,
                 height: 0.0,
                 color: [0.2, 0.2, 0.2],
+                normal_texture_path: None,
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
             })
             .unwrap();
 

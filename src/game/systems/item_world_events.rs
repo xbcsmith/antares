@@ -37,6 +37,7 @@ use crate::game::components::dropped_item::DroppedItem;
 use crate::game::resources::{DroppedItemRegistry, GlbHandleCache, GlobalState};
 use crate::game::systems::creature_spawning::spawn_creature;
 use crate::game::systems::map::{MapEntity, TileCoord};
+use crate::game::systems::terrain_height::TerrainHeightField;
 use bevy::prelude::*;
 
 // Re-export Bevy message types under their canonical project names.
@@ -375,6 +376,7 @@ pub fn spawn_dropped_item_system(
     global_state: Option<Res<GlobalState>>,
     asset_server: Res<AssetServer>,
     glb_cache: Option<Res<GlbHandleCache>>,
+    height_field: Option<Res<TerrainHeightField>>,
 ) {
     let Some(content) = content else {
         // Content not loaded yet; events will be lost this frame.
@@ -470,12 +472,11 @@ pub fn spawn_dropped_item_system(
 
         let item_spawn_y = dropped_item_spawn_y(&creature_def, has_vegetation);
 
-        // World-space position: tile centre at the dynamically computed height.
-        let world_pos = Vec3::new(
-            ev.tile_x as f32 + TILE_CENTER_OFFSET,
-            item_spawn_y,
-            ev.tile_y as f32 + TILE_CENTER_OFFSET,
-        );
+        // Sample terrain elevation at tile centre and lift the item above it.
+        let wx = ev.tile_x as f32 + TILE_CENTER_OFFSET;
+        let wz = ev.tile_y as f32 + TILE_CENTER_OFFSET;
+        let ground_y = height_field.as_deref().map_or(0.0, |hf| hf.sample(wx, wz));
+        let world_pos = Vec3::new(wx, ground_y + item_spawn_y, wz);
 
         // Spawn the mesh hierarchy via the shared creature spawning path.
         // `spawn_creature` returns the parent entity; we then patch it with
@@ -920,6 +921,12 @@ mod tests {
         db.item_meshes =
             ItemMeshDatabase::load_from_registry(&dir.path().join("registry.ron"), dir.path())
                 .expect("load item meshes");
+        // Eagerly resolve the lazy entry before `dir` is dropped at the end of this helper.
+        assert!(db
+            .item_meshes
+            .as_creature_database()
+            .get_creature(9001)
+            .is_some());
         db.items
             .add_item(Item {
                 id: item_id,

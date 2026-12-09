@@ -9,6 +9,7 @@
 //! - `dialogue` - Dialogue system components
 //! - `inventory` - Inventory ECS identity components
 //! - `menu` - Menu system components
+//! - `terrain` - Subdivided terrain and water chunk components
 
 pub mod billboard;
 pub mod combat;
@@ -21,6 +22,7 @@ pub mod menu;
 pub mod performance;
 pub mod sky;
 pub mod sprite;
+pub mod terrain;
 
 // Re-export commonly used types
 pub use billboard::Billboard;
@@ -44,3 +46,4 @@ pub use performance::{
 };
 pub use sky::{CloudLayerMarker, StarFieldMarker, SunMarker};
 pub use sprite::{ActorSprite, ActorType, AnimatedSprite, TileSprite};
+pub use terrain::{TerrainChunk, WaterChunk};

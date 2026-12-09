@@ -149,9 +149,8 @@ campaigns/my_campaign/
 │       ├── dungeon_01.ron
 │       └── ...
 ├── assets/ (optional)
-│   ├── meshes/landscape/ # Imported tree/brush/rock mesh RON files
-│   ├── textures/trees/   # Shared tree/foliage texture set
-│   ├── textures/landscape/ # Importer-copied landscape textures
+│   ├── meshes/landscape/ # Landscape .glb models and thin .ron wrapper files
+│   ├── textures/landscape/ # Optional textures for non-GLB landscape props
 │   ├── music/
 │   └── images/
 └── docs/ (optional)
@@ -209,28 +208,50 @@ torches, and inspectable objects.
 The recommended workflow is:
 
 1. Open the Campaign Builder and load your campaign.
-2. Use the **Importer** tab and choose export target **Landscape** for an `.obj`
-   or `.glb` model.
-3. Export creates or updates the landscape mesh RON under
-   `assets/meshes/landscape/` or `assets/meshes/landscape/<category>/`, copies
-   textures under `assets/textures/landscape/<asset_slug>/`, upserts
-   `data/landscape_mesh_registry.ron`, and upserts `data/landscape.ron` or the
-   campaign's configured landscape file.
-4. Use the **Landscape** tab to browse definitions grouped by category and check
-   mesh/texture validation status.
+2. Use the **Importer** tab and choose export target **Landscape** (Raw GLB export
+   is recommended for `.glb` models).
+3. Export copies the `.glb` asset and writes a thin `.ron` wrapper (`meshes: []`,
+   `glb_path: Some(...)`) under `assets/meshes/landscape/<category>/`, upserts
+   `data/landscape_mesh_registry.ron`, and upserts `data/landscape.ron` (or the
+   campaign's configured landscape file). Non-GLB `.obj` imports also copy external
+   textures under `assets/textures/landscape/<asset_slug>/`.
+4. Use the **Landscape** tab to browse definitions grouped by category, assign
+   species tags, and verify mesh validation status.
 5. Use the Map Editor **Place Landscape** tool to place decorations on tiles,
    then edit position, offset, y-offset, rotation, scale, tint, and blocking
    override in the placement inspector.
 6. Save the map. Reopening the campaign reloads the same stable
    `landscape_placements` RON data.
 
-Keep all mesh and texture references campaign-relative and under `assets/`.
-Seed tree/brush landscape meshes may reuse `assets/textures/trees/`; newly
-imported landscape textures normally live under
-`assets/textures/landscape/<asset_slug>/`. Tutorial seed definitions and SDK
-exporter-created definitions use the same validated `LandscapeDefinition`
-format; curated data may customize icons, tags, descriptions, and blocking flags
-after export as long as IDs, mesh references, and asset paths remain valid.
+#### Adding Multi-Variant `.glb` Trees and Shrubs with `glb-migrate`
+
+Forest and terrain-driven vegetation tiles spawn `.glb` models exclusively through
+the 3-tier landscape registry (`data/landscape.ron` ->
+`data/landscape_mesh_registry.ron` -> thin `.ron` wrapper referencing a `.glb` file
+with embedded PBR materials). No standalone tree or foliage PNG textures are used.
+
+To drop in or batch-migrate `.glb` tree and shrub variants from Blender:
+
+```bash
+# Inspect expected GLB stems for your campaign
+glb-migrate list --campaign campaigns/my_campaign --type landscape
+
+# Preview migrating inline-RON landscape entries to .glb wrappers
+glb-migrate migrate --campaign campaigns/my_campaign --glb-dir /path/to/glbs --type landscape --dry-run
+
+# Apply the migration
+glb-migrate migrate --campaign campaigns/my_campaign --glb-dir /path/to/glbs --type landscape
+```
+
+Then tag each tree or shrub entry in `data/landscape.ron` with one of the seven
+case-insensitive species tags recognized by the runtime:
+`"oak"`, `"pine"`, `"birch"`, `"willow"`, `"dead"`, `"shrub"`, or `"palm"`.
+When multiple `LandscapeDefinition` entries share a species tag (for example, two
+or more entries tagged `"oak"` or `"pine"`), the runtime deterministically selects
+across all registered `.glb` variants per tile and applies deterministic yaw,
+scale jitter (`[0.85, 1.18]`), and slope-clamped trunk tilt with zero engine code
+changes. Keep all `glb_path` and optional `texture_path` references
+campaign-relative and under `assets/`.
 
 ### Pattern 1: Progressive Equipment
 

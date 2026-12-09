@@ -29,6 +29,7 @@ use crate::domain::world::DroppedItem as DomainDroppedItem;
 use crate::game::components::dropped_item::DroppedItem as DroppedItemComponent;
 use crate::game::resources::{DroppedItemRegistry, GlobalState};
 use crate::game::systems::map::{MapEntity, TileCoord};
+use crate::game::systems::terrain_height::TerrainHeightField;
 use bevy::prelude::*;
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -75,8 +76,11 @@ const TILE_CENTER_OFFSET: f32 = 0.5;
 /// * `materials` – Asset store for standard materials.
 /// * `registry`  – Dropped-item registry; the new entity is inserted here so
 ///   that [`despawn_picked_up_item_system`] can find it by key.
-/// * `item`      – Domain [`DroppedItem`](crate::domain::world::DroppedItem)
+/// * `item`         – Domain [`DroppedItem`](crate::domain::world::DroppedItem)
 ///   describing the item to represent.
+/// * `height_field` – Optional [`TerrainHeightField`] used to snap the marker
+///   to the sampled terrain elevation at `(wx, wz)`. When `None`, ground height
+///   defaults to `0.0`.
 ///
 /// # Returns
 ///
@@ -109,6 +113,7 @@ const TILE_CENTER_OFFSET: f32 = 0.5;
 ///     &mut materials,
 ///     &mut registry,
 ///     &item,
+///     None,
 /// );
 /// # }
 /// ```
@@ -118,12 +123,16 @@ pub fn spawn_dropped_item_marker(
     materials: &mut Assets<StandardMaterial>,
     registry: &mut DroppedItemRegistry,
     item: &DomainDroppedItem,
+    height_field: Option<&TerrainHeightField>,
 ) -> Entity {
-    // Centre the marker within its tile and lift it above the floor.
+    // Centre the marker within its tile and lift it above the sampled terrain floor.
+    let wx = item.position.x as f32 + TILE_CENTER_OFFSET;
+    let wz = item.position.y as f32 + TILE_CENTER_OFFSET;
+    let ground_y = height_field.map_or(0.0, |hf| hf.sample(wx, wz));
     let world_pos = Vec3::new(
-        item.position.x as f32 + TILE_CENTER_OFFSET,
-        DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5,
-        item.position.y as f32 + TILE_CENTER_OFFSET,
+        wx,
+        ground_y + DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5,
+        wz,
     );
 
     let mesh_handle = meshes.add(Cuboid::new(
@@ -746,6 +755,132 @@ mod tests {
                 .entries
                 .is_empty(),
             "registry must remain empty when pickup key is not found"
+        );
+    }
+
+    /// `spawn_dropped_item_marker` must snap its Y translation to
+    /// `ground_y + DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5` when a
+    /// [`TerrainHeightField`] is provided, and default to `ground_y = 0.0`
+    /// when `None`.
+    #[test]
+    fn test_spawn_dropped_item_marker_snaps_to_terrain_height_field() {
+        use crate::domain::world::terrain::builtin_terrain_db;
+
+        let db = builtin_terrain_db();
+        let mut map = Map::new(
+            1,
+            "Elevated Drop Test".to_string(),
+            "Heightfield marker snapping".to_string(),
+            10,
+            10,
+        );
+        map.is_outdoor = false;
+
+        // Elevate 3x3 region around tile (5, 5) to 0.8 so vertex averaging
+        // yields an exact 0.8 elevation at (5.5, 5.5).
+        for tz in 4..=6 {
+            for tx in 4..=6 {
+                if let Some(tile) = map.get_tile_mut(Position::new(tx, tz)) {
+                    tile.visual.y_offset = Some(0.8);
+                }
+            }
+        }
+        let hf = TerrainHeightField::from_map(&map, &db, 4);
+        let expected_ground_y = hf.sample(5.5, 5.5);
+        assert!((expected_ground_y - 0.8).abs() < 1e-4);
+
+        #[derive(Resource)]
+        struct SpawnedEntities {
+            elevated: Option<Entity>,
+            flat: Option<Entity>,
+        }
+
+        fn spawn_system(
+            mut commands: Commands,
+            mut meshes: ResMut<Assets<Mesh>>,
+            mut materials: ResMut<Assets<StandardMaterial>>,
+            mut registry: ResMut<DroppedItemRegistry>,
+            hf: Res<TerrainHeightField>,
+            mut out: ResMut<SpawnedEntities>,
+        ) {
+            let elev_item = DomainDroppedItem {
+                item_id: 11,
+                charges: 1,
+                position: Position::new(5, 5),
+                map_id: 1,
+            };
+            let flat_item = DomainDroppedItem {
+                item_id: 12,
+                charges: 1,
+                position: Position::new(5, 5),
+                map_id: 1,
+            };
+            out.elevated = Some(spawn_dropped_item_marker(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                &mut registry,
+                &elev_item,
+                Some(&hf),
+            ));
+            out.flat = Some(spawn_dropped_item_marker(
+                &mut commands,
+                &mut meshes,
+                &mut materials,
+                &mut registry,
+                &flat_item,
+                None,
+            ));
+        }
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<Mesh>()
+            .init_asset::<StandardMaterial>()
+            .init_resource::<DroppedItemRegistry>()
+            .insert_resource(hf)
+            .insert_resource(SpawnedEntities {
+                elevated: None,
+                flat: None,
+            })
+            .add_systems(Startup, spawn_system);
+
+        app.update();
+
+        let spawned = app.world().resource::<SpawnedEntities>();
+        let elev_entity = spawned.elevated.expect("elevated marker entity spawned");
+        let flat_entity = spawned.flat.expect("flat marker entity spawned");
+
+        let elev_y = app
+            .world()
+            .entity(elev_entity)
+            .get::<Transform>()
+            .expect("elevated marker must have Transform")
+            .translation
+            .y;
+        let flat_y = app
+            .world()
+            .entity(flat_entity)
+            .get::<Transform>()
+            .expect("flat marker must have Transform")
+            .translation
+            .y;
+
+        let expected_elev_y = expected_ground_y + DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5;
+        let expected_flat_y = DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5;
+
+        assert!(
+            (elev_y - expected_elev_y).abs() < 1e-4,
+            "expected elevated marker y = {}, got {}",
+            expected_elev_y,
+            elev_y
+        );
+        assert!(
+            (flat_y - expected_flat_y).abs() < 1e-4,
+            "expected flat marker y = {}, got {}",
+            expected_flat_y,
+            flat_y
         );
     }
 }

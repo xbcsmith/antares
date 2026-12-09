@@ -15,7 +15,9 @@ use crate::game::systems::map::{
 use crate::game::systems::procedural_meshes::{
     FurnitureSpawnParams, MeshSpawnContext, ProceduralMeshCache,
 };
+use crate::game::systems::terrain_height::TerrainHeightField;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
+use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 
 pub struct EventPlugin;
@@ -154,6 +156,20 @@ fn check_for_events(
     }
 }
 
+/// Bundled optional rendering and terrain heightfield resources used when
+/// spawning furniture inside [`handle_events`].
+///
+/// Grouping these resources keeps `handle_events` within Bevy's 16-parameter
+/// system tuple limit while allowing minimal test apps to omit asset or
+/// heightfield resources.
+#[derive(SystemParam)]
+struct EventFurnitureAssets<'w> {
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    meshes: Option<ResMut<'w, Assets<Mesh>>>,
+    asset_server: Option<Res<'w, AssetServer>>,
+    height_field: Option<Res<'w, TerrainHeightField>>,
+}
+
 /// System to handle triggered events
 #[allow(clippy::too_many_arguments)]
 fn handle_events(
@@ -166,8 +182,7 @@ fn handle_events(
     content: Res<GameContent>,
     mut global_state: ResMut<GlobalState>,
     mut commands: Option<Commands>,
-    mut materials: Option<ResMut<Assets<StandardMaterial>>>,
-    mut meshes: Option<ResMut<Assets<Mesh>>>,
+    mut furniture_assets: EventFurnitureAssets,
     npc_query: Query<(Entity, &NpcMarker, &TileCoord)>,
     // Diagnostic query to list entities at the tile when speaker resolution fails.
     // Keep the query compact to avoid clippy type-complexity complaints while still
@@ -178,11 +193,6 @@ fn handle_events(
         Option<&Transform>,
         Option<&EventTrigger>,
     )>,
-    // Transform query used to inspect candidate speaker entity's world Y position.
-    // We use this to prefer fallback visuals when the speaker is a low-lying marker.
-    // Wrapped in Option so handle_events can run in test apps that do not initialise
-    // AssetServer (e.g. minimal-plugins unit test apps).
-    asset_server: Option<Res<AssetServer>>,
     mut pending_recruitment: Option<
         ResMut<crate::game::systems::dialogue::PendingRecruitmentContext>,
     >,
@@ -747,15 +757,25 @@ fn handle_events(
                     });
                 }
 
+                // Sample terrain height at tile centre before borrowing asset
+                // stores so both imported and procedural furniture snap to the
+                // terrain surface.
+                let wx = trigger.position.x as f32 + 0.5;
+                let wz = trigger.position.y as f32 + 0.5;
+                let ground_y = furniture_assets
+                    .height_field
+                    .as_deref()
+                    .map_or(0.0, |hf| hf.sample(wx, wz));
+
                 // Only spawn furniture if we have the necessary resources (full
                 // game context). Binding all four resources in one pattern keeps
                 // the guard and the usage from drifting apart; without every
                 // resource we simply skip rendering this event.
                 let (Some(commands), Some(materials_res), Some(meshes_res), Some(asset_server)) = (
                     commands.as_mut(),
-                    materials.as_mut(),
-                    meshes.as_mut(),
-                    asset_server.as_deref(),
+                    furniture_assets.materials.as_mut(),
+                    furniture_assets.meshes.as_mut(),
+                    furniture_assets.asset_server.as_deref(),
                 ) else {
                     continue;
                 };
@@ -798,9 +818,7 @@ fn handle_events(
                         resolved
                     })
                     .map(|creature_def| {
-                        let x = trigger.position.x as f32;
-                        let z = trigger.position.y as f32;
-                        let floor_pos = Vec3::new(x + 0.5, 0.0, z + 0.5);
+                        let floor_pos = Vec3::new(wx, ground_y, wz);
                         let default_glb_cache = GlbHandleCache::default();
                         let effective_glb_cache = &default_glb_cache;
                         spawn_imported_furniture_mesh(
@@ -841,6 +859,7 @@ fn handle_events(
                             flags: resolved_flags,
                             color_tint: resolved_tint,
                             key_item_id: *key_item_id,
+                            ground_y,
                         },
                     );
                 }

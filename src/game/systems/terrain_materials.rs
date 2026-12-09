@@ -38,19 +38,22 @@ use bevy::prelude::*;
 /// (falling back to the built-in 12-entry database when no [`GameContent`]
 /// resource is present) the system:
 ///
-/// 1. **Synchronously** reads and decodes the PNG texture from disk (via
-///    [`load_terrain_image_sync`]) and registers each image with the
-///    [`AssetServer`] so its handle ID is reserved before later runtime image
+/// 1. **Synchronously** reads and decodes the diffuse PNG texture (`is_srgb = true`)
+///    and optional normal map PNG texture (`is_srgb = false`, linear `Rgba8Unorm`)
+///    from disk (via [`load_terrain_image_sync`]) and registers each image with
+///    the [`AssetServer`] so its handle ID is reserved before later runtime image
 ///    allocations. This prevents the intermittent startup corruption where the
 ///    render world's bindless material pipeline prepares a bind group before
 ///    large terrain PNG files finish their async decode, permanently locking a
 ///    wrong texture slot into the material's GPU buffer.
-/// 2. Creates a [`StandardMaterial`] with `base_color_texture` set and the
-///    per-terrain `perceptual_roughness` value from the terrain definition.
+/// 2. Creates a [`StandardMaterial`] with `base_color_texture`, optional
+///    `normal_map_texture`, and the per-terrain `perceptual_roughness` value
+///    from the terrain definition.
 /// 3. Stores the material handle in [`TerrainMaterialCache`].
 ///
 /// The cache is then accessible to [`spawn_map`](crate::game::systems::map) so
-/// that floor tiles receive a textured material rather than a flat colour.
+/// that floor tiles and normal walls receive a textured, normal-mapped material
+/// rather than a flat colour.
 ///
 /// # System Parameters
 ///
@@ -77,10 +80,19 @@ pub fn load_terrain_materials_system(
     let asset_root = std::env::var("BEVY_ASSET_ROOT").unwrap_or_default();
 
     for def in terrain_db.all_definitions() {
-        let texture_handle = load_terrain_image_sync(&def.texture_path, &asset_root, &asset_server);
+        let texture_handle =
+            load_terrain_image_sync(&def.texture_path, &asset_root, &asset_server, true);
+        let normal_map_texture = def
+            .normal_texture_path
+            .as_deref()
+            .filter(|p| !p.is_empty())
+            .map(|normal_path| {
+                load_terrain_image_sync(normal_path, &asset_root, &asset_server, false)
+            });
 
         let material_handle = materials.add(StandardMaterial {
             base_color_texture: Some(texture_handle),
+            normal_map_texture,
             perceptual_roughness: def.roughness,
             ..default()
         });
@@ -135,12 +147,18 @@ pub(crate) fn refresh_terrain_materials_after_startup_allocations_system(
         if let Some(texture_handle) = material.base_color_texture.clone() {
             material.base_color_texture = Some(texture_handle);
         }
+        if let Some(normal_handle) = material.normal_map_texture.clone() {
+            material.normal_map_texture = Some(normal_handle);
+        }
         material.perceptual_roughness = def.roughness;
     }
 }
 
 /// Synchronously reads and decodes a terrain PNG texture into [`Assets<Image>`],
 /// returning a strong handle.
+///
+/// Pass `is_srgb = true` for diffuse albedo textures (`Rgba8UnormSrgb`) and
+/// `is_srgb = false` for linear normal/roughness maps (`Rgba8Unorm`).
 ///
 /// This is the core of the startup-race fix: by inserting the decoded image
 /// directly into [`Assets<Image>`] during `Startup`, the image is present in
@@ -149,13 +167,15 @@ pub(crate) fn refresh_terrain_materials_after_startup_allocations_system(
 /// correct texture slot on the very first frame, instead of a stale fallback
 /// slot that would never be corrected.
 ///
-/// Falls back to [`AssetServer::load`] (async) if the file cannot be read or
+/// Falls back to [`AssetServer::load`] (or [`AssetServer::load_with_settings`]
+/// with `is_srgb = false` for linear maps) if the file cannot be read or
 /// decoded — this preserves a working path in unusual launch contexts (e.g.
 /// tests, missing campaign directory) while still emitting a warning.
 fn load_terrain_image_sync(
     texture_path: &str,
     asset_root: &str,
     asset_server: &AssetServer,
+    is_srgb: bool,
 ) -> Handle<Image> {
     let full_path = if asset_root.is_empty() {
         std::path::PathBuf::from(texture_path)
@@ -169,14 +189,15 @@ fn load_terrain_image_sync(
                 &bytes,
                 bevy::image::ImageType::Extension("png"),
                 bevy::image::CompressedImageFormats::NONE,
-                true,
+                is_srgb,
                 bevy::image::ImageSampler::default(),
                 bevy::asset::RenderAssetUsages::default(),
             ) {
                 Ok(image) => {
                     tracing::debug!(
-                        "terrain-load: synchronously decoded '{}'",
-                        full_path.display()
+                        "terrain-load: synchronously decoded '{}' (is_srgb={})",
+                        full_path.display(),
+                        is_srgb
                     );
                     asset_server.add(image)
                 }
@@ -186,7 +207,7 @@ fn load_terrain_image_sync(
                          falling back to async AssetServer load",
                         full_path.display()
                     );
-                    asset_server.load(texture_path.to_string())
+                    load_terrain_image_async(texture_path, asset_server, is_srgb)
                 }
             }
         }
@@ -196,8 +217,26 @@ fn load_terrain_image_sync(
                  falling back to async AssetServer load",
                 full_path.display()
             );
-            asset_server.load(texture_path.to_string())
+            load_terrain_image_async(texture_path, asset_server, is_srgb)
         }
+    }
+}
+
+/// Async fallback loader preserving the requested sRGB vs. linear color space.
+fn load_terrain_image_async(
+    texture_path: &str,
+    asset_server: &AssetServer,
+    is_srgb: bool,
+) -> Handle<Image> {
+    if is_srgb {
+        asset_server.load(texture_path.to_string())
+    } else {
+        asset_server
+            .load_builder()
+            .with_settings(|s: &mut bevy::image::ImageLoaderSettings| {
+                s.is_srgb = false;
+            })
+            .load(texture_path.to_string())
     }
 }
 
@@ -482,8 +521,8 @@ mod tests {
         }
     }
 
-    /// Cache-populated terrain materials must preserve their texture handles for
-    /// every terrain variant.
+    /// Cache-populated terrain materials must preserve their diffuse and normal
+    /// texture handles for every terrain variant.
     #[test]
     fn test_load_terrain_materials_system_populates_textured_materials_for_all_variants() {
         let mut app = App::new();
@@ -521,19 +560,26 @@ mod tests {
                 "Cached material for {} must preserve base_color_texture",
                 def.id
             );
+            assert!(
+                material.normal_map_texture.is_some(),
+                "Cached material for {} must attach normal_map_texture",
+                def.id
+            );
         }
     }
 
     /// The PostStartup refresh must mark cached terrain materials as updated
-    /// without replacing their texture handle.
+    /// without replacing their diffuse or normal texture handles.
     #[test]
     fn test_refresh_terrain_materials_after_startup_allocations_preserves_texture_handle() {
         let mut app = App::new();
 
         let mut materials = Assets::<StandardMaterial>::default();
         let texture_handle = Handle::<Image>::default();
+        let normal_handle = Handle::<Image>::default();
         let material_handle = materials.add(StandardMaterial {
             base_color_texture: Some(texture_handle.clone()),
+            normal_map_texture: Some(normal_handle.clone()),
             perceptual_roughness: 1.0,
             ..default()
         });
@@ -562,6 +608,7 @@ mod tests {
             .expect("water material should remain present");
 
         assert_eq!(material.base_color_texture, Some(texture_handle));
+        assert_eq!(material.normal_map_texture, Some(normal_handle));
         assert!(
             (material.perceptual_roughness
                 - builtin_terrain_db()

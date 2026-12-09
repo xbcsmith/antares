@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn test_is_fully_loaded_db_driven_custom_terrain() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
         };
 
         let mut custom_db = TerrainDatabase::new();
@@ -332,6 +332,8 @@ mod tests {
                 blocked: false,
                 height: 0.0,
                 color: [0.5, 0.5, 0.5],
+                normal_texture_path: None,
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
             })
             .unwrap();
 

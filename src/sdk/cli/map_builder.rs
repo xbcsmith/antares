@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn test_parse_terrain_resolves_custom_campaign_terrain_by_name() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
         };
 
         let custom_id: TerrainId = 13100;
@@ -803,6 +803,8 @@ mod tests {
             blocked: false,
             height: 0.0,
             color: [0.3, 0.1, 0.1],
+            normal_texture_path: None,
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         })
         .unwrap();
 

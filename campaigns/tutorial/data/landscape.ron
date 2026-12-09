@@ -11,6 +11,7 @@
         icon: None,
         tags: [
             "imported",
+            "oak",
         ],
         mesh_id: Some(11000),
         description: Some("Imported landscape mesh \'Acacia\'"),
@@ -27,6 +28,7 @@
         icon: None,
         tags: [
             "imported",
+            "pine",
         ],
         mesh_id: Some(11001),
         description: Some("Pine Tree"),
@@ -43,6 +45,7 @@
         icon: None,
         tags: [
             "imported",
+            "palm",
         ],
         mesh_id: Some(11002),
         description: Some("Imported landscape mesh \'Palm Tree\'"),
@@ -59,6 +62,7 @@
         icon: None,
         tags: [
             "imported",
+            "birch",
         ],
         mesh_id: Some(11003),
         description: Some("Imported landscape mesh \'Birch Tree\'"),
@@ -75,6 +79,7 @@
         icon: None,
         tags: [
             "imported",
+            "dead",
         ],
         mesh_id: Some(11004),
         description: Some("Imported landscape mesh \'Dead Tree\'"),
@@ -91,6 +96,7 @@
         icon: None,
         tags: [
             "imported",
+            "shrub",
         ],
         mesh_id: Some(11005),
         description: Some("Imported landscape mesh \'Shrub\'"),
@@ -123,6 +129,7 @@
         icon: None,
         tags: [
             "imported",
+            "oak",
         ],
         mesh_id: Some(11007),
         description: Some("Imported landscape mesh \'Short Grizzled Oak\'"),
@@ -139,6 +146,7 @@
         icon: None,
         tags: [
             "imported",
+            "pine",
         ],
         mesh_id: Some(11008),
         description: Some("Imported landscape mesh \'Giant Sequoia\'"),
@@ -155,6 +163,7 @@
         icon: None,
         tags: [
             "imported",
+            "birch",
         ],
         mesh_id: Some(11011),
         description: Some("Imported landscape mesh \'White Birch\'"),
@@ -171,6 +180,7 @@
         icon: None,
         tags: [
             "imported",
+            "oak",
         ],
         mesh_id: Some(11010),
         description: Some("Imported landscape mesh \'Tall Grizzled Oak Tree\'"),
@@ -187,6 +197,7 @@
         icon: None,
         tags: [
             "imported",
+            "pine",
         ],
         mesh_id: Some(11012),
         description: Some("Imported landscape mesh \'Cypress\'"),
@@ -203,6 +214,7 @@
         icon: None,
         tags: [
             "imported",
+            "oak",
         ],
         mesh_id: Some(11009),
         description: Some("Imported landscape mesh \'Maple\'"),
@@ -219,6 +231,7 @@
         icon: None,
         tags: [
             "imported",
+            "willow",
         ],
         mesh_id: Some(11013),
         description: Some("Imported landscape mesh \'Willow\'"),

@@ -110,12 +110,17 @@ src/
 ├── game/                        # Bevy ECS integration (components/systems/resources)
 │   ├── mod.rs
 │   ├── components/
+│   │   └── terrain.rs           # `TerrainChunk` component tagging 16x16 subdivided terrain chunks
 │   ├── resources/
 │   │   └── wind_config.rs       # `WindConfig` Bevy resource wrapping `CampaignWindConfig`
 │   └── systems/                # combat, map, camera, menu, inventory_ui, inn_ui, sky, skill_training, etc.
 │       ├── sky.rs              # SkyPlugin: updates ClearColor per frame from SkyConfig + TimeOfDay
 │       ├── advanced_grass.rs   # Blade geometry, wind extension material, GPU instance batching
-│       └── grass_instancing.rs # GPU instancing pipeline: GrassInstancedPipeline, DrawGrassInstanced, GrassRenderMode
+│       ├── grass_instancing.rs # GPU instancing pipeline: GrassInstancedPipeline, DrawGrassInstanced, GrassRenderMode
+│       ├── terrain_height.rs   # `TerrainHeightField` heightfield synthesis, sampling, and clamped surface tilt
+│       ├── terrain_chunks.rs   # `build_terrain_chunk_mesh`, `build_water_chunk_mesh` (16x16 chunks)
+│       ├── terrain_splat_material.rs # `TerrainSplatMaterial` GPU splatting, triplanar cliffs, stochastic de-tiling
+│       └── water_material.rs   # `WaterMaterial` animated dual-wave normal ripples, Fresnel, shoreline foam
 ├── sdk/                         # Library SDK: loading, validation, packaging, templates
 │   ├── mod.rs
 │   ├── cache.rs
@@ -127,6 +132,7 @@ src/
 │   ├── game_config.rs
 │   ├── map_editor.rs
 │   ├── name_generator.rs
+│   ├── normal_map.rs           # Sobel tangent-space normal + variance-roughness RGBA8 generator
 │   ├── quest_editor.rs
 │   ├── serialization.rs
 │   ├── templates.rs
@@ -134,7 +140,9 @@ src/
 │   └── validation.rs
 └── bin/                         # CLI binaries
     ├── antares.rs               # The game binary
-    └── antares_sdk.rs           # Unified SDK tool (names, class, race, item, map, campaign, textures)
+    ├── antares_sdk.rs           # Unified SDK tool (names, class, race, item, map, campaign, textures)
+    ├── generate_normal_map.rs   # Sobel normal+roughness PNG generator CLI
+    └── glb_migrate.rs           # Batch GLB migration tool for campaign mesh registries
 
 sdk/campaign_builder/            # Separate workspace member (eframe/egui GUI SDK)
 ├── Cargo.toml
@@ -435,8 +443,8 @@ pub struct GrassBladeConfig {
 `TileVisualMetadata` stores per-tile visual overrides and terrain-specific parameters.
 All fields are `Option`; when `None` the runtime falls back to terrain/wall-type defaults.
 The visual metadata is authored through the Campaign Builder Map Editor inspector and
-stored in map RON files. Procedural trees, grass, and rocks are generated at runtime
-based on `TerrainId` / `TerrainDefinition` (Forest ID 13007 → trees, Grass ID 13001 → grass, Mountain ID 13008 → rocks) and
+stored in map RON files. Terrain-driven vegetation (`.glb` trees and shrubs, procedural grass, and rocks) is spawned at runtime
+based on `TerrainId` / `TerrainDefinition` (Forest ID 13007 -> `.glb` trees/shrubs, Grass ID 13001 -> procedural grass, Mountain ID 13008 -> procedural rocks) and
 optionally refined by the metadata fields below.
 
 ```rust
@@ -505,7 +513,7 @@ the tile `terrain` field as an editable `ComboBox` populated from the loaded
 `TerrainDatabase` (all built-in `TerrainId` values plus any campaign-defined terrain).
 Changing terrain type updates `blocked` automatically (Mountain ID 13008 and Water ID 13002 → blocked),
 clears stale terrain-specific visual metadata, and is fully undo/redo-able via `set_tile`.
-This is the canonical way to remove procedural trees: change the terrain to any non-Forest
+This is the canonical way to remove terrain-driven forest trees: change the terrain to any non-Forest
 ID directly from the inspector.
 
 #### 4.3 Character
@@ -2675,15 +2683,14 @@ campaigns/                            # Campaign-specific content
     │   │   └── tutorial_dungeon.ron
     │   └── dialogues.ron          # Campaign dialogues
     └── assets/                      # Campaign assets
-        ├── meshes/landscape/        # Landscape mesh files (.ron inline or .glb)
-        │   ├── tree/                # Tree category GLBs (e.g. acacia.glb)
-        │   ├── rock/                # Rock category GLBs
-        │   └── brush/               # Brush/shrub category GLBs
+        ├── meshes/landscape/        # Landscape .glb models and thin .ron wrappers
+        │   ├── tree/                # Tree category GLBs + wrappers (e.g. short_grizzled_oak_tree.glb)
+        │   ├── rock/                # Rock category GLBs + wrappers
+        │   └── brush/               # Brush/shrub category GLBs + wrappers
         ├── meshes/furniture/        # Furniture mesh files (.ron or .glb)
         ├── meshes/items/            # Item mesh files (.ron or .glb)
         ├── meshes/objects/          # Object mesh files (.ron or .glb)
-        ├── textures/trees/          # Canonical tree/foliage texture set
-        ├── textures/landscape/      # Importer-copied landscape textures
+        ├── textures/landscape/      # Optional textures for non-GLB landscape imports
         ├── textures/                # Custom textures
         ├── audio/                   # Custom audio
         └── portraits/               # Character portraits
@@ -4284,6 +4291,98 @@ The Antares architecture has evolved significantly from its initial design:
 - SDK `ContentDatabase.wind` field documents the per-campaign wind config alongside
   the existing content fields.
 
+**Phase 11: Environment Rendering Phase 1 (Continuous Subdivided Terrain Chunks & Heightfield)**
+
+- `src/game/components/terrain.rs` — `TerrainChunk { map_id, chunk_x, chunk_z }` component
+  re-exported from `src/game/components/mod.rs`.
+- `src/game/systems/terrain_height.rs` — `TerrainHeightField` Bevy resource synthesized
+  deterministically from `Map` and `TerrainDatabase` via `TerrainHeightField::from_map`,
+  with wall vertex pinning to `0.0`, water bed depression (`-0.15`), `TERRAIN_FOREST`
+  flat-ground protection, outdoor `Fbm<Perlin>` micro-relief, smooth radial mountain peaks,
+  bilinear `sample`, and central finite-difference `sample_normal`.
+- `src/game/systems/terrain_chunks.rs` — `TERRAIN_CHUNK_SIZE = 16`, `build_terrain_chunk_mesh`
+  (emitting continuous `TriangleList` meshes with positions, normals, world UVs, bilinear
+  vertex colors, and generated tangents), and `build_water_chunk_mesh` for `Water` tiles.
+- `src/sdk/game_config.rs` — `GraphicsConfig.terrain_subdivisions: u32` (serde default `4`,
+  validated `1..=8`), exposed in `GraphicsConfigResource` (`src/bin/antares.rs`), Campaign
+  Builder (`sdk/campaign_builder/src/config_editor.rs`), and campaign `config.ron` files.
+- `src/game/systems/map.rs` — `MapRenderingPlugin` and `MapManagerPlugin` initialize
+  `TerrainHeightField`; `spawn_map` spawns `ceil(W/16) * ceil(H/16)` `TerrainChunk` entities
+  tagged with `MapEntity(map.id)` instead of per-tile floor/mountain/water meshes.
+
+**Phase 12: Environment Rendering Phase 2 (Terrain Splatting, Triplanar Cliffs & Anti-Tiling)**
+
+- `src/domain/world/terrain.rs` — `TerrainDefinition` extended with
+  `normal_texture_path: Option<String>` (`#[serde(default)]`) and `uv_scale: f32`
+  (`DEFAULT_TERRAIN_UV_SCALE = 1.0`), with built-in and campaign RON defaults.
+- `src/sdk/validation.rs` — `CampaignValidationError::TerrainInvalid` (`Severity::Error`)
+  and `Validator::validate_terrains()` wired into `Validator::validate_all()`, validating
+  `uv_scale` in `(0.0, 32.0]`, `roughness` in `[0.0, 1.0]`, and campaign-relative path
+  safety for `texture_path` and `normal_texture_path`.
+- `src/game/systems/terrain_splat_material.rs` & `assets/shaders/terrain_splat.wgsl` —
+  `TerrainSplatMaterial = ExtendedMaterial<StandardMaterial, TerrainSplatExtension>` bound
+  at `@group(#{MATERIAL_BIND_GROUP}) @binding(100..=107)` with UUID-backed embedded shader
+  handle `TERRAIN_SPLAT_SHADER_HANDLE`, `512x512xN` 2D array albedo/normal atlas builder
+  (`TerrainSplatAtlasCache`), per-map `control_map` (`Rgba8Uint`) + `weight_map`
+  (`Rgba8Unorm`), dual-cell stochastic UV de-tiling (`textureSampleGrad`), and triplanar
+  steep-slope cliff projection (`world_normal.y < 0.75`).
+- `src/sdk/game_config.rs`, `src/bin/antares.rs`, and `sdk/campaign_builder/` —
+  `GraphicsConfig.terrain_splatting: bool` toggle (default `true`), Campaign Builder
+  terrain editor fields for `normal_texture_path` and `uv_scale`, and `MaterialPlugin`
+  registration in `antares.rs` with headless-safe asset init in `map.rs`.
+
+**Phase 13: Environment Rendering Phase 3 (Normal Maps, Roughness Channels & Animated Water Shader)**
+
+- `src/sdk/normal_map.rs` & `src/bin/generate_normal_map.rs` — Reusable wrap-around
+  3x3 Sobel normal+roughness RGBA8 generator (`generate_normal_roughness_map`,
+  `NormalMapConfig`, `NormalMapError`, `default_terrain_roughness_for_stem`) and
+  `clap::Parser` CLI (`--input`/`--output` and `--terrain-dir` batch mode) producing
+  all 12 `512x512` `*_n.png` terrain textures in `assets/textures/terrain/` and
+  `campaigns/tutorial/assets/textures/terrain/`.
+- `assets/shaders/terrain_splat.wgsl`, `src/game/systems/terrain_materials.rs`,
+  `src/domain/world/terrain.rs`, and campaign `terrain.ron` files — Active tangent-space
+  normal sampling from `normal_array` (TBN planar + Whiteout/UDN triplanar cliff
+  normal blending) and per-texel roughness from `tex_n.a`, plus linear `normal_map_texture`
+  attachment on `TerrainMaterialCache` for `WallType::Normal` walls.
+- `src/game/components/terrain.rs` (`WaterChunk`), `src/game/systems/water_material.rs`
+  (`WaterMaterial`, `WaterExtension`, `WaterUniform`, `WATER_SHADER_HANDLE`), and
+  `assets/shaders/water.wgsl` — Translucent animated water surface (`y = 0.0`) with
+  counter-scrolling dual-layer normal ripples via `globals.time`, Schlick Fresnel color
+  blending, shoreline foam from `ATTRIBUTE_COLOR.a`, procedural `64x64` headless fallback,
+  and `MaterialPlugin::<WaterMaterial>` registration in `src/bin/antares.rs`.
+
+**Phase 14: Environment Rendering Phase 4 & Phase 5 (Ground-Height Snapping & Multi-Variant `.glb` Landscape Vegetation)**
+
+- `src/game/systems/terrain_height.rs` — Added `MAX_TREE_TILT_RADIANS` (`8.0` degrees),
+  `clamped_surface_tilt_quat`, and `clamped_surface_normal` to compute slope-clamped
+  surface alignment quaternions and normals from `TerrainHeightField::sample_normal`.
+- Ground-height snapping across all world entities — Extended `world::InstanceData` with
+  `normal: [f32; 3]`, wired `GrassInstanceGpu` and `assets/shaders/grass_instanced.wgsl`
+  (`align_to_normal`) alongside per-entity grass in `src/game/systems/advanced_grass.rs`,
+  and snapped landscape/event/procedural props (`map.rs`, `procedural_meshes.rs`,
+  `furniture_rendering.rs`, `events.rs`), dropped items (`dropped_item_visuals.rs`,
+  `item_world_events.rs`), NPC/monster/recruitable actors, and the player camera +
+  `MainLight` (`camera.rs`) to `TerrainHeightField::sample`.
+- Legacy primitive tree & tree-PNG retirement — Deleted
+  `src/game/systems/advanced_trees.rs`, `src/bin/generate_foliage_textures.rs` (and its
+  `Cargo.toml` target), `tests/advanced_trees_integration_test.rs`,
+  `tests/foliage_rendering_test.rs`, `tests/foliage_texture_spec_test.rs`, legacy
+  `assets/textures/trees/` and `campaigns/tutorial/assets/textures/trees/` PNGs, and
+  obsolete root inline-RON tree meshes; removed dead procedural tree/shrub spawn helpers
+  and bark/foliage material caches from `procedural_meshes.rs` and `map.rs`, tree texture
+  generation from `src/sdk/cli/texture_generator.rs`, and `SDK-TEX-03..=09` tree PNG
+  checks from `sdk/campaign_builder/src/{asset_manager.rs,campaign_io.rs}`.
+- Deterministic multi-variant `.glb` vegetation spawning — Replaced
+  `try_spawn_terrain_tree_as_landscape_mesh` with
+  `spawn_terrain_vegetation_as_landscape_mesh` in `src/game/systems/map.rs`, resolving
+  all `TreeType` species (`Oak`, `Pine`, `Birch`, `Willow`, `Dead`, `Shrub`, `Palm`)
+  through the 3-tier `.glb` landscape registry (`data/landscape.ron` species tags ->
+  `data/landscape_mesh_registry.ron` -> thin `CreatureDefinition` `.ron` wrappers with
+  `meshes: []` and `glb_path: Some(...)`), selecting variants deterministically via
+  `splitmix64_hash`, applying deterministic yaw, `[0.85, 1.18]` scale jitter, and
+  slope-clamped trunk tilt, and skipping with a rate-limited warning (zero primitive
+  fallback) when a campaign defines no matching species entry.
+
 #### 13.2 Current Architecture Compliance
 
 **✅ Excellent Compliance Areas:**
@@ -4304,7 +4403,7 @@ The Antares architecture has evolved significantly from its initial design:
   stores only persisted training ranks; auto-derived ranks resolved on demand
 - **Landscape / Vegetation**: `LandscapePlacement` on `Map`; `TileVisualMetadata`
   vegetation fields; mesh registry integration; Campaign Builder landscape editor and
-  map inspector quick-place workflow; procedural tree/grass/rock generation from terrain type
+  map inspector quick-place workflow; deterministic multi-variant `.glb` tree/shrub spawning and procedural grass/rock generation from terrain type
 - **Wind System**: `domain::world::wind` module (`CampaignWindConfig`, `WindSystemKind`);
   `WindConfig` Bevy resource; `ContentDatabase.wind` SDK field; `grass.wgsl`
   ExtendedMaterial wind shader (Sine + Perlin); `grass_instanced.wgsl` instanced

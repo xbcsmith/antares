@@ -18,9 +18,9 @@ use crate::domain::world::furniture::FurnitureDatabase;
 use crate::domain::world::{DoorFrameConfig, FurnitureFlags, FurnitureMaterial, FurnitureType};
 use crate::game::components::{DoorState, FurnitureEntity, Interactable, InteractionType};
 use crate::game::systems::procedural_meshes::{
-    spawn_bench, spawn_chair, spawn_chest, spawn_door_with_frame, spawn_table, spawn_throne,
-    spawn_torch, BenchConfig, ChairConfig, ChestConfig, DoorConfig, FurnitureSpawnParams,
-    MeshSpawnContext, TableConfig, ThroneConfig, TorchConfig,
+    spawn_bench_at_y, spawn_chair_at_y, spawn_chest_at_y, spawn_door_with_frame_at_y,
+    spawn_table_at_y, spawn_throne_at_y, spawn_torch_at_y, BenchConfig, ChairConfig, ChestConfig,
+    DoorConfig, FurnitureSpawnParams, MeshSpawnContext, TableConfig, ThroneConfig, TorchConfig,
 };
 
 /// Resolves effective furniture properties by merging a [`FurnitureDatabase`]
@@ -159,19 +159,11 @@ pub fn imported_furniture_scale(furniture_scale: f32, creature_def: &CreatureDef
 ///
 /// # Arguments
 ///
-/// * `commands` - Bevy Commands for entity spawning
-/// * `materials` - Material asset storage
-/// * `meshes` - Mesh asset storage
+/// * `ctx` - Mutable [`MeshSpawnContext`] holding commands, materials, meshes, and cache
 /// * `position` - Tile position for furniture
 /// * `map_id` - Map identifier for cleanup
-/// * `furniture_type` - Type of furniture to spawn
-/// * `rotation_y` - Optional Y-axis rotation in degrees
-/// * `scale` - Size multiplier for the furniture
-/// * `material` - Material type (Wood, Stone, Metal, Gold)
-/// * `flags` - Furniture flags (lit, locked, blocking)
-/// * `color_tint` - Optional RGB color tint [0.0..1.0]
-/// * `key_item_id` - Optional item ID required to unlock this door; `None` means no key required
-/// * `cache` - Mutable reference to procedural mesh cache
+/// * `params` - [`FurnitureSpawnParams`] controlling type, rotation, scale, material,
+///   flags, optional color tint, optional key item ID, and sampled `ground_y` elevation
 ///
 /// # Returns
 ///
@@ -189,6 +181,7 @@ pub fn spawn_furniture_with_rendering(
     let flags = &params.flags;
     let color_tint = params.color_tint;
     let key_item_id = params.key_item_id;
+    let ground_y = params.ground_y;
 
     // Get base material properties
     let base_color_rgb = material.base_color();
@@ -206,7 +199,7 @@ pub fn spawn_furniture_with_rendering(
 
     // Spawn the furniture using the procedural mesh system
     let furniture_entity = match furniture_type {
-        FurnitureType::Throne => spawn_throne(
+        FurnitureType::Throne => spawn_throne_at_y(
             ctx,
             position,
             map_id,
@@ -215,8 +208,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Bench => spawn_bench(
+        FurnitureType::Bench => spawn_bench_at_y(
             ctx,
             position,
             map_id,
@@ -226,8 +220,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Table => spawn_table(
+        FurnitureType::Table => spawn_table_at_y(
             ctx,
             position,
             map_id,
@@ -238,8 +233,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Chair => spawn_chair(
+        FurnitureType::Chair => spawn_chair_at_y(
             ctx,
             position,
             map_id,
@@ -249,8 +245,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Torch => spawn_torch(
+        FurnitureType::Torch => spawn_torch_at_y(
             ctx,
             position,
             map_id,
@@ -260,8 +257,9 @@ pub fn spawn_furniture_with_rendering(
                 flame_color: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Chest => spawn_chest(
+        FurnitureType::Chest => spawn_chest_at_y(
             ctx,
             position,
             map_id,
@@ -271,8 +269,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Bookshelf => spawn_table(
+        FurnitureType::Bookshelf => spawn_table_at_y(
             ctx,
             position,
             map_id,
@@ -283,8 +282,9 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
-        FurnitureType::Barrel => spawn_chest(
+        FurnitureType::Barrel => spawn_chest_at_y(
             ctx,
             position,
             map_id,
@@ -294,9 +294,10 @@ pub fn spawn_furniture_with_rendering(
                 color_override: Some(final_color),
             },
             rotation_y,
+            ground_y,
         ),
         FurnitureType::Door => {
-            let (door_entity, _frame_entity) = spawn_door_with_frame(
+            let (door_entity, _frame_entity) = spawn_door_with_frame_at_y(
                 ctx,
                 position,
                 map_id,
@@ -310,6 +311,7 @@ pub fn spawn_furniture_with_rendering(
                 },
                 DoorFrameConfig::default(),
                 rotation_y,
+                ground_y,
             );
             // Attach DoorState so the interaction system can track open/locked state.
             // base_rotation_y is the initial Y rotation of the door entity (in radians),
@@ -629,5 +631,84 @@ mod tests {
             &db,
         );
         assert_eq!(tint, None, "both None → resolved tint is None");
+    }
+
+    #[test]
+    fn test_spawn_furniture_with_rendering_applies_ground_y() {
+        use crate::game::systems::procedural_meshes::ProceduralMeshCache;
+
+        const TEST_GROUND_Y: f32 = 0.65;
+
+        fn spawn_system(
+            mut commands: Commands,
+            mut materials: ResMut<Assets<StandardMaterial>>,
+            mut meshes: ResMut<Assets<Mesh>>,
+        ) {
+            let mut cache = ProceduralMeshCache::default();
+            let pos = types::Position::new(2, 2);
+            let mut ctx = MeshSpawnContext {
+                commands: &mut commands,
+                materials: &mut materials,
+                meshes: &mut meshes,
+                cache: &mut cache,
+            };
+
+            spawn_furniture_with_rendering(
+                &mut ctx,
+                pos,
+                1,
+                &FurnitureSpawnParams {
+                    furniture_type: FurnitureType::Table,
+                    ground_y: TEST_GROUND_Y,
+                    ..FurnitureSpawnParams::default()
+                },
+            );
+            spawn_furniture_with_rendering(
+                &mut ctx,
+                pos,
+                1,
+                &FurnitureSpawnParams {
+                    furniture_type: FurnitureType::Door,
+                    ground_y: TEST_GROUND_Y,
+                    ..FurnitureSpawnParams::default()
+                },
+            );
+        }
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<StandardMaterial>()
+            .init_asset::<Mesh>()
+            .add_systems(Startup, spawn_system);
+
+        app.update();
+
+        let world = app.world_mut();
+        let mut found_table = false;
+        let mut found_door = false;
+        let mut found_frame = false;
+
+        for (name, transform) in world.query::<(&Name, &Transform)>().iter(world) {
+            match name.as_str() {
+                "Table" => {
+                    found_table = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                "Door" => {
+                    found_door = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                "DoorFrame" => {
+                    found_frame = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                _ => {}
+            }
+        }
+
+        assert!(found_table, "Table entity must be spawned");
+        assert!(found_door, "Door entity must be spawned");
+        assert!(found_frame, "DoorFrame entity must be spawned");
     }
 }

@@ -31,9 +31,8 @@ campaigns/my_campaign/
 │       ├── map_002.ron
 │       └── ...
 └── assets/
-    ├── meshes/landscape/  # Imported landscape mesh RON files
-    ├── textures/trees/    # Shared tree/foliage textures
-    └── textures/landscape/<asset_slug>/ # Importer-copied landscape textures
+    ├── meshes/landscape/  # Landscape .glb models and thin .ron wrapper files
+    └── textures/landscape/<asset_slug>/ # Optional textures for non-GLB landscape props
 ```
 
 ---
@@ -459,19 +458,19 @@ doors, chairs, tables, torches, and inspectable structures.
 
 `landscape.ron` is a list of `LandscapeDefinition` entries:
 
-```antares/campaigns/tutorial/data/landscape.ron#L1-62
+```antares/campaigns/tutorial/data/landscape.ron#L115-129
 [
     (
-        id: 1,
-        name: "Oak Tree Short",
+        id: 8,
+        name: "Short Grizzled Oak Tree",
         category: Tree,
         default_scale: 1.0,
         color_tint: None,
-        flags: (blocking: true),
-        icon: Some("🌳"),
-        tags: ["tree", "oak", "imported"],
-        mesh_id: Some(11001),
-        description: Some("Imported short oak tree landscape mesh."),
+        flags: (blocking: false),
+        icon: None,
+        tags: ["imported", "oak"],
+        mesh_id: Some(11007),
+        description: Some("Imported landscape mesh 'Short Grizzled Oak'"),
     ),
 ]
 ```
@@ -484,41 +483,67 @@ doors, chairs, tables, torches, and inspectable structures.
 - **`default_scale`** (`f32`): Scale used by placements that do not override scale.
 - **`color_tint`** (`Option<[f32; 3]>`): Optional RGB tint applied multiplicatively.
 - **`flags`** (`LandscapeFlags`): Default behavior flags, currently `blocking`.
-- **`icon`** (`Option<String>`): Optional SDK palette icon or emoji.
-- **`tags`** (`Vec<String>`): Free-form search/filter tags.
+- **`icon`** (`Option<String>`): Optional short SDK palette label or icon identifier.
+- **`tags`** (`Vec<String>`): Search/filter tags and terrain vegetation species selectors.
+  Runtime terrain vegetation spawning (`spawn_terrain_vegetation_as_landscape_mesh`)
+  matches case-insensitive species tags — `"oak"`, `"pine"`, `"birch"`, `"willow"`,
+  `"dead"`, `"shrub"`, and `"palm"` — to deterministically select among all `.glb`
+  variants registered for each `TreeType` species.
 - **`mesh_id`** (`Option<LandscapeMeshId>`): Optional imported mesh registry entry.
 - **`description`** (`Option<String>`): Editor preview text.
 
-## landscape_mesh_registry.ron Schema
+## landscape_mesh_registry.ron Schema (3-Tier `.glb` Landscape Pipeline)
 
-The `landscape_mesh_registry.ron` file maps `LandscapeMeshId` values to imported
-mesh RON files. It uses the shared creature-style registry shape and points at
-`CreatureDefinition` / `MeshDefinition` RON assets under the active campaign
-root.
+Landscape vegetation and props follow a **3-tier `.glb` asset pipeline** enforced by
+`ContentDatabase`:
 
-```antares/campaigns/tutorial/data/landscape_mesh_registry.ron#L1-27
+1. **Tier 1 (`data/landscape.ron`)**: `LandscapeDefinition` entries carrying `id`,
+   `name`, `category`, species `tags` (`"oak"`, `"pine"`, `"birch"`, `"willow"`,
+   `"dead"`, `"shrub"`, `"palm"`), and `mesh_id: Some(110XX)`.
+2. **Tier 2 (`data/landscape_mesh_registry.ron`)**: `LandscapeMeshRegistryEntry`
+   entries mapping each `LandscapeMeshId` (`11000..=u32::MAX`) to a campaign-relative
+   wrapper RON path under `assets/meshes/landscape/`.
+3. **Tier 3 (`assets/meshes/landscape/<category>/<variant>.ron`)**: Thin
+   `CreatureDefinition` wrapper RON files with empty inline `meshes` and `glb_path`
+   pointing to the binary glTF 2.0 `.glb` asset.
+
+**Tier 2 example (`data/landscape_mesh_registry.ron`):**
+
+```antares/campaigns/tutorial/data/landscape_mesh_registry.ron#L38-41
 [
     (
-        id: 11001,
-        name: "OakTreeShort",
-        filepath: "assets/meshes/landscape/oak_tree_short.ron",
+        id: 11007,
+        name: "Short Grizzled Oak Tree",
+        filepath: "assets/meshes/landscape/tree/short_grizzled_oak_tree.ron",
     ),
 ]
 ```
 
-Landscape mesh files may live directly under `assets/meshes/landscape/` for seed
-assets or under SDK exporter category subdirectories such as
-`assets/meshes/landscape/tree/`. Every `texture_path` inside the referenced mesh
-RON must be campaign-relative, start with `assets/`, and resolve under the
-campaign root. Seed tree/brush assets intentionally reuse the canonical
-`assets/textures/trees/` texture set, while newly imported landscape models copy
-textures under `assets/textures/landscape/<asset_slug>/`.
+**Tier 3 example (`assets/meshes/landscape/tree/short_grizzled_oak_tree.ron`):**
 
-SDK-exported landscape definitions and curated tutorial seed definitions share
-the same validated `LandscapeDefinition` and `CreatureReference` / `MeshDefinition`
-RON formats. Curated data may override blocking defaults, icons, tags, and
-descriptions after export as long as IDs, mesh references, and asset paths remain
-valid.
+```antares/campaigns/tutorial/assets/meshes/landscape/tree/short_grizzled_oak_tree.ron#L1-11
+(
+    id: 11007,
+    name: "Short Grizzled Oak Tree",
+    meshes: [],
+    mesh_transforms: [],
+    scale: 1.0,
+    color_tint: None,
+    glb_path: Some("assets/meshes/landscape/tree/short_grizzled_oak_tree.glb"),
+    glb_y_offset: 0.6552,
+    glb_scene_index: 0,
+)
+```
+
+Landscape `.glb` models and their thin `.ron` wrappers live under
+`assets/meshes/landscape/` or category subdirectories such as
+`assets/meshes/landscape/tree/`, `assets/meshes/landscape/brush/`, and
+`assets/meshes/landscape/rock/`. Because `.glb` models embed their own PBR textures
+and materials, no separate standalone tree/foliage PNG directory is required.
+Every `glb_path` (and any optional `texture_path` on legacy non-GLB props) must be
+campaign-relative, start with `assets/`, and resolve under the campaign root.
+Validation rejects definitions that combine `glb_path: Some(...)` with non-empty
+inline `meshes`.
 
 ## wind.ron Schema
 

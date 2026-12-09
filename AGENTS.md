@@ -424,14 +424,54 @@ fn test_combat_to_exploration_preserves_party_state() {
 
 #### Standard Testing Requirements
 
-**YOU MUST:**
+Write the smallest set of tests that would fail if the logic were wrong.
 
-- Write tests for ALL public functions
-- Test both success and failure cases
-- Test edge cases and boundaries
-- Achieve >80% code coverage
-- Use descriptive test names: `test_{function}_{condition}_{expected}`
-- doctests are updated anytime the function signature or behavior changes
+**Test:**
+
+- Logic that parses, validates, filters, maps, or decides (including error
+  classification and state transitions)
+- Branches that change behavior
+- Public wire formats and schemas (YAML, JSON, SARIF, CycloneDX)
+- One focused regression test per bug fix
+
+**Do not test:**
+
+- Pass-through or orchestration code, constructors, wiring, or config plumbing
+- That a mock was called, or that a constructor returned a value
+- Test helpers, fakes, or mocks
+- Code that restates the implementation (exact prompt text, rule file contents)
+
+**Rules:**
+
+- One table-driven test per behavior. Add new variants, languages, or aliases as
+  table rows, never as new `#[test]` functions.
+- Prefer real code, `tempfile` dirs, and in-memory fakes over mocks. No network
+  calls in tests.
+- Put tests next to the code (`mod tests` or the existing test file). Do not
+  create `*_coverage.rs` or `*_additional.rs` files.
+- If test code is more than about 2x the size of the code under test, prune
+  before adding more.
+- When asked to add tests, add only the few that cover the new logic.
+- Name tests `test_{function}_{condition}_{expected}`.
+
+```rust
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_config_with_various_inputs_returns_expected() {
+        let cases = [
+            ("key: value", true),
+            ("invalid: : yaml", false),
+            ("", false),
+        ];
+        for (input, expect_ok) in cases {
+            assert_eq!(parse_config(input).is_ok(), expect_ok, "input: {input:?}");
+        }
+    }
+}
+```
 
 ---
 

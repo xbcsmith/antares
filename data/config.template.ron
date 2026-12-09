@@ -78,6 +78,15 @@ GameConfig(
         // true = mini map visible during exploration
         // false = hide mini map entirely
         show_minimap: true,
+
+        // Terrain mesh subdivisions per tile axis (1 = flat, 4 = default, 8 = high detail)
+        // Range: 1..=8
+        terrain_subdivisions: 4,
+
+        // Enable GPU terrain texture splatting and anti-tiling shader
+        // true = blended multi-layer terrain textures (default)
+        // false = fallback standard material rendering
+        terrain_splatting: true,
     ),
 
     // ========================================================================

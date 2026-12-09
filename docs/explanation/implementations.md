@@ -6,6 +6,25 @@ history for the full record.
 
 ---
 
+## Tutorial Town Square Map Resize (20x20 to 25x25)
+
+`campaigns/tutorial/data/maps/map_1.ron` grew from 20x20 to 25x25 to relieve the
+cramped layout around the mountains.
+
+- Every building interior grew by one tile in each dimension: Inn 3x5 to 4x6,
+  General Store 3x5 to 4x6, Elder's house 3x6 to 4x7, Temple 4x7 to 5x8, and the
+  mountain chamber behind the Barred Passage 5x1 to 6x2.
+- Buildings now sit against the map edges (west column, north-east corner, south
+  edge), the fountain is centred at (12, 12), and the Dark Forest portal is
+  anchored in the south-east corner.
+- All events, NPC placements, and landscape placements were remapped to the new
+  layout. Furniture keeps its position relative to its room corners.
+- `map_2.ron` return portal destination changed from (19, 11) to (24, 14) and
+  `campaign.ron` `starting_position` from (9, 17) to (12, 18).
+- Verified with `antares-sdk campaign validate campaigns/tutorial`.
+
+---
+
 ## GLB On-Demand Loading — Startup Overload Fix
 
 Pre-loading all 89 campaign GLBs at startup overwhelmed the `IoTaskPool`.

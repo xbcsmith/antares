@@ -382,6 +382,15 @@ impl GameLogConfig {
     }
 }
 
+/// Default number of terrain mesh subdivisions per tile axis.
+pub const DEFAULT_TERRAIN_SUBDIVISIONS: u32 = 4;
+
+/// Minimum allowed number of terrain mesh subdivisions per tile axis.
+pub const MIN_TERRAIN_SUBDIVISIONS: u32 = 1;
+
+/// Maximum allowed number of terrain mesh subdivisions per tile axis.
+pub const MAX_TERRAIN_SUBDIVISIONS: u32 = 8;
+
 /// Graphics and rendering configuration
 ///
 /// Controls visual quality settings including resolution, fullscreen mode,
@@ -410,6 +419,14 @@ pub struct GraphicsConfig {
     /// Show the exploration mini map in the HUD.
     #[serde(default = "default_show_minimap")]
     pub show_minimap: bool,
+
+    /// Number of terrain mesh subdivisions per tile axis (`1..=8`, default `4`).
+    #[serde(default = "default_terrain_subdivisions")]
+    pub terrain_subdivisions: u32,
+
+    /// Enable GPU terrain texture splatting and anti-tiling shader (default `true`).
+    #[serde(default = "default_terrain_splatting")]
+    pub terrain_splatting: bool,
 }
 
 fn default_show_combat_monster_hp_bars() -> bool {
@@ -417,6 +434,14 @@ fn default_show_combat_monster_hp_bars() -> bool {
 }
 
 fn default_show_minimap() -> bool {
+    true
+}
+
+fn default_terrain_subdivisions() -> u32 {
+    DEFAULT_TERRAIN_SUBDIVISIONS
+}
+
+fn default_terrain_splatting() -> bool {
     true
 }
 
@@ -430,6 +455,8 @@ impl Default for GraphicsConfig {
             shadow_quality: ShadowQuality::Medium,
             show_combat_monster_hp_bars: true,
             show_minimap: true,
+            terrain_subdivisions: DEFAULT_TERRAIN_SUBDIVISIONS,
+            terrain_splatting: true,
         }
     }
 }
@@ -439,7 +466,8 @@ impl GraphicsConfig {
     ///
     /// # Errors
     ///
-    /// Returns error if resolution is zero or MSAA samples is not a power of 2
+    /// Returns error if resolution is zero, MSAA samples is not a power of 2,
+    /// or `terrain_subdivisions` is outside `MIN_TERRAIN_SUBDIVISIONS..=MAX_TERRAIN_SUBDIVISIONS`
     pub fn validate(&self) -> Result<(), GameConfigError> {
         if self.resolution.0 == 0 || self.resolution.1 == 0 {
             return Err(GameConfigError::ValidationError(
@@ -451,6 +479,15 @@ impl GraphicsConfig {
             return Err(GameConfigError::ValidationError(format!(
                 "MSAA samples must be a power of 2, got {}",
                 self.msaa_samples
+            )));
+        }
+
+        if !(MIN_TERRAIN_SUBDIVISIONS..=MAX_TERRAIN_SUBDIVISIONS)
+            .contains(&self.terrain_subdivisions)
+        {
+            return Err(GameConfigError::ValidationError(format!(
+                "terrain_subdivisions must be in range {}..={}, got {}",
+                MIN_TERRAIN_SUBDIVISIONS, MAX_TERRAIN_SUBDIVISIONS, self.terrain_subdivisions
             )));
         }
 
@@ -1698,6 +1735,11 @@ mod tests {
         assert_eq!(config.graphics.shadow_quality, ShadowQuality::Medium);
         assert!(config.graphics.show_combat_monster_hp_bars);
         assert!(config.graphics.show_minimap);
+        assert_eq!(
+            config.graphics.terrain_subdivisions,
+            DEFAULT_TERRAIN_SUBDIVISIONS
+        );
+        assert!(config.graphics.terrain_splatting);
 
         // Verify audio defaults
         assert_eq!(config.audio.master_volume, 0.8);
@@ -1846,6 +1888,35 @@ mod tests {
         for samples in [1, 2, 4, 8, 16] {
             config.msaa_samples = samples;
             assert!(config.validate().is_ok());
+        }
+    }
+
+    #[test]
+    fn test_graphics_config_terrain_subdivisions_validation() {
+        for valid in [
+            MIN_TERRAIN_SUBDIVISIONS,
+            DEFAULT_TERRAIN_SUBDIVISIONS,
+            MAX_TERRAIN_SUBDIVISIONS,
+        ] {
+            let config = GraphicsConfig {
+                terrain_subdivisions: valid,
+                ..Default::default()
+            };
+            assert!(
+                config.validate().is_ok(),
+                "terrain_subdivisions = {valid} should pass validation"
+            );
+        }
+
+        for invalid in [0, 9] {
+            let config = GraphicsConfig {
+                terrain_subdivisions: invalid,
+                ..Default::default()
+            };
+            assert!(
+                matches!(config.validate(), Err(GameConfigError::ValidationError(_))),
+                "terrain_subdivisions = {invalid} should fail validation"
+            );
         }
     }
 
@@ -2142,6 +2213,7 @@ mod tests {
                 shadow_quality: High,
                 show_combat_monster_hp_bars: false,
                 show_minimap: false,
+                terrain_splatting: false,
             ),
             audio: (
                 master_volume: 0.7,
@@ -2184,6 +2256,7 @@ mod tests {
         assert!(config.graphics.fullscreen);
         assert!(!config.graphics.show_combat_monster_hp_bars);
         assert!(!config.graphics.show_minimap);
+        assert!(!config.graphics.terrain_splatting);
         assert_eq!(config.audio.master_volume, 0.7);
         assert_eq!(config.camera.fov, 80.0);
     }
@@ -2236,6 +2309,11 @@ mod tests {
         let config = GameConfig::load_or_default(temp_file.path()).unwrap();
         assert!(config.graphics.show_combat_monster_hp_bars);
         assert!(config.graphics.show_minimap);
+        assert_eq!(
+            config.graphics.terrain_subdivisions,
+            DEFAULT_TERRAIN_SUBDIVISIONS
+        );
+        assert!(config.graphics.terrain_splatting);
     }
 
     #[test]
@@ -2401,6 +2479,23 @@ mod tests {
             config.show_minimap,
             "missing `show_minimap` field must default to true"
         );
+        assert!(
+            config.terrain_splatting,
+            "missing `terrain_splatting` field must default to true"
+        );
+    }
+
+    #[test]
+    fn test_graphics_config_terrain_splatting_ron_roundtrip() {
+        let original = GraphicsConfig {
+            terrain_splatting: false,
+            ..Default::default()
+        };
+        let serialized = ron::to_string(&original).expect("serialization must succeed");
+        let deserialized: GraphicsConfig =
+            ron::from_str(&serialized).expect("deserialization must succeed");
+        assert!(!deserialized.terrain_splatting);
+        assert_eq!(original, deserialized);
     }
 
     #[test]
