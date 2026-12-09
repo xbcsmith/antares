@@ -829,7 +829,9 @@ mod tests {
 
     #[test]
     fn test_vegetation_plan_uses_terrain_definition_for_forest_detection() {
-        use crate::domain::world::terrain::{TerrainDefinition, TerrainMeshStyle, TERRAIN_GROUND};
+        use crate::domain::world::terrain::{
+            TerrainDefinition, TerrainMeshStyle, DEFAULT_TERRAIN_UV_SCALE, TERRAIN_GROUND,
+        };
 
         // Custom terrain with Forest vegetation (not the built-in TERRAIN_FOREST ID)
         let custom_forest_id = 13_100u32;
@@ -845,6 +847,8 @@ mod tests {
                 blocked: false,
                 height: 2.2,
                 color: [0.1, 0.4, 0.1],
+                normal_texture_path: None,
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
             })
             .unwrap();
 

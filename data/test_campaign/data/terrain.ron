@@ -13,12 +13,14 @@
         id: 13001,
         name: "Campaign Grass",
         texture_path: "assets/textures/terrain/grass.png",
+        normal_texture_path: Some("assets/textures/terrain/grass_n.png"),
         roughness: 0.92,
         mesh_style: Flat,
         vegetation: GrassCover,
         blocked: false,
         height: 0.0,
         color: (0.2, 0.7, 0.2),
+        uv_scale: 0.75,
     ),
 
     // ── Volcanic Ash (13100 new) ───────────────────────────────────────────────
@@ -26,11 +28,13 @@
         id: 13100,
         name: "Volcanic Ash",
         texture_path: "assets/textures/terrain/ground.png",
+        normal_texture_path: Some("assets/textures/terrain/stone_n.png"),
         roughness: 0.70,
         mesh_style: Flat,
         vegetation: None,
         blocked: false,
         height: 0.0,
         color: (0.2, 0.2, 0.2),
+        uv_scale: 1.0,
     ),
 ]

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::advanced_grass::{GrassMaterial, GrassWindUniform, WindNoiseTexture};
+use super::water_material::{build_water_material, register_water_shader, WaterMaterial};
 use crate::domain::types;
 use crate::domain::world;
 use crate::domain::world::mark_visible_area;
@@ -10,6 +11,7 @@ use crate::domain::world::SpriteReference;
 use crate::game::components::creature::{CreatureVisual, LodState};
 use crate::game::components::furniture::{FurnitureEntity, Interactable, InteractionType};
 use crate::game::components::sprite::{ActorType, AnimatedSprite, TileSprite};
+use crate::game::components::terrain::{TerrainChunk, WaterChunk};
 use crate::game::resources::sprite_assets::SpriteAssets;
 use crate::game::resources::GlbHandleCache;
 use crate::game::resources::GlobalState;
@@ -26,19 +28,30 @@ use crate::game::systems::furniture_rendering::{
 };
 use crate::game::systems::glb_model::attach_glb_model;
 use crate::game::systems::glb_scene_loader::glb_scene_loader_system;
+use crate::game::systems::terrain_chunks::{
+    build_terrain_chunk_mesh, build_water_chunk_mesh, TERRAIN_CHUNK_SIZE,
+};
+use crate::game::systems::terrain_height::{
+    clamped_surface_tilt_quat, TerrainHeightField, MAX_TERRAIN_SUBDIVISIONS, MAX_TREE_TILT_RADIANS,
+    MAX_VEGETATION_TILT_RADIANS, MIN_TERRAIN_SUBDIVISIONS,
+};
+use crate::game::systems::terrain_splat_material::{
+    build_splat_control_and_weight_maps, register_terrain_splat_shader, TerrainSplatAtlasCache,
+    TerrainSplatExtension, TerrainSplatMaterial, TerrainSplatUniform,
+};
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
-use crate::game::systems::{advanced_trees, procedural_meshes, vegetation_placement};
+use crate::game::systems::{procedural_meshes, vegetation_placement};
+use bevy::ecs::system::SystemParam;
 
 const DEFAULT_NPC_SPRITE_PATH: &str = "sprites/placeholders/npc_placeholder.png";
 use crate::domain::world::terrain::{
-    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_GRASS, TERRAIN_GROUND,
-    TERRAIN_WATER,
+    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_WATER,
 };
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
 use ordered_float::OrderedFloat;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Type alias for mesh cache keys (width_x, height, width_z)
 type MeshDimensions = (OrderedFloat<f32>, OrderedFloat<f32>, OrderedFloat<f32>);
@@ -70,42 +83,99 @@ fn vegetation_anchor_tile_offset(
     anchor.center - vegetation_placement::tile_center(position)
 }
 
-fn rendered_tree_type_from_domain(tree_type: world::TreeType) -> advanced_trees::TreeType {
+/// Deterministic SplitMix64 hash mixing map ID, tile coordinates, per-tile
+/// vegetation sub-index, and species discriminant.
+fn splitmix64_hash(
+    map_id: types::MapId,
+    x: i32,
+    y: i32,
+    sub_index: u32,
+    species_discriminant: u32,
+) -> u64 {
+    let mut z: u64 = (map_id as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    z ^= (x as u32 as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z ^= (y as u32 as u64).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= ((sub_index as u64) << 32) | (species_discriminant as u64);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// Returns the canonical lowercase species tag for a domain [`world::TreeType`].
+fn species_tag_for_tree_type(tree_type: world::TreeType) -> &'static str {
     match tree_type {
-        world::TreeType::Oak => advanced_trees::TreeType::Oak,
-        world::TreeType::Pine => advanced_trees::TreeType::Pine,
-        world::TreeType::Birch => advanced_trees::TreeType::Birch,
-        world::TreeType::Willow => advanced_trees::TreeType::Willow,
-        world::TreeType::Dead => advanced_trees::TreeType::Dead,
-        world::TreeType::Shrub => advanced_trees::TreeType::Shrub,
-        world::TreeType::Palm => advanced_trees::TreeType::Palm,
+        world::TreeType::Oak => "oak",
+        world::TreeType::Pine => "pine",
+        world::TreeType::Birch => "birch",
+        world::TreeType::Willow => "willow",
+        world::TreeType::Dead => "dead",
+        world::TreeType::Shrub => "shrub",
+        world::TreeType::Palm => "palm",
     }
 }
 
-fn keyword_for_tree_type(tree_type: world::TreeType) -> Option<&'static str> {
+/// Returns a stable numeric discriminant (`0..=6`) for a domain [`world::TreeType`].
+fn species_discriminant(tree_type: world::TreeType) -> u32 {
     match tree_type {
-        world::TreeType::Oak => Some("oak"),
-        world::TreeType::Pine => Some("pine"),
-        world::TreeType::Dead => Some("dead"),
-        world::TreeType::Palm => Some("palm"),
-        world::TreeType::Shrub => Some("shrub"),
-        world::TreeType::Birch => Some("birch"),
-        world::TreeType::Willow => None,
+        world::TreeType::Oak => 0,
+        world::TreeType::Pine => 1,
+        world::TreeType::Birch => 2,
+        world::TreeType::Willow => 3,
+        world::TreeType::Dead => 4,
+        world::TreeType::Shrub => 5,
+        world::TreeType::Palm => 6,
     }
 }
 
-fn find_landscape_definition_for_tree_type(
-    tree_type: Option<world::TreeType>,
-    landscape: &world::LandscapeDatabase,
-) -> Option<&world::LandscapeDefinition> {
-    let keyword = match tree_type {
-        None => "oak",
-        Some(t) => keyword_for_tree_type(t)?,
+/// Resolves all registered landscape definitions matching `tree_type`, sorted
+/// deterministically by [`types::LandscapeId`].
+///
+/// Primary match checks `def.tags` case-insensitively against
+/// [`species_tag_for_tree_type`]. If no definitions carry an explicit species
+/// tag, falls back to a case-insensitive word-token match on `def.name`. Only
+/// definitions whose `mesh_id` resolves in `object_meshes` are returned.
+fn resolve_landscape_candidates_for_species<'a>(
+    tree_type: world::TreeType,
+    landscape: &'a world::LandscapeDatabase,
+    object_meshes: &world::ObjectMeshDatabase,
+) -> Vec<&'a world::LandscapeDefinition> {
+    let species_tag = species_tag_for_tree_type(tree_type);
+    let has_registered_mesh = |def: &&world::LandscapeDefinition| -> bool {
+        def.mesh_id
+            .is_some_and(|id| object_meshes.lookup(&id.to_string()).is_some())
     };
-    landscape
+
+    let mut candidates: Vec<&'a world::LandscapeDefinition> = landscape
         .all_definitions()
         .into_iter()
-        .find(|def| def.tags.iter().any(|tag| tag == keyword))
+        .filter(has_registered_mesh)
+        .filter(|def| {
+            def.tags
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(species_tag))
+        })
+        .collect();
+
+    if candidates.is_empty() {
+        candidates = landscape
+            .all_definitions()
+            .into_iter()
+            .filter(has_registered_mesh)
+            .filter(|def| {
+                def.name
+                    .split(|c: char| !c.is_alphanumeric())
+                    .any(|tok| tok.eq_ignore_ascii_case(species_tag))
+            })
+            .collect();
+    }
+
+    candidates.sort_by_key(|def| def.id);
+    candidates
 }
 
 /// Plugin that renders the current map using Bevy meshes/materials.
@@ -397,12 +467,58 @@ pub struct MapChangeEvent {
     pub is_portal: bool,
 }
 
+/// Registers `Assets<A>` only when not already present on `app`.
+///
+/// Bevy 0.19 `App::init_asset::<A>()` unconditionally creates a fresh
+/// `Assets<A>` and overwrites the existing resource, discarding previously
+/// registered assets (such as built-in PBR shaders and images) and invalidating
+/// pending `AssetServer` handle indices. Guarding on `contains_resource`
+/// makes plugin initialization truly idempotent.
+pub(crate) fn ensure_asset_registered<A: bevy::asset::Asset>(app: &mut App) {
+    if !app.world().contains_resource::<Assets<A>>() {
+        if app.world().contains_resource::<AssetServer>() {
+            app.init_asset::<A>();
+        } else {
+            app.init_resource::<Assets<A>>();
+        }
+    }
+}
+
+/// Idempotently registers terrain splat and water shaders, asset storage, and
+/// resources in both full-render and headless `MinimalPlugins` test apps.
+fn init_terrain_splat_assets(app: &mut App) {
+    app.init_resource::<TerrainHeightField>()
+        .init_resource::<TerrainSplatAtlasCache>();
+    ensure_asset_registered::<Shader>(app);
+    ensure_asset_registered::<Image>(app);
+    ensure_asset_registered::<TerrainSplatMaterial>(app);
+    ensure_asset_registered::<WaterMaterial>(app);
+    if let Some(mut shaders) = app.world_mut().get_resource_mut::<Assets<Shader>>() {
+        register_terrain_splat_shader(&mut shaders);
+        register_water_shader(&mut shaders);
+    }
+}
+
+/// Bundled material/image resources for map spawning to stay within Bevy's
+/// 16-parameter system tuple limit.
+#[derive(SystemParam)]
+struct MapMaterialAssets<'w> {
+    grass_materials: Option<ResMut<'w, Assets<GrassMaterial>>>,
+    images: Option<ResMut<'w, Assets<Image>>>,
+    splat_materials: Option<ResMut<'w, Assets<TerrainSplatMaterial>>>,
+    splat_atlas_cache: Option<ResMut<'w, TerrainSplatAtlasCache>>,
+    water_materials: Option<ResMut<'w, Assets<WaterMaterial>>>,
+}
+
 /// Plugin responsible for dynamic map management (spawning/despawning marker
 /// entities and event triggers when the current map changes).
 pub struct MapManagerPlugin;
 
 impl Plugin for MapManagerPlugin {
     fn build(&self, app: &mut App) {
+        // Register terrain splat/height assets idempotently for headless tests
+        init_terrain_splat_assets(app);
+
         // Register the map change message and the handler + spawn systems
         app.add_message::<MapChangeEvent>()
             .add_message::<DespawnRecruitableVisual>()
@@ -646,6 +762,7 @@ impl Plugin for MapRenderingPlugin {
         // Initialize the SpriteAssets resource so systems depending on it pass
         // Bevy's system validation at startup. Also register the sprite sheet
         // registry on startup so metadata is available before map spawn runs.
+        init_terrain_splat_assets(app);
         app.init_resource::<SpriteAssets>()
             .init_resource::<crate::game::resources::GrassQualitySettings>()
             .init_resource::<crate::game::resources::VegetationQualitySettings>()
@@ -689,7 +806,6 @@ impl Plugin for MapRenderingPlugin {
                     // GLB load error reporter — logs asset loading failures immediately
                     super::glb_scene_loader::glb_load_error_system,
                     // Vegetation performance systems for culling and LOD
-                    super::advanced_trees::tree_lod_switching_system,
                     super::advanced_grass::grass_distance_culling_system,
                     super::advanced_grass::grass_lod_system,
                     // Paint text onto procedural sign boards once the font is ready
@@ -713,7 +829,7 @@ fn spawn_map_system(
     commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<StandardMaterial>>,
-    grass_materials: ResMut<Assets<GrassMaterial>>,
+    map_materials: MapMaterialAssets,
     sprite_assets: ResMut<SpriteAssets>,
     asset_server: Res<AssetServer>,
     global_state: Res<GlobalState>,
@@ -725,7 +841,7 @@ fn spawn_map_system(
     wind_config: Option<Res<WindConfig>>,
     wind_noise: Option<Res<WindNoiseTexture>>,
     render_mode: Option<Res<super::grass_instancing::GrassRenderMode>>,
-    glb_cache: Res<GlbHandleCache>,
+    mut glb_cache: Option<ResMut<GlbHandleCache>>,
 ) {
     let wind_uniform = wind_config
         .as_deref()
@@ -738,23 +854,27 @@ fn spawn_map_system(
     grass_cache.set_wind(wind_uniform, noise_handle);
 
     let effective_render_mode = render_mode.as_deref().copied().unwrap_or_default();
+    let mut fallback_glb_cache = GlbHandleCache::default();
+    let glb_cache_mut: &mut GlbHandleCache = match glb_cache.as_deref_mut() {
+        Some(cache) => cache,
+        None => &mut fallback_glb_cache,
+    };
 
     spawn_map(
         commands,
         meshes,
         materials,
-        Some(grass_materials),
+        map_materials,
         sprite_assets,
         asset_server,
         &global_state,
         content,
         vegetation_quality.grass_quality_settings(),
-        *vegetation_quality,
         grass_cache.as_mut(),
         &terrain_cache,
         &mut cache,
         effective_render_mode,
-        &glb_cache,
+        glb_cache_mut,
     );
 }
 
@@ -940,7 +1060,7 @@ fn spawn_map_markers(
     mut commands: Commands,
     meshes: ResMut<Assets<Mesh>>,
     materials: ResMut<Assets<StandardMaterial>>,
-    grass_materials: Option<ResMut<Assets<GrassMaterial>>>,
+    map_materials: MapMaterialAssets,
     sprite_assets: ResMut<SpriteAssets>,
     asset_server: Res<AssetServer>,
     mut global_state: ResMut<GlobalState>,
@@ -952,7 +1072,7 @@ fn spawn_map_markers(
     wind_config: Option<Res<WindConfig>>,
     wind_noise: Option<Res<WindNoiseTexture>>,
     render_mode: Option<Res<super::grass_instancing::GrassRenderMode>>,
-    glb_cache: Option<Res<GlbHandleCache>>,
+    mut glb_cache: Option<ResMut<GlbHandleCache>>,
 ) {
     let current = global_state.0.world.current_map;
 
@@ -1021,13 +1141,16 @@ fn spawn_map_markers(
             .unwrap_or_default();
         grass_cache.set_wind(wind_uniform, noise_handle);
         let effective_render_mode = render_mode.as_deref().copied().unwrap_or_default();
-        let default_glb_cache = GlbHandleCache::default();
-        let glb_cache_ref: &GlbHandleCache = glb_cache.as_deref().unwrap_or(&default_glb_cache);
+        let mut fallback_glb_cache = GlbHandleCache::default();
+        let glb_cache_mut: &mut GlbHandleCache = match glb_cache.as_deref_mut() {
+            Some(cache) => cache,
+            None => &mut fallback_glb_cache,
+        };
         spawn_map(
             commands,
             meshes,
             materials,
-            grass_materials,
+            map_materials,
             sprite_assets,
             asset_server,
             &global_state,
@@ -1037,12 +1160,11 @@ fn spawn_map_markers(
                 .copied()
                 .unwrap_or_default()
                 .grass_quality_settings(),
-            vegetation_quality.as_deref().copied().unwrap_or_default(),
             &mut grass_cache,
             cache_ref,
             &mut procedural_cache,
             effective_render_mode,
-            glb_cache_ref,
+            glb_cache_mut,
         );
     } else {
         // Current map id is set to an unknown map - leave the world empty
@@ -1077,6 +1199,7 @@ fn get_or_create_mesh(
 /// Note: Spawned entities are tagged with `MapEntity` for lifecycle management
 /// but also tags spawned visual entities with `MapEntity` and `TileCoord` so
 /// they are part of the dynamic despawn/spawn lifecycle.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn terrain_material_with_optional_tint(
     terrain: crate::domain::types::TerrainId,
@@ -1123,66 +1246,90 @@ fn terrain_material_with_optional_tint(
     }
 }
 
+/// Spawns a terrain vegetation instance (tree or understory shrub) by resolving
+/// all matching landscape mesh definitions for `tree_type` and selecting a
+/// variant, yaw, uniform scale jitter, and slope-clamped trunk tilt
+/// deterministically from `(map_id, position, sub_index, tree_type)`.
+///
+/// If no matching landscape definition with a registered mesh exists, logs a
+/// rate-limited warning once per `(map_id, tree_type)` and returns `false`
+/// without spawning any fallback primitives.
 #[allow(clippy::too_many_arguments)]
-fn try_spawn_terrain_tree_as_landscape_mesh(
+fn spawn_terrain_vegetation_as_landscape_mesh(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     asset_server: &AssetServer,
     map_id: types::MapId,
     position: types::Position,
-    tree_type: Option<world::TreeType>,
+    tree_type: world::TreeType,
+    sub_index: u32,
     anchor: vegetation_placement::VegetationAnchor,
+    visual: &world::TileVisualMetadata,
     landscape: &world::LandscapeDatabase,
     object_meshes: &world::ObjectMeshDatabase,
-    glb_cache: &GlbHandleCache,
+    glb_cache: &mut GlbHandleCache,
+    height_field: &TerrainHeightField,
+    warned_missing: &mut HashSet<(types::MapId, u32)>,
 ) -> bool {
-    let Some(definition) = find_landscape_definition_for_tree_type(tree_type, landscape) else {
-        warn!(
-            x = position.x,
-            y = position.y,
-            ?tree_type,
-            "No landscape definition found for tree type — falling back to procedural"
-        );
+    let candidates = resolve_landscape_candidates_for_species(tree_type, landscape, object_meshes);
+    let discriminant = species_discriminant(tree_type);
+    if candidates.is_empty() {
+        if warned_missing.insert((map_id, discriminant)) {
+            tracing::warn!(
+                "No landscape mesh definition found for species {:?} on map {}; skipping vegetation spawn",
+                tree_type,
+                map_id
+            );
+        }
         return false;
-    };
+    }
+
+    let h = splitmix64_hash(map_id, position.x, position.y, sub_index, discriminant);
+    let definition = candidates[(h as usize) % candidates.len()];
     let Some(mesh_id) = definition.mesh_id else {
-        warn!(
-            x = position.x,
-            y = position.y,
-            ?tree_type,
-            landscape_id = definition.id,
-            "Landscape definition has no mesh_id — falling back to procedural"
-        );
         return false;
     };
     let Some(mesh_def) = object_meshes.lookup(&mesh_id.to_string()) else {
-        warn!(
-            x = position.x,
-            y = position.y,
-            ?tree_type,
-            mesh_id,
-            "Mesh not found in object mesh registry — falling back to procedural"
-        );
         return false;
     };
+
+    let yaw_deg = visual.rotation_y.unwrap_or_else(|| {
+        let frac = ((h >> 16) & 0xFFFF) as f32 / 65535.0;
+        frac * 360.0
+    });
+    let scale_frac = ((h >> 32) & 0xFFFF) as f32 / 65535.0;
+    let jitter_scale = 0.85 + scale_frac * (1.18 - 0.85);
+    let total_scale = definition.default_scale * visual.scale.unwrap_or(1.0) * jitter_scale;
+
+    let anchor_offset = vegetation_anchor_tile_offset(anchor, position);
+    let wx = position.x as f32 + TILE_CENTER_OFFSET + anchor_offset.x;
+    let wz = position.y as f32 + TILE_CENTER_OFFSET + anchor_offset.y;
+    let max_tilt = if tree_type == world::TreeType::Shrub {
+        MAX_VEGETATION_TILT_RADIANS
+    } else {
+        MAX_TREE_TILT_RADIANS
+    };
+    let tilt_quat = clamped_surface_tilt_quat(height_field.sample_normal(wx, wz), max_tilt);
+
     debug!(
         x = position.x,
         y = position.y,
+        sub_index,
         ?tree_type,
         landscape_id = definition.id,
         mesh_id,
-        "Spawning imported landscape mesh for terrain tree"
+        "Spawning deterministic landscape mesh for terrain vegetation"
     );
-    let anchor_offset = vegetation_anchor_tile_offset(anchor, position);
+
     let mut placement = world::LandscapePlacement::new(definition.id, position);
     placement.offset = Some([anchor_offset.x, anchor_offset.y]);
     if anchor.y_offset != 0.0 {
         placement.y_offset = Some(anchor.y_offset);
     }
-    if anchor.rotation_y_radians != 0.0 {
-        placement.rotation_y = Some(anchor.rotation_y_radians.to_degrees());
-    }
+    placement.rotation_y = Some(yaw_deg);
+    placement.scale = Some(total_scale);
+
     spawn_imported_landscape_mesh(
         commands,
         meshes,
@@ -1195,6 +1342,8 @@ fn try_spawn_terrain_tree_as_landscape_mesh(
         mesh_id,
         mesh_def,
         glb_cache,
+        height_field,
+        Some(tilt_quat),
     );
     true
 }
@@ -1208,7 +1357,8 @@ fn spawn_landscape_placements(
     map: &world::Map,
     landscape: &world::LandscapeDatabase,
     object_meshes: &world::ObjectMeshDatabase,
-    glb_cache: &GlbHandleCache,
+    glb_cache: &mut GlbHandleCache,
+    height_field: &TerrainHeightField,
 ) {
     for (placement_index, placement) in map.landscape_placements.iter().enumerate() {
         if !map.is_valid_position(placement.position) {
@@ -1245,6 +1395,8 @@ fn spawn_landscape_placements(
                     mesh_id,
                     mesh_def,
                     glb_cache,
+                    height_field,
+                    None,
                 );
                 continue;
             }
@@ -1263,6 +1415,7 @@ fn spawn_landscape_placements(
             Some(placement_index),
             placement,
             definition,
+            height_field,
         );
     }
 }
@@ -1471,6 +1624,7 @@ fn event_mesh_rotation(
 ///   messages and passive cleanup via `cleanup_event_mesh_markers`
 ///
 /// Called by `spawn_map` immediately after the tile grid is built.
+#[allow(clippy::too_many_arguments)]
 fn spawn_event_meshes(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1479,6 +1633,7 @@ fn spawn_event_meshes(
     map: &world::Map,
     object_meshes: &world::ObjectMeshDatabase,
     glb_cache: &GlbHandleCache,
+    height_field: &TerrainHeightField,
 ) {
     for (position, event) in map.events.iter() {
         let mesh_id_str: &str = match event {
@@ -1500,18 +1655,17 @@ fn spawn_event_meshes(
             _ => continue,
         };
 
-        let x = position.x as f32;
-        let y = position.y as f32;
+        let wx = position.x as f32 + TILE_CENTER_OFFSET;
+        let wz = position.y as f32 + TILE_CENTER_OFFSET;
 
         let resolved = object_meshes.lookup(mesh_id_str);
         let rotation = event_mesh_rotation(map, *position, event);
 
         let root = if let Some(creature_def) = resolved {
             // Lift the spawn position so the object's lowest vertex rests on the
-            // ground plane (Y = 0), matching the NPC/encounter spawning convention.
-            // The old hardcoded Y = 0.5 caused all event-mesh objects to float.
-            let ground_y = creature_def.foot_ground_offset();
-            let world_pos = Vec3::new(x + TILE_CENTER_OFFSET, ground_y, y + TILE_CENTER_OFFSET);
+            // terrain surface at this tile, matching the NPC/encounter convention.
+            let ground_y = height_field.sample(wx, wz);
+            let world_pos = Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz);
 
             // GLB rendering path: use WorldAssetRoot when glb_path is set.
             // If the handle is not yet cached, load on-demand — the WorldInstanceSpawner
@@ -1630,9 +1784,10 @@ fn spawn_event_meshes(
                 perceptual_roughness: 0.7,
                 ..default()
             });
-            // Place the centre of the 0.8-tall placeholder cube at Y = 0.4 so its
-            // bottom face sits flush with the ground plane (Y = 0).
-            let world_pos = Vec3::new(x + TILE_CENTER_OFFSET, 0.4, y + TILE_CENTER_OFFSET);
+            // Place the centre of the 0.8-tall placeholder cube 0.4 units above the
+            // terrain surface so its bottom face sits flush with the ground.
+            let ground_y = height_field.sample(wx, wz);
+            let world_pos = Vec3::new(wx, ground_y + 0.4, wz);
             commands
                 .spawn((
                     Mesh3d(placeholder_mesh),
@@ -1670,9 +1825,15 @@ fn spawn_imported_landscape_mesh(
     definition: &world::LandscapeDefinition,
     mesh_id: types::LandscapeMeshId,
     creature_def: &crate::domain::visual::CreatureDefinition,
-    glb_cache: &GlbHandleCache,
+    glb_cache: &mut GlbHandleCache,
+    height_field: &TerrainHeightField,
+    surface_tilt: Option<Quat>,
 ) -> Entity {
-    let mut root_transform = landscape_root_transform(placement, definition, creature_def.scale);
+    let mut root_transform =
+        landscape_root_transform(placement, definition, creature_def.scale, height_field);
+    if let Some(tilt_quat) = surface_tilt {
+        root_transform.rotation = tilt_quat * root_transform.rotation;
+    }
     // `y_offset` on the placement stays a manual adjustment on top of the lift.
     root_transform.translation.y += ground_lift(creature_def, root_transform.scale.y);
     let root = commands
@@ -1696,19 +1857,22 @@ fn spawn_imported_landscape_mesh(
         .id();
 
     // GLB rendering path: add WorldAssetRoot when glb_path is set.
-    // If the handle is not yet cached, load on-demand — the WorldInstanceSpawner
-    // will populate the entity's children once the asset finishes loading.
+    // Cache handles on first load so repeated tiles reuse the same Handle<WorldAsset>.
     if let Some(glb_path) = creature_def.glb_path.as_deref() {
-        let handle = glb_cache.scenes.get(glb_path).cloned().unwrap_or_else(|| {
-            info!(
-                landscape_id = placement.landscape_id,
-                glb_path, "Landscape GLB on-demand load"
-            );
-            asset_server.load(
-                GltfAssetLabel::Scene(creature_def.glb_scene_index)
-                    .from_asset(glb_path.to_string()),
-            )
-        });
+        let handle = glb_cache
+            .scenes
+            .entry(glb_path.to_string())
+            .or_insert_with(|| {
+                info!(
+                    landscape_id = placement.landscape_id,
+                    glb_path, "Landscape GLB on-demand load"
+                );
+                asset_server.load(
+                    GltfAssetLabel::Scene(creature_def.glb_scene_index)
+                        .from_asset(glb_path.to_string()),
+                )
+            })
+            .clone();
         attach_glb_model(commands, root, handle, creature_def);
         return root;
     }
@@ -1765,6 +1929,7 @@ fn spawn_imported_landscape_mesh(
     root
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_fallback_landscape_marker(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
@@ -1773,6 +1938,7 @@ fn spawn_fallback_landscape_marker(
     placement_index: Option<usize>,
     placement: &world::LandscapePlacement,
     definition: &world::LandscapeDefinition,
+    height_field: &TerrainHeightField,
 ) -> Entity {
     let color = match definition.category {
         world::LandscapeCategory::Tree => Color::srgb(0.18, 0.55, 0.16),
@@ -1794,7 +1960,7 @@ fn spawn_fallback_landscape_marker(
         perceptual_roughness: 0.85,
         ..default()
     });
-    let transform = landscape_root_transform(placement, definition, 1.0);
+    let transform = landscape_root_transform(placement, definition, 1.0, height_field);
 
     commands
         .spawn((
@@ -1976,21 +2142,22 @@ fn landscape_root_transform(
     placement: &world::LandscapePlacement,
     definition: &world::LandscapeDefinition,
     mesh_scale: f32,
+    height_field: &TerrainHeightField,
 ) -> Transform {
     let offset = placement.offset.unwrap_or([0.0, 0.0]);
     let scale = placement
         .effective_scale(definition.default_scale)
         .max(0.0001)
         * mesh_scale;
-    Transform::from_xyz(
-        placement.position.x as f32 + TILE_CENTER_OFFSET + offset[0],
-        placement.y_offset.unwrap_or(0.0),
-        placement.position.y as f32 + TILE_CENTER_OFFSET + offset[1],
-    )
-    .with_rotation(Quat::from_rotation_y(
-        placement.rotation_y.unwrap_or(0.0).to_radians(),
-    ))
-    .with_scale(Vec3::splat(scale))
+    let wx = placement.position.x as f32 + TILE_CENTER_OFFSET + offset[0];
+    let wz = placement.position.y as f32 + TILE_CENTER_OFFSET + offset[1];
+    let ground_y = height_field.sample(wx, wz);
+    let y = ground_y + placement.y_offset.unwrap_or(0.0);
+    Transform::from_xyz(wx, y, wz)
+        .with_rotation(Quat::from_rotation_y(
+            placement.rotation_y.unwrap_or(0.0).to_radians(),
+        ))
+        .with_scale(Vec3::splat(scale))
 }
 
 fn landscape_material(
@@ -2049,18 +2216,17 @@ fn spawn_map(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut grass_materials: Option<ResMut<Assets<GrassMaterial>>>,
+    mut map_materials: MapMaterialAssets,
     mut sprite_assets: ResMut<SpriteAssets>,
     asset_server: Res<AssetServer>,
     global_state: &crate::game::resources::GlobalState,
     content: Res<crate::application::resources::GameContent>,
     quality_settings: crate::game::resources::GrassQualitySettings,
-    vegetation_quality: crate::game::resources::VegetationQualitySettings,
     grass_cache: &mut super::advanced_grass::GrassAssetCache,
     terrain_cache: &TerrainMaterialCache,
     procedural_cache: &mut super::procedural_meshes::ProceduralMeshCache,
     render_mode: super::grass_instancing::GrassRenderMode,
-    glb_cache: &GlbHandleCache,
+    glb_cache: &mut GlbHandleCache,
 ) {
     debug!("spawn_map system called");
     let game_state = &global_state.0;
@@ -2078,59 +2244,190 @@ fn spawn_map(
         // floor_rgb is kept as the fallback for the def-driven wall tint.
         let floor_rgb = (0.3_f32, 0.3_f32, 0.3_f32);
         let wall_base_rgb = (0.6_f32, 0.6_f32, 0.6_f32);
-
-        let floor_color = Color::srgb(floor_rgb.0, floor_rgb.1, floor_rgb.2);
         let wall_base_color = Color::srgb(wall_base_rgb.0, wall_base_rgb.1, wall_base_rgb.2);
-        let water_color = Color::srgb(0.2_f32, 0.4_f32, 0.8_f32);
-        let grass_color = Color::srgb(0.3_f32, 0.5_f32, 0.2_f32);
 
-        // Look up cached textured materials, falling back to flat-colour
-        // materials if the cache is not yet populated (e.g. in tests that do
-        // not run the terrain-materials startup system).
-        let floor_material = terrain_cache
-            .get(TERRAIN_GROUND)
-            .cloned()
-            .unwrap_or_else(|| {
-                materials.add(StandardMaterial {
-                    base_color: floor_color,
-                    perceptual_roughness: 0.95,
-                    ..default()
-                })
+        let mut grass_materials = map_materials.grass_materials;
+
+        // Build deterministic continuous terrain heightfield and spawn 16x16 terrain chunks.
+        let subdivisions = global_state
+            .0
+            .config
+            .graphics
+            .terrain_subdivisions
+            .clamp(MIN_TERRAIN_SUBDIVISIONS, MAX_TERRAIN_SUBDIVISIONS);
+        let splatting_enabled = global_state.0.config.graphics.terrain_splatting;
+        let height_field = TerrainHeightField::from_map(map, &content.0.terrain, subdivisions);
+
+        let campaign_root = global_state
+            .0
+            .campaign
+            .as_ref()
+            .map(|c| c.root_path.clone())
+            .or_else(|| {
+                std::env::var("BEVY_ASSET_ROOT")
+                    .ok()
+                    .filter(|v| !v.is_empty())
+                    .map(std::path::PathBuf::from)
             });
 
-        let water_material = terrain_cache
-            .get(TERRAIN_WATER)
-            .cloned()
-            .unwrap_or_else(|| {
-                materials.add(StandardMaterial {
-                    base_color: water_color,
-                    perceptual_roughness: 0.10,
-                    ..default()
-                })
-            });
+        let splat_material_handle: Option<Handle<TerrainSplatMaterial>> = match (
+            map_materials.images.as_mut(),
+            map_materials.splat_materials.as_mut(),
+            map_materials.splat_atlas_cache.as_mut(),
+        ) {
+            (Some(images), Some(splat_materials), Some(atlas_cache)) => {
+                let (mapping, albedo_array, normal_array) =
+                    atlas_cache.get_or_build(campaign_root.as_deref(), &content.0.terrain, images);
+                let (control_img, weight_img) = build_splat_control_and_weight_maps(map, &mapping);
+                let control_map = images.add(control_img);
+                let weight_map = images.add(weight_img);
+                let params = TerrainSplatUniform::from_mapping(map, &mapping, splatting_enabled);
 
-        let grass_material = terrain_cache
-            .get(TERRAIN_GRASS)
-            .cloned()
-            .unwrap_or_else(|| {
-                materials.add(StandardMaterial {
-                    base_color: grass_color,
-                    perceptual_roughness: 0.90,
-                    ..default()
-                })
-            });
+                Some(splat_materials.add(TerrainSplatMaterial {
+                    base: StandardMaterial {
+                        base_color: Color::WHITE,
+                        perceptual_roughness: 0.85,
+                        reflectance: 0.2,
+                        ..default()
+                    },
+                    extension: TerrainSplatExtension {
+                        params,
+                        albedo_array,
+                        normal_array,
+                        control_map,
+                        weight_map,
+                    },
+                }))
+            }
+            _ => None,
+        };
 
-        // Standard meshes for flat terrain (no height)
-        let floor_mesh = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
-        let water_mesh = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
+        let fallback_chunk_material = if splat_material_handle.is_none() {
+            Some(materials.add(StandardMaterial {
+                base_color: Color::WHITE,
+                perceptual_roughness: 0.85,
+                reflectance: 0.2,
+                ..default()
+            }))
+        } else {
+            None
+        };
 
-        // Iterate over tiles
+        let water_material_handle: Option<Handle<WaterMaterial>> = match (
+            map_materials.images.as_mut(),
+            map_materials.water_materials.as_mut(),
+        ) {
+            (Some(images), Some(water_materials)) => {
+                Some(water_materials.add(build_water_material(campaign_root.as_deref(), images)))
+            }
+            _ => None,
+        };
+
+        let fallback_water_material = if water_material_handle.is_none() {
+            let water_color = Color::srgb(0.2_f32, 0.4_f32, 0.8_f32);
+            Some(
+                terrain_cache
+                    .get(TERRAIN_WATER)
+                    .cloned()
+                    .unwrap_or_else(|| {
+                        materials.add(StandardMaterial {
+                            base_color: water_color,
+                            perceptual_roughness: 0.10,
+                            ..default()
+                        })
+                    }),
+            )
+        } else {
+            None
+        };
+
+        let chunks_x = map.width.div_ceil(TERRAIN_CHUNK_SIZE);
+        let chunks_z = map.height.div_ceil(TERRAIN_CHUNK_SIZE);
+        for chunk_z in 0..chunks_z {
+            for chunk_x in 0..chunks_x {
+                let chunk_mesh = meshes.add(build_terrain_chunk_mesh(
+                    &height_field,
+                    map,
+                    &content.0.terrain,
+                    chunk_x,
+                    chunk_z,
+                ));
+                if let Some(ref splat_handle) = splat_material_handle {
+                    commands.spawn((
+                        Mesh3d(chunk_mesh),
+                        MeshMaterial3d(splat_handle.clone()),
+                        Transform::IDENTITY,
+                        GlobalTransform::default(),
+                        Visibility::default(),
+                        MapEntity(map.id),
+                        TerrainChunk {
+                            map_id: map.id,
+                            chunk_x,
+                            chunk_z,
+                        },
+                    ));
+                } else if let Some(ref fallback_handle) = fallback_chunk_material {
+                    commands.spawn((
+                        Mesh3d(chunk_mesh),
+                        MeshMaterial3d(fallback_handle.clone()),
+                        Transform::IDENTITY,
+                        GlobalTransform::default(),
+                        Visibility::default(),
+                        MapEntity(map.id),
+                        TerrainChunk {
+                            map_id: map.id,
+                            chunk_x,
+                            chunk_z,
+                        },
+                    ));
+                }
+
+                if let Some(water_chunk_mesh) =
+                    build_water_chunk_mesh(map, &content.0.terrain, chunk_x, chunk_z, subdivisions)
+                {
+                    let water_mesh_handle = meshes.add(water_chunk_mesh);
+                    if let Some(ref water_mat_handle) = water_material_handle {
+                        commands.spawn((
+                            Mesh3d(water_mesh_handle),
+                            MeshMaterial3d(water_mat_handle.clone()),
+                            Transform::IDENTITY,
+                            GlobalTransform::default(),
+                            Visibility::default(),
+                            MapEntity(map.id),
+                            WaterChunk {
+                                map_id: map.id,
+                                chunk_x,
+                                chunk_z,
+                            },
+                        ));
+                    } else if let Some(ref fallback_handle) = fallback_water_material {
+                        commands.spawn((
+                            Mesh3d(water_mesh_handle),
+                            MeshMaterial3d(fallback_handle.clone()),
+                            Transform::IDENTITY,
+                            GlobalTransform::default(),
+                            Visibility::default(),
+                            MapEntity(map.id),
+                            WaterChunk {
+                                map_id: map.id,
+                                chunk_x,
+                                chunk_z,
+                            },
+                        ));
+                    }
+                }
+            }
+        }
+
+        // Rate-limit missing species warnings to once per (map_id, species).
+        let mut warned_missing_species: HashSet<(types::MapId, u32)> = HashSet::new();
+
+        // Iterate over tiles for vegetation and walls (ground/mountain/water geometry
+        // is emitted by the TerrainChunk meshes above).
         for y in 0..map.height {
             for x in 0..map.width {
                 let pos = types::Position::new(x as i32, y as i32);
                 if let Some(tile) = map.get_tile(pos) {
-                    // Render based on terrain type: look up TerrainDefinition once per tile
-                    // to drive mesh style, height, and vegetation dispatch.
                     let def = content.0.terrain.get_by_id(tile.terrain);
                     let mesh_style = def.map(|d| d.mesh_style).unwrap_or(TerrainMeshStyle::Flat);
                     let terrain_height = def.map(|d| d.height).unwrap_or(0.0);
@@ -2138,83 +2435,7 @@ fn spawn_map(
                         def.is_some_and(|d| d.vegetation != TerrainVegetation::None);
                     let is_forest = def.is_some_and(|d| d.vegetation == TerrainVegetation::Forest);
                     match mesh_style {
-                        TerrainMeshStyle::Water => {
-                            // Render water slightly below at y = -0.1
-                            commands.spawn((
-                                Mesh3d(water_mesh.clone()),
-                                MeshMaterial3d(
-                                    terrain_cache
-                                        .get(tile.terrain)
-                                        .cloned()
-                                        .unwrap_or_else(|| water_material.clone()),
-                                ),
-                                Transform::from_xyz(
-                                    x as f32 + TILE_CENTER_OFFSET,
-                                    -0.1,
-                                    y as f32 + TILE_CENTER_OFFSET,
-                                ),
-                                GlobalTransform::default(),
-                                Visibility::default(),
-                                MapEntity(map.id),
-                                TileCoord(pos),
-                            ));
-                        }
-                        TerrainMeshStyle::Mountain => {
-                            // Use terrain_height from TerrainDefinition
-                            let (width_x, height, width_z) =
-                                tile.visual.mesh_dimensions(tile.wall_type, terrain_height);
-                            let mesh = get_or_create_mesh(
-                                &mut meshes,
-                                &mut mesh_cache,
-                                width_x,
-                                height,
-                                width_z,
-                            );
-                            let y_pos = tile.visual.mesh_y_position(tile.wall_type, terrain_height);
-
-                            // Apply color tint if specified while preserving
-                            // the cached textured source material when
-                            // available. Cached material assets are never
-                            // mutated in place.
-                            let source_material = terrain_cache
-                                .get(tile.terrain)
-                                .and_then(|handle| materials.get(handle))
-                                .cloned();
-                            let material = terrain_material_with_optional_tint(
-                                tile.terrain,
-                                tile.visual.color_tint,
-                                terrain_cache,
-                                source_material,
-                                &mut materials,
-                                Color::srgb(
-                                    def.map(|d| d.color[0]).unwrap_or(0.5),
-                                    def.map(|d| d.color[1]).unwrap_or(0.5),
-                                    def.map(|d| d.color[2]).unwrap_or(0.5),
-                                ),
-                                def.map(|d| d.roughness).unwrap_or(0.85),
-                            );
-
-                            // Apply rotation if specified
-                            let rotation = bevy::prelude::Quat::from_rotation_y(
-                                tile.visual.rotation_y_radians(),
-                            );
-                            let transform = Transform::from_xyz(
-                                x as f32 + TILE_CENTER_OFFSET,
-                                y_pos,
-                                y as f32 + TILE_CENTER_OFFSET,
-                            )
-                            .with_rotation(rotation);
-
-                            commands.spawn((
-                                Mesh3d(mesh),
-                                MeshMaterial3d(material),
-                                transform,
-                                GlobalTransform::default(),
-                                Visibility::default(),
-                                MapEntity(map.id),
-                                TileCoord(pos),
-                            ));
-                        }
+                        TerrainMeshStyle::Water | TerrainMeshStyle::Mountain => {}
                         TerrainMeshStyle::Flat if has_vegetation => {
                             let vegetation_plan = vegetation_placement::tile_vegetation_plan(
                                 tile,
@@ -2225,181 +2446,106 @@ fn spawn_map(
                             let should_spawn_procedural =
                                 should_spawn_procedural_vegetation(tile, def);
 
-                            // Render vegetation floor using the terrain's cached material
-                            let tile_material = terrain_cache
-                                .get(tile.terrain)
-                                .cloned()
-                                .unwrap_or_else(|| grass_material.clone());
-                            commands.spawn((
-                                Mesh3d(floor_mesh.clone()),
-                                MeshMaterial3d(tile_material),
-                                Transform::from_xyz(
-                                    x as f32 + TILE_CENTER_OFFSET,
-                                    0.0,
-                                    y as f32 + TILE_CENTER_OFFSET,
-                                ),
-                                GlobalTransform::default(),
-                                Visibility::default(),
-                                MapEntity(map.id),
-                                TileCoord(pos),
-                            ));
-
-                            // Spawn tree/shrub if specified in metadata, or default for Forest.
+                            // Spawn tree/shrub if specified in metadata, or default Oak for Forest.
                             // The vegetation plan supplies deterministic offsets and exclusion
                             // footprints so trunks, shrubs, and grass do not all stack at tile center.
-                            // Imported landscape meshes are preferred when the active campaign defines
-                            // matching landscape definitions; procedural trees are the fallback for
-                            // missing definitions, missing meshes, Birch, and Willow.
+                            // All terrain vegetation resolves through the 3-tier GLB landscape
+                            // registry; species without matching definitions log a rate-limited
+                            // warning and skip spawning.
                             let tree_type = tile.visual.tree_type;
                             if should_spawn_procedural {
                                 if let Some(t) = tree_type {
-                                    let rendered_t = rendered_tree_type_from_domain(t);
-
-                                    if rendered_t == advanced_trees::TreeType::Shrub {
-                                        for &shrub_anchor in &vegetation_plan.shrub_anchors {
-                                            let spawned = try_spawn_terrain_tree_as_landscape_mesh(
+                                    if t == world::TreeType::Shrub {
+                                        for (shrub_idx, &shrub_anchor) in
+                                            vegetation_plan.shrub_anchors.iter().enumerate()
+                                        {
+                                            spawn_terrain_vegetation_as_landscape_mesh(
                                                 &mut commands,
                                                 meshes.as_mut(),
                                                 materials.as_mut(),
                                                 &asset_server,
                                                 map.id,
                                                 pos,
-                                                Some(t),
+                                                world::TreeType::Shrub,
+                                                shrub_idx as u32,
                                                 shrub_anchor,
+                                                &tile.visual,
                                                 &content.0.landscape,
                                                 &content.0.object_meshes,
                                                 glb_cache,
+                                                &height_field,
+                                                &mut warned_missing_species,
                                             );
-                                            if !spawned {
-                                                let mut ctx = procedural_meshes::MeshSpawnContext {
-                                                    commands: &mut commands,
-                                                    materials: &mut materials,
-                                                    meshes: &mut meshes,
-                                                    cache: procedural_cache,
-                                                };
-                                                procedural_meshes::spawn_tree_with_offset_with_quality(
-                                                    &mut ctx,
-                                                    &asset_server,
-                                                    pos,
-                                                    map.id,
-                                                    Some(&tile.visual),
-                                                    Some(advanced_trees::TreeType::Shrub),
-                                                    vegetation_anchor_tile_offset(shrub_anchor, pos),
-                                                    &vegetation_quality,
-                                                );
-                                            }
                                         }
                                     } else if let Some(tree_anchor) = vegetation_plan.tree_anchor {
-                                        let spawned = try_spawn_terrain_tree_as_landscape_mesh(
+                                        spawn_terrain_vegetation_as_landscape_mesh(
                                             &mut commands,
                                             meshes.as_mut(),
                                             materials.as_mut(),
                                             &asset_server,
                                             map.id,
                                             pos,
-                                            Some(t),
+                                            t,
+                                            0,
                                             tree_anchor,
+                                            &tile.visual,
                                             &content.0.landscape,
                                             &content.0.object_meshes,
                                             glb_cache,
+                                            &height_field,
+                                            &mut warned_missing_species,
                                         );
-                                        if !spawned {
-                                            let mut ctx = procedural_meshes::MeshSpawnContext {
-                                                commands: &mut commands,
-                                                materials: &mut materials,
-                                                meshes: &mut meshes,
-                                                cache: procedural_cache,
-                                            };
-                                            procedural_meshes::spawn_tree_with_offset_with_quality(
-                                                &mut ctx,
-                                                &asset_server,
-                                                pos,
-                                                map.id,
-                                                Some(&tile.visual),
-                                                Some(rendered_t),
-                                                vegetation_anchor_tile_offset(tree_anchor, pos),
-                                                &vegetation_quality,
-                                            );
-                                        }
                                     }
                                 } else if is_forest {
                                     // Default tree for Forest terrain with no explicit tree type.
                                     if let Some(tree_anchor) = vegetation_plan.tree_anchor {
-                                        let spawned = try_spawn_terrain_tree_as_landscape_mesh(
+                                        spawn_terrain_vegetation_as_landscape_mesh(
                                             &mut commands,
                                             meshes.as_mut(),
                                             materials.as_mut(),
                                             &asset_server,
                                             map.id,
                                             pos,
-                                            None,
+                                            world::TreeType::Oak,
+                                            0,
                                             tree_anchor,
+                                            &tile.visual,
                                             &content.0.landscape,
                                             &content.0.object_meshes,
                                             glb_cache,
+                                            &height_field,
+                                            &mut warned_missing_species,
                                         );
-                                        if !spawned {
-                                            let mut ctx = procedural_meshes::MeshSpawnContext {
-                                                commands: &mut commands,
-                                                materials: &mut materials,
-                                                meshes: &mut meshes,
-                                                cache: procedural_cache,
-                                            };
-                                            procedural_meshes::spawn_tree_with_offset_with_quality(
-                                                &mut ctx,
-                                                &asset_server,
-                                                pos,
-                                                map.id,
-                                                Some(&tile.visual),
-                                                None,
-                                                vegetation_anchor_tile_offset(tree_anchor, pos),
-                                                &vegetation_quality,
-                                            );
-                                        }
                                     }
                                 }
                             }
 
-                            // Extra shrubs for forest composition are now deterministic plan anchors.
-                            // They are placed outside tree trunk exclusion radii instead of using
-                            // runtime randomness at the tile center.
-                            // Prefer imported brush/shrub landscape meshes; fall back to procedural.
+                            // Extra shrubs for forest composition are deterministic plan anchors
+                            // placed outside tree trunk exclusion radii.
                             if should_spawn_procedural
                                 && should_spawn_extra_forest_shrub(is_forest, false)
                                 && tree_type != Some(world::TreeType::Shrub)
                             {
-                                for &shrub_anchor in &vegetation_plan.shrub_anchors {
-                                    let spawned = try_spawn_terrain_tree_as_landscape_mesh(
+                                for (shrub_idx, &shrub_anchor) in
+                                    vegetation_plan.shrub_anchors.iter().enumerate()
+                                {
+                                    spawn_terrain_vegetation_as_landscape_mesh(
                                         &mut commands,
                                         meshes.as_mut(),
                                         materials.as_mut(),
                                         &asset_server,
                                         map.id,
                                         pos,
-                                        Some(world::TreeType::Shrub),
+                                        world::TreeType::Shrub,
+                                        shrub_idx as u32,
                                         shrub_anchor,
+                                        &tile.visual,
                                         &content.0.landscape,
                                         &content.0.object_meshes,
                                         glb_cache,
+                                        &height_field,
+                                        &mut warned_missing_species,
                                     );
-                                    if !spawned {
-                                        let mut ctx = procedural_meshes::MeshSpawnContext {
-                                            commands: &mut commands,
-                                            materials: &mut materials,
-                                            meshes: &mut meshes,
-                                            cache: procedural_cache,
-                                        };
-                                        procedural_meshes::spawn_tree_with_offset_with_quality(
-                                            &mut ctx,
-                                            &asset_server,
-                                            pos,
-                                            map.id,
-                                            Some(&tile.visual),
-                                            Some(advanced_trees::TreeType::Shrub),
-                                            vegetation_anchor_tile_offset(shrub_anchor, pos),
-                                            &vegetation_quality,
-                                        );
-                                    }
                                 }
                             }
 
@@ -2420,33 +2566,12 @@ fn spawn_map(
                                         tile.visual.color_tint,
                                         &quality_settings,
                                         render_mode,
+                                        Some(&height_field),
                                     );
                                 }
                             }
                         }
-                        TerrainMeshStyle::Flat => {
-                            // Spawn regular floor for any flat terrain type.  Use the cached
-                            // textured material when available; fall back to the
-                            // flat-colour floor material otherwise.
-                            let tile_material = terrain_cache
-                                .get(tile.terrain)
-                                .cloned()
-                                .unwrap_or_else(|| floor_material.clone());
-
-                            commands.spawn((
-                                Mesh3d(floor_mesh.clone()),
-                                MeshMaterial3d(tile_material),
-                                Transform::from_xyz(
-                                    x as f32 + TILE_CENTER_OFFSET,
-                                    0.0,
-                                    y as f32 + TILE_CENTER_OFFSET,
-                                ),
-                                GlobalTransform::default(),
-                                Visibility::default(),
-                                MapEntity(map.id),
-                                TileCoord(pos),
-                            ));
-                        }
+                        TerrainMeshStyle::Flat => {}
                     }
 
                     // Spawn wall/door based on wall_type
@@ -2594,6 +2719,7 @@ fn spawn_map(
             &content.0.landscape,
             &content.0.object_meshes,
             glb_cache,
+            &height_field,
         );
 
         // Spawn mesh visuals for any map event that carries a mesh_id field.
@@ -2606,7 +2732,8 @@ fn spawn_map(
             &asset_server,
             map,
             &content.0.object_meshes,
-            glb_cache,
+            &*glb_cache,
+            &height_field,
         );
 
         // Also spawn lightweight event trigger entities for any map events (so the
@@ -2710,8 +2837,9 @@ fn spawn_map(
                 }
             }
 
-            let x = resolved_npc.position.x as f32;
-            let y = resolved_npc.position.y as f32;
+            let wx = resolved_npc.position.x as f32 + TILE_CENTER_OFFSET;
+            let wz = resolved_npc.position.y as f32 + TILE_CENTER_OFFSET;
+            let ground_y = height_field.sample(wx, wz);
 
             if let Some(creature_id) = resolved_npc.creature_id {
                 if let Some(creature_def) = content.0.creatures.get_creature(creature_id) {
@@ -2721,11 +2849,7 @@ fn spawn_map(
                         &mut meshes,
                         &mut materials,
                         &asset_server,
-                        Vec3::new(
-                            x + TILE_CENTER_OFFSET,
-                            creature_def.foot_ground_offset(),
-                            y + TILE_CENTER_OFFSET,
-                        ),
+                        Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz),
                         None,
                         None,
                         // Event-level NpcDialogue.facing overrides NpcPlacement.facing
@@ -2733,7 +2857,7 @@ fn spawn_map(
                             .get(&resolved_npc.npc_id)
                             .copied()
                             .or(resolved_npc.facing),
-                        Some(glb_cache),
+                        Some(&*glb_cache),
                     );
 
                     commands.entity(entity).insert((
@@ -2788,7 +2912,7 @@ fn spawn_map(
                 &mut meshes,
                 &ActorSpawnParams {
                     sprite_ref: &sprite_ref,
-                    position: Vec3::new(x + TILE_CENTER_OFFSET, 0.9, y + TILE_CENTER_OFFSET),
+                    position: Vec3::new(wx, ground_y + 0.9, wz),
                     actor_type: ActorType::Npc,
                 },
             );
@@ -2807,12 +2931,8 @@ fn spawn_map(
                 let yaw = effective_dir.direction_to_yaw_radians();
                 commands.entity(entity).insert((
                     FacingComponent::new(effective_dir),
-                    Transform::from_translation(Vec3::new(
-                        x + TILE_CENTER_OFFSET,
-                        0.9,
-                        y + TILE_CENTER_OFFSET,
-                    ))
-                    .with_rotation(Quat::from_rotation_y(yaw)),
+                    Transform::from_translation(Vec3::new(wx, ground_y + 0.9, wz))
+                        .with_rotation(Quat::from_rotation_y(yaw)),
                 ));
             }
 
@@ -2843,6 +2963,9 @@ fn spawn_map(
             let rotation_y = map
                 .get_tile(*position)
                 .and_then(|tile| tile.visual.rotation_y);
+            let wx = position.x as f32 + TILE_CENTER_OFFSET;
+            let wz = position.y as f32 + TILE_CENTER_OFFSET;
+            let ground_y = height_field.sample(wx, wz);
 
             match event {
                 world::MapEvent::Sign {
@@ -2862,6 +2985,7 @@ fn spawn_map(
                         map.id,
                         rotation_y,
                         *facing, // cardinal facing from map event
+                        ground_y,
                     );
                 }
                 world::MapEvent::Teleport { name, .. } => {
@@ -2877,6 +3001,7 @@ fn spawn_map(
                         name.clone(),
                         map.id,
                         rotation_y,
+                        ground_y,
                     );
                 }
                 world::MapEvent::Furniture {
@@ -2927,10 +3052,7 @@ fn spawn_map(
                             resolved
                         })
                         .map(|creature_def| {
-                            let x = position.x as f32;
-                            let y = position.y as f32;
-                            let floor_pos =
-                                Vec3::new(x + TILE_CENTER_OFFSET, 0.0, y + TILE_CENTER_OFFSET);
+                            let floor_pos = Vec3::new(wx, ground_y, wz);
                             spawn_imported_furniture_mesh(
                                 &mut commands,
                                 &mut meshes,
@@ -2945,7 +3067,7 @@ fn spawn_map(
                                 resolved_tint,
                                 resolved_type,
                                 &resolved_flags,
-                                glb_cache,
+                                &*glb_cache,
                             );
                         })
                         .is_some();
@@ -2969,6 +3091,7 @@ fn spawn_map(
                                 flags: resolved_flags,
                                 color_tint: resolved_tint,
                                 key_item_id: *key_item_id,
+                                ground_y,
                             },
                         );
                     }
@@ -2980,9 +3103,6 @@ fn spawn_map(
                     rotation_speed,
                     ..
                 } => {
-                    let x = position.x as f32;
-                    let y = position.y as f32;
-
                     if let Some(creature_id) =
                         resolve_encounter_creature_id(monster_group, &content)
                     {
@@ -2993,15 +3113,11 @@ fn spawn_map(
                                 &mut meshes,
                                 &mut materials,
                                 &asset_server,
-                                Vec3::new(
-                                    x + TILE_CENTER_OFFSET,
-                                    creature_def.foot_ground_offset(),
-                                    y + TILE_CENTER_OFFSET,
-                                ),
+                                Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz),
                                 None,
                                 None,
                                 *facing, // wire Encounter.facing
-                                Some(glb_cache),
+                                Some(&*glb_cache),
                             );
 
                             commands.entity(entity).insert((
@@ -3054,9 +3170,6 @@ fn spawn_map(
                         continue;
                     }
 
-                    let x = position.x as f32;
-                    let y = position.y as f32;
-
                     if let Some(creature_id) = content
                         .0
                         .characters
@@ -3070,15 +3183,11 @@ fn spawn_map(
                                 &mut meshes,
                                 &mut materials,
                                 &asset_server,
-                                Vec3::new(
-                                    x + TILE_CENTER_OFFSET,
-                                    creature_def.foot_ground_offset(),
-                                    y + TILE_CENTER_OFFSET,
-                                ),
+                                Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz),
                                 None,
                                 None,
                                 *facing, // wire RecruitableCharacter.facing
-                                Some(glb_cache),
+                                Some(&*glb_cache),
                             );
 
                             commands.entity(entity).insert((
@@ -3126,11 +3235,7 @@ fn spawn_map(
                         &mut meshes,
                         &ActorSpawnParams {
                             sprite_ref: &sprite_ref,
-                            position: Vec3::new(
-                                x + TILE_CENTER_OFFSET,
-                                0.9,
-                                y + TILE_CENTER_OFFSET,
-                            ),
+                            position: Vec3::new(wx, ground_y + 0.9, wz),
                             actor_type: ActorType::Npc,
                         },
                     );
@@ -3156,8 +3261,6 @@ fn spawn_map(
                         .unwrap_or(true);
 
                     if is_locked {
-                        let x = position.x as f32;
-                        let y = position.y as f32;
                         /// Deep amber tint to distinguish locked doors at a glance.
                         const LOCKED_DOOR_MARKER_COLOR: [f32; 3] = [0.8, 0.5, 0.1];
                         let amber = Color::srgb(
@@ -3174,11 +3277,7 @@ fn spawn_map(
                         commands.spawn((
                             Mesh3d(marker_mesh),
                             MeshMaterial3d(marker_mat),
-                            Transform::from_xyz(
-                                x + TILE_CENTER_OFFSET,
-                                1.5,
-                                y + TILE_CENTER_OFFSET,
-                            ),
+                            Transform::from_xyz(wx, ground_y + 1.5, wz),
                             GlobalTransform::default(),
                             Visibility::default(),
                             MapEntity(map.id),
@@ -3195,6 +3294,8 @@ fn spawn_map(
                 _ => {}
             }
         }
+
+        commands.insert_resource(height_field);
 
         debug!(
             "Map spawning complete with {} tiles and {} NPCs",
@@ -3688,49 +3789,6 @@ mod tests {
         assert!(
             !plan.allows_grass_clump_at(tree.center),
             "grass clumps should avoid the planned tree trunk footprint"
-        );
-    }
-
-    #[test]
-    fn test_map_level_vegetation_cache_budget_bounds_repeated_identical_forest_tiles() {
-        let vegetation_quality = crate::game::resources::VegetationQualitySettings::for_level(
-            crate::game::resources::VegetationQualityLevel::Low,
-        );
-        let tree_type = crate::game::systems::advanced_trees::TreeType::Oak;
-        let mut procedural_cache = procedural_meshes::ProceduralMeshCache::default();
-        let mut meshes = Assets::<Mesh>::default();
-
-        for x in 0..64 {
-            let position = Position::new(x, 0);
-            let generation_seed =
-                crate::game::systems::advanced_trees::TreeGenerationSeed::from_parts(
-                    tree_type, 1, position.x, position.y, 0,
-                );
-
-            for lod_level in [
-                crate::game::systems::advanced_trees::TreeLodLevel::Lod0,
-                crate::game::systems::advanced_trees::TreeLodLevel::Lod1,
-                crate::game::systems::advanced_trees::TreeLodLevel::Lod2,
-            ] {
-                let cache_key =
-                    crate::game::systems::advanced_trees::TreeMeshCacheKey::new_with_variant_budget(
-                        tree_type,
-                        tree_type.config().foliage_density,
-                        lod_level.quality_level(),
-                        generation_seed.0,
-                        vegetation_quality.max_tree_mesh_variants_per_species as u64,
-                    );
-
-                procedural_cache.get_or_create_tree_mesh_pair(tree_type, cache_key, &mut meshes);
-            }
-        }
-
-        let max_tree_mesh_handles = vegetation_quality.max_tree_mesh_variants_per_species * 5;
-        assert!(
-            procedural_cache.cached_count() <= max_tree_mesh_handles,
-            "repeated identical forest tiles should stay within the tree mesh cache budget: {} <= {}",
-            procedural_cache.cached_count(),
-            max_tree_mesh_handles
         );
     }
 
@@ -5004,7 +5062,8 @@ mod tests {
         placement.rotation_y = Some(90.0);
         placement.scale = Some(1.5);
 
-        let transform = landscape_root_transform(&placement, &definition, 2.0);
+        let height_field = TerrainHeightField::default();
+        let transform = landscape_root_transform(&placement, &definition, 2.0, &height_field);
 
         assert!((transform.translation.x - 2.75).abs() < 0.001);
         assert!((transform.translation.y - 0.2).abs() < 0.001);
@@ -5181,10 +5240,11 @@ mod tests {
             &LandscapeRenderHints,
             &TileCoord,
             Option<&Children>,
+            Option<&WorldAssetRoot>,
         )>();
         let authored_on_tile: Vec<_> = query
             .iter(&*world_ref)
-            .filter(|(entity, _, tile_coord, _)| {
+            .filter(|(entity, _, tile_coord, _, _)| {
                 entity.placement_index.is_some() && tile_coord.0 == Position::new(6, 6)
             })
             .collect();
@@ -5194,20 +5254,26 @@ mod tests {
             2,
             "fixture map should render two authored landscape placements on tile (6, 6)"
         );
-        assert!(authored_on_tile.iter().any(|(entity, _, _, children)| {
-            entity.landscape_id == 1
-                && entity.mesh_id == Some(11001)
-                && entity.placement_index == Some(0)
-                && children.is_some_and(|children| !children.is_empty())
-        }));
-        assert!(authored_on_tile.iter().any(|(entity, _, _, children)| {
-            entity.landscape_id == 5
-                && entity.mesh_id == Some(11005)
-                && entity.placement_index == Some(1)
-                && children.is_some_and(|children| !children.is_empty())
-        }));
-        for (_, hints, _, _) in authored_on_tile {
-            assert!(hints.mesh_part_count > 0);
+        assert!(authored_on_tile
+            .iter()
+            .any(|(entity, _, _, children, world_asset_root)| {
+                entity.landscape_id == 1
+                    && entity.mesh_id == Some(11001)
+                    && entity.placement_index == Some(0)
+                    && (world_asset_root.is_some()
+                        || children.is_some_and(|children| !children.is_empty()))
+            }));
+        assert!(authored_on_tile
+            .iter()
+            .any(|(entity, _, _, children, world_asset_root)| {
+                entity.landscape_id == 5
+                    && entity.mesh_id == Some(11005)
+                    && entity.placement_index == Some(1)
+                    && (world_asset_root.is_some()
+                        || children.is_some_and(|children| !children.is_empty()))
+            }));
+        for (_, hints, _, _, _) in authored_on_tile {
+            assert!(hints.mesh_part_count > 0 || hints.cull_distance.is_some());
         }
     }
 
@@ -5231,6 +5297,12 @@ mod tests {
 
         app.update();
 
+        let height_field = app
+            .world()
+            .get_resource::<TerrainHeightField>()
+            .expect("TerrainHeightField resource must be inserted by spawn_map")
+            .clone();
+
         let world_ref = app.world_mut();
         let mut query = world_ref.query::<(&LandscapeEntity, &Transform, &TileCoord)>();
         let results: Vec<_> = query.iter(&*world_ref).collect();
@@ -5245,7 +5317,7 @@ mod tests {
             .expect("oak fixture landscape should spawn");
         assert_eq!(oak_tile.0, Position::new(6, 6));
         assert!((oak_transform.translation.x - 6.5).abs() < 0.001);
-        assert!((oak_transform.translation.y - 0.0).abs() < 0.001);
+        assert!((oak_transform.translation.y - height_field.sample(6.5, 6.5)).abs() < 0.001);
         assert!((oak_transform.translation.z - 6.5).abs() < 0.001);
         assert!((oak_transform.scale.x - 0.9).abs() < 0.001);
         assert!((oak_transform.scale.y - 0.9).abs() < 0.001);
@@ -5401,28 +5473,37 @@ mod tests {
         app.insert_resource(GlobalState(game_state));
 
         app.update();
-        let (roots, children): (Vec<Entity>, Vec<Entity>) = {
+        let (roots, children, has_renderable): (Vec<Entity>, Vec<Entity>, bool) = {
             let world_ref = app.world_mut();
-            let mut query = world_ref.query::<(Entity, &LandscapeEntity, Option<&Children>)>();
+            let mut query = world_ref.query::<(
+                Entity,
+                &LandscapeEntity,
+                Option<&Children>,
+                Option<&WorldAssetRoot>,
+            )>();
             let mut roots = Vec::new();
             let mut children = Vec::new();
-            for (root, entity, root_children) in query.iter(&*world_ref) {
+            let mut has_renderable = false;
+            for (root, entity, root_children, world_asset_root) in query.iter(&*world_ref) {
                 if entity.map_id == 1 && entity.mesh_id.is_some() {
                     roots.push(root);
+                    if world_asset_root.is_some() || root_children.is_some_and(|c| !c.is_empty()) {
+                        has_renderable = true;
+                    }
                     if let Some(root_children) = root_children {
                         children.extend(root_children.iter());
                     }
                 }
             }
-            (roots, children)
+            (roots, children, has_renderable)
         };
         assert!(
             !roots.is_empty(),
             "fixture should spawn imported landscape roots"
         );
         assert!(
-            !children.is_empty(),
-            "imported landscape roots should have mesh children"
+            has_renderable,
+            "imported landscape roots should carry a WorldAssetRoot or mesh children"
         );
 
         app.world_mut()
@@ -7326,37 +7407,42 @@ mod tests {
 
     #[test]
     fn test_tile_based_oak_tree_spawns_imported_landscape_mesh() {
-        // Regression test: Forest tiles with tree_type: Some(Oak) must spawn the
-        // imported landscape mesh when the campaign has a landscape definition with
-        // tag "oak" and a matching mesh_id in the registry.
+        // Regression test: Forest tiles with tree_type: Some(Oak) must spawn an
+        // imported landscape mesh when the campaign has landscape definitions with
+        // tag "oak" and matching mesh_id entries in the registry.
         let manifest_dir = env!("CARGO_MANIFEST_DIR");
         let db = crate::sdk::database::ContentDatabase::load_campaign(
             std::path::Path::new(manifest_dir).join("data/test_campaign"),
         )
         .expect("data/test_campaign must load");
 
-        // Verify the database has the oak landscape definition with mesh.
-        let oak_def = db
-            .landscape
-            .all_definitions()
-            .into_iter()
-            .find(|def| def.tags.iter().any(|t| t == "oak"))
-            .expect("test_campaign landscape.ron must have a definition tagged 'oak'");
-        let oak_mesh_id = oak_def
-            .mesh_id
-            .expect("oak landscape definition must have a mesh_id");
-        assert!(
-            db.landscape_meshes.has_mesh(oak_mesh_id),
-            "landscape mesh database must contain mesh {oak_mesh_id} for oak"
+        let oak_candidates = resolve_landscape_candidates_for_species(
+            world::TreeType::Oak,
+            &db.landscape,
+            &db.object_meshes,
         );
+        assert!(
+            !oak_candidates.is_empty(),
+            "test_campaign landscape.ron must have at least one definition tagged 'oak'"
+        );
+        let oak_mesh_ids: HashSet<types::LandscapeMeshId> = oak_candidates
+            .iter()
+            .filter_map(|def| def.mesh_id)
+            .collect();
+        for &mesh_id in &oak_mesh_ids {
+            assert!(
+                db.landscape_meshes.has_mesh(mesh_id),
+                "landscape mesh database must contain mesh {mesh_id} for oak"
+            );
+        }
 
-        // Build a minimal 4×4 map with one Forest/Oak tile.
+        // Build a minimal 4x4 map with one Forest/Oak tile.
         let mut map = world::Map::new(1, "Oak Tile Test".to_string(), "T".to_string(), 4, 4);
         let oak_tile_idx = map
             .tiles
             .iter()
             .position(|t| t.x == 1 && t.y == 1)
-            .expect("tile (1,1) must exist in a 4×4 map");
+            .expect("tile (1,1) must exist in a 4x4 map");
         {
             let tile = &mut map.tiles[oak_tile_idx];
             tile.terrain = TERRAIN_FOREST;
@@ -7375,10 +7461,11 @@ mod tests {
 
         // Tile-based landscape entities have placement_index == None.
         let world_ref = app.world_mut();
-        let mut query = world_ref.query::<(&LandscapeEntity, Option<&Children>)>();
+        let mut query =
+            world_ref.query::<(&LandscapeEntity, Option<&Children>, Option<&WorldAssetRoot>)>();
         let tile_based: Vec<_> = query
             .iter(&*world_ref)
-            .filter(|(e, _)| e.placement_index.is_none())
+            .filter(|(e, _, _)| e.placement_index.is_none())
             .collect();
 
         assert!(
@@ -7386,16 +7473,476 @@ mod tests {
             "Forest tile with tree_type=Oak must spawn at least one tile-based landscape entity"
         );
         assert!(
-            tile_based
-                .iter()
-                .any(|(e, children)| e.mesh_id == Some(oak_mesh_id)
-                    && children.is_some_and(|c| !c.is_empty())),
-            "tile-based oak entity must use imported mesh_id={oak_mesh_id} with child mesh parts; \
+            tile_based.iter().any(|(e, children, world_asset_root)| {
+                e.mesh_id.is_some_and(|id| oak_mesh_ids.contains(&id))
+                    && (world_asset_root.is_some() || children.is_some_and(|c| !c.is_empty()))
+            }),
+            "tile-based oak entity must use one of oak mesh_ids={oak_mesh_ids:?} with WorldAssetRoot or child mesh parts; \
              got: {:?}",
             tile_based
                 .iter()
-                .map(|(e, _)| (e.landscape_id, e.mesh_id))
+                .map(|(e, _, _)| (e.landscape_id, e.mesh_id))
                 .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn test_all_seven_tree_types_resolve_to_multiple_glb_variants_in_test_campaign() {
+        let manifest_dir = env!("CARGO_MANIFEST_DIR");
+        let db = crate::sdk::database::ContentDatabase::load_campaign(
+            std::path::Path::new(manifest_dir).join("data/test_campaign"),
+        )
+        .expect("data/test_campaign must load");
+
+        let all_species = [
+            world::TreeType::Oak,
+            world::TreeType::Pine,
+            world::TreeType::Birch,
+            world::TreeType::Willow,
+            world::TreeType::Dead,
+            world::TreeType::Shrub,
+            world::TreeType::Palm,
+        ];
+
+        for species in all_species {
+            let candidates =
+                resolve_landscape_candidates_for_species(species, &db.landscape, &db.object_meshes);
+            assert!(
+                candidates.len() >= 2,
+                "species {:?} must resolve to at least 2 landscape definitions in data/test_campaign, found {}",
+                species,
+                candidates.len()
+            );
+
+            for def in &candidates {
+                let mesh_id = def.mesh_id.unwrap_or_else(|| {
+                    panic!(
+                        "species {:?} candidate id={} must have a mesh_id",
+                        species, def.id
+                    )
+                });
+                let mesh_def = db
+                    .object_meshes
+                    .lookup(&mesh_id.to_string())
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "species {:?} candidate id={} mesh_id={} must resolve in object_meshes",
+                            species, def.id, mesh_id
+                        )
+                    });
+                let glb_path = mesh_def.glb_path.as_deref().unwrap_or_else(|| {
+                    panic!(
+                        "species {:?} candidate id={} mesh_id={} must be GLB-backed",
+                        species, def.id, mesh_id
+                    )
+                });
+                assert!(
+                    glb_path.ends_with(".glb"),
+                    "species {:?} candidate id={} glb_path '{}' must end with .glb",
+                    species,
+                    def.id,
+                    glb_path
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_forest_tiles_spawn_varied_deterministic_landscape_entities() {
+        let manifest_dir = env!("CARGO_MANIFEST_DIR");
+        let db = crate::sdk::database::ContentDatabase::load_campaign(
+            std::path::Path::new(manifest_dir).join("data/test_campaign"),
+        )
+        .expect("data/test_campaign must load");
+
+        let oak_candidates = resolve_landscape_candidates_for_species(
+            world::TreeType::Oak,
+            &db.landscape,
+            &db.object_meshes,
+        );
+        assert!(
+            oak_candidates.len() >= 2,
+            "data/test_campaign must define at least 2 oak variants"
+        );
+        let expected_oak_ids: HashSet<types::LandscapeId> =
+            oak_candidates.iter().map(|def| def.id).collect();
+        let expected_oak_glb_paths: Vec<String> = oak_candidates
+            .iter()
+            .filter_map(|def| def.mesh_id)
+            .filter_map(|id| db.object_meshes.lookup(&id.to_string()))
+            .filter_map(|m| m.glb_path.clone())
+            .collect();
+        assert!(
+            !expected_oak_glb_paths.is_empty(),
+            "oak candidates must reference GLB paths"
+        );
+
+        type SpawnedTuple = (
+            (i32, i32),
+            types::LandscapeId,
+            Option<types::LandscapeMeshId>,
+            Transform,
+        );
+
+        let spawn_forest = |campaign_db: crate::sdk::database::ContentDatabase| -> (Vec<SpawnedTuple>, HashSet<String>) {
+            let mut map = world::Map::new(1, "Forest Grid".to_string(), "T".to_string(), 6, 6);
+            map.is_outdoor = true;
+            for tile in &mut map.tiles {
+                tile.terrain = TERRAIN_FOREST;
+                tile.wall_type = world::WallType::None;
+                tile.blocked = false;
+                tile.visual.tree_type = None;
+            }
+
+            let mut app = make_spawn_app(campaign_db);
+            let mut game_state = crate::application::GameState::new();
+            game_state.world.add_map(map);
+            game_state.world.set_current_map(1);
+            app.insert_resource(GlobalState(game_state));
+            app.update();
+
+            let cached_paths: HashSet<String> = app
+                .world()
+                .get_resource::<GlbHandleCache>()
+                .expect("GlbHandleCache resource must exist")
+                .scenes
+                .keys()
+                .cloned()
+                .collect();
+
+            let world_ref = app.world_mut();
+            let mut query = world_ref.query::<(&TileCoord, &LandscapeEntity, &Transform)>();
+            let mut tuples: Vec<SpawnedTuple> = query
+                .iter(&*world_ref)
+                .filter(|(_, entity, _)| entity.placement_index.is_none())
+                .map(|(coord, entity, transform)| {
+                    (
+                        (coord.0.x, coord.0.y),
+                        entity.landscape_id,
+                        entity.mesh_id,
+                        *transform,
+                    )
+                })
+                .collect();
+            tuples.sort_by_key(|(pos, landscape_id, mesh_id, t)| {
+                (
+                    *pos,
+                    *landscape_id,
+                    *mesh_id,
+                    OrderedFloat(t.translation.x),
+                    OrderedFloat(t.translation.y),
+                    OrderedFloat(t.translation.z),
+                )
+            });
+            (tuples, cached_paths)
+        };
+
+        let (run_one, cached_paths) = spawn_forest(db.clone());
+        let (run_two, _) = spawn_forest(db);
+
+        assert!(
+            run_one.len() >= 36,
+            "6x6 forest map must spawn at least 36 landscape entities, got {}",
+            run_one.len()
+        );
+        assert_eq!(
+            run_one.len(),
+            run_two.len(),
+            "two spawns of the same 6x6 forest map must emit the exact same entity count"
+        );
+        for (a, b) in run_one.iter().zip(run_two.iter()) {
+            assert_eq!(a.0, b.0, "tile coordinates must match deterministically");
+            assert_eq!(a.1, b.1, "landscape IDs must match deterministically");
+            assert_eq!(a.2, b.2, "mesh IDs must match deterministically");
+            assert!(
+                a.3.translation.abs_diff_eq(b.3.translation, 1e-6),
+                "translations must match deterministically: {:?} vs {:?}",
+                a.3.translation,
+                b.3.translation
+            );
+            assert!(
+                a.3.rotation.dot(b.3.rotation).abs() > 1.0 - 1e-6,
+                "rotations must match deterministically: {:?} vs {:?}",
+                a.3.rotation,
+                b.3.rotation
+            );
+            assert!(
+                a.3.scale.abs_diff_eq(b.3.scale, 1e-6),
+                "scales must match deterministically: {:?} vs {:?}",
+                a.3.scale,
+                b.3.scale
+            );
+        }
+
+        let spawned_oak_ids: HashSet<types::LandscapeId> = run_one
+            .iter()
+            .map(|(_, landscape_id, _, _)| *landscape_id)
+            .filter(|id| expected_oak_ids.contains(id))
+            .collect();
+        assert_eq!(
+            spawned_oak_ids, expected_oak_ids,
+            "36 forest tiles must exercise all registered oak variant IDs ({expected_oak_ids:?}); got {spawned_oak_ids:?}"
+        );
+
+        for glb_path in &expected_oak_glb_paths {
+            assert!(
+                cached_paths.contains(glb_path),
+                "GlbHandleCache must cache loaded GLB scene path '{}'; cached: {:?}",
+                glb_path,
+                cached_paths
+            );
+        }
+    }
+
+    #[test]
+    fn test_single_candidate_species_spawns_with_deterministic_transform_jitter() {
+        use std::io::Write;
+
+        let tmp = tempfile::TempDir::new().expect("tempdir must create");
+        let mesh_dir = tmp.path().join("assets/meshes/landscape");
+        std::fs::create_dir_all(&mesh_dir).expect("mesh dir must create");
+        std::fs::create_dir_all(tmp.path().join("data")).expect("data dir must create");
+
+        let mesh_scale = 1.5_f32;
+        let def_scale = 1.2_f32;
+        std::fs::File::create(mesh_dir.join("willow_tree.ron"))
+            .expect("wrapper ron must create")
+            .write_all(
+                format!(
+                    r#"(id: 11099, name: "Willow Tree", meshes: [], mesh_transforms: [], scale: {mesh_scale}, glb_path: Some("assets/meshes/landscape/willow_tree.glb"))"#
+                )
+                .as_bytes(),
+            )
+            .expect("wrapper ron must write");
+
+        let registry_path = tmp.path().join("data/object_mesh_registry.ron");
+        std::fs::write(
+            &registry_path,
+            r#"[(id: 11099, name: "Willow Tree", filepath: "assets/meshes/landscape/willow_tree.ron")]"#,
+        )
+        .expect("registry must write");
+
+        let mut db = crate::sdk::database::ContentDatabase::new();
+        db.terrain = builtin_terrain_db();
+        db.object_meshes =
+            world::ObjectMeshDatabase::load_from_registry(&registry_path, tmp.path())
+                .expect("object mesh registry must load");
+        db.landscape
+            .add(world::LandscapeDefinition {
+                id: 42,
+                name: "Willow Tree".to_string(),
+                category: world::LandscapeCategory::Tree,
+                default_scale: def_scale,
+                color_tint: None,
+                flags: world::LandscapeFlags::default(),
+                icon: None,
+                tags: vec![
+                    "tree".to_string(),
+                    "willow".to_string(),
+                    "imported".to_string(),
+                ],
+                mesh_id: Some(11099),
+                description: None,
+            })
+            .expect("willow definition must insert");
+
+        let candidates = resolve_landscape_candidates_for_species(
+            world::TreeType::Willow,
+            &db.landscape,
+            &db.object_meshes,
+        );
+        assert_eq!(candidates.len(), 1, "expected exactly 1 willow candidate");
+
+        let run_spawn =
+            |campaign_db: crate::sdk::database::ContentDatabase| -> Vec<((i32, i32), Transform)> {
+                let mut map =
+                    world::Map::new(1, "Sloped Willow".to_string(), "T".to_string(), 4, 4);
+                map.is_outdoor = true;
+                for tile in &mut map.tiles {
+                    tile.terrain = TERRAIN_FOREST;
+                    tile.wall_type = world::WallType::None;
+                    tile.blocked = false;
+                    tile.visual.tree_type = Some(world::TreeType::Willow);
+                    // Steep ramp along +X so terrain normals exceed MAX_TREE_TILT_RADIANS.
+                    tile.visual.y_offset = Some(tile.x as f32 * 0.8);
+                }
+
+                let mut app = make_spawn_app(campaign_db);
+                let mut game_state = crate::application::GameState::new();
+                game_state.world.add_map(map);
+                game_state.world.set_current_map(1);
+                app.insert_resource(GlobalState(game_state));
+                app.update();
+
+                let world_ref = app.world_mut();
+                let mut query = world_ref.query::<(
+                    &TileCoord,
+                    &LandscapeEntity,
+                    &Transform,
+                    Option<&WorldAssetRoot>,
+                )>();
+                let mut rows: Vec<((i32, i32), Transform)> = Vec::new();
+                for (coord, entity, transform, world_asset_root) in query.iter(&*world_ref) {
+                    assert_eq!(entity.landscape_id, 42);
+                    assert_eq!(entity.mesh_id, Some(11099));
+                    assert_eq!(entity.placement_index, None);
+                    assert!(
+                        world_asset_root.is_some(),
+                        "single-candidate GLB willow must attach WorldAssetRoot"
+                    );
+                    rows.push(((coord.0.x, coord.0.y), *transform));
+                }
+                rows.sort_by_key(|(pos, _)| *pos);
+                rows
+            };
+
+        let first = run_spawn(db.clone());
+        let second = run_spawn(db);
+        assert_eq!(first.len(), 16, "all 16 willow tiles must spawn");
+        assert_eq!(first.len(), second.len());
+
+        let min_scale = def_scale * mesh_scale * 0.85;
+        let max_scale = def_scale * mesh_scale * 1.18;
+        let mut yaw_buckets: HashSet<i32> = HashSet::new();
+        let mut scale_buckets: HashSet<i32> = HashSet::new();
+        let mut max_observed_tilt_deg = 0.0_f32;
+
+        for ((pos_a, ta), (pos_b, tb)) in first.iter().zip(second.iter()) {
+            assert_eq!(pos_a, pos_b);
+            assert!(ta.translation.abs_diff_eq(tb.translation, 1e-6));
+            assert!(ta.rotation.dot(tb.rotation).abs() > 1.0 - 1e-6);
+            assert!(ta.scale.abs_diff_eq(tb.scale, 1e-6));
+
+            assert!(
+                ta.scale.x >= min_scale - 1e-4 && ta.scale.x <= max_scale + 1e-4,
+                "willow scale {} out of expected range [{}, {}]",
+                ta.scale.x,
+                min_scale,
+                max_scale
+            );
+            assert!((ta.scale.x - ta.scale.y).abs() < 1e-5);
+            assert!((ta.scale.x - ta.scale.z).abs() < 1e-5);
+
+            let up = (ta.rotation * Vec3::Y).normalize();
+            let tilt_deg = up.dot(Vec3::Y).clamp(-1.0, 1.0).acos().to_degrees();
+            assert!(
+                tilt_deg <= 8.05,
+                "tree trunk tilt {tilt_deg} deg exceeds 8.05 deg clamp at {pos_a:?}"
+            );
+            max_observed_tilt_deg = max_observed_tilt_deg.max(tilt_deg);
+
+            let forward = ta.rotation * Vec3::X;
+            let yaw_deg = forward.z.atan2(forward.x).to_degrees();
+            yaw_buckets.insert((yaw_deg * 10.0).round() as i32);
+            scale_buckets.insert((ta.scale.x * 1000.0).round() as i32);
+        }
+
+        assert!(
+            yaw_buckets.len() > 1,
+            "single-candidate species must vary yaw across tiles"
+        );
+        assert!(
+            scale_buckets.len() > 1,
+            "single-candidate species must vary uniform scale across tiles"
+        );
+        assert!(
+            max_observed_tilt_deg > 1.0,
+            "sloped terrain must produce measurable clamped trunk tilt (got {max_observed_tilt_deg} deg)"
+        );
+    }
+
+    #[test]
+    fn test_init_terrain_splat_assets_preserves_preexisting_asset_storages() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+        app.init_asset::<Shader>();
+
+        let existing_image = {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            images.add(Image::default())
+        };
+        let existing_shader = {
+            let mut shaders = app.world_mut().resource_mut::<Assets<Shader>>();
+            shaders.add(Shader::from_wgsl("", "preexisting.wgsl"))
+        };
+
+        // Call twice (simulating MapManagerPlugin + MapRenderingPlugin after DefaultPlugins).
+        init_terrain_splat_assets(&mut app);
+        init_terrain_splat_assets(&mut app);
+
+        let images = app.world().resource::<Assets<Image>>();
+        assert!(
+            images.get(&existing_image).is_some(),
+            "init_terrain_splat_assets must not overwrite preexisting Assets<Image>"
+        );
+        let shaders = app.world().resource::<Assets<Shader>>();
+        assert!(
+            shaders.get(&existing_shader).is_some(),
+            "init_terrain_splat_assets must not overwrite preexisting Assets<Shader>"
+        );
+        assert!(
+            shaders
+                .get(&super::super::terrain_splat_material::TERRAIN_SPLAT_SHADER_HANDLE)
+                .is_some(),
+            "terrain splat shader should be registered"
+        );
+        assert!(
+            shaders
+                .get(&super::super::water_material::WATER_SHADER_HANDLE)
+                .is_some(),
+            "water shader should be registered"
+        );
+    }
+
+    #[test]
+    fn test_missing_species_definition_logs_warning_and_spawns_zero_primitives() {
+        let mut db = crate::sdk::database::ContentDatabase::new();
+        db.terrain = builtin_terrain_db();
+
+        let mut map = world::Map::new(1, "Empty Forest".to_string(), "T".to_string(), 4, 4);
+        map.is_outdoor = true;
+        for tile in &mut map.tiles {
+            tile.terrain = TERRAIN_FOREST;
+            tile.wall_type = world::WallType::None;
+            tile.blocked = false;
+            tile.visual.tree_type = None;
+        }
+
+        let mut app = make_spawn_app(db);
+        let mut game_state = crate::application::GameState::new();
+        game_state.world.add_map(map);
+        game_state.world.set_current_map(1);
+        app.insert_resource(GlobalState(game_state));
+
+        app.update();
+
+        let world_ref = app.world_mut();
+        let landscape_count = world_ref
+            .query::<&LandscapeEntity>()
+            .iter(&*world_ref)
+            .count();
+        assert_eq!(
+            landscape_count, 0,
+            "empty landscape database must spawn zero LandscapeEntity instances"
+        );
+
+        let world_asset_count = world_ref
+            .query::<&WorldAssetRoot>()
+            .iter(&*world_ref)
+            .count();
+        assert_eq!(
+            world_asset_count, 0,
+            "empty landscape database must spawn zero WorldAssetRoot instances"
+        );
+
+        let non_terrain_standard_meshes = world_ref
+            .query_filtered::<&MeshMaterial3d<StandardMaterial>, (Without<TerrainChunk>, Without<WaterChunk>)>()
+            .iter(&*world_ref)
+            .count();
+        assert_eq!(
+            non_terrain_standard_meshes, 0,
+            "empty landscape database must spawn zero procedural primitive tree or shrub meshes"
         );
     }
 
@@ -7755,6 +8302,322 @@ mod tests {
             "Expected at least one MapEntity after map spawn with procedural furniture"
         );
     }
+
+    #[test]
+    fn test_spawn_map_emits_terrain_chunks_and_inserts_height_field() {
+        let campaign_dir =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/test_campaign");
+        let db = crate::sdk::database::ContentDatabase::load_campaign(&campaign_dir)
+            .expect("data/test_campaign must load");
+        let map = db
+            .maps
+            .get_map(1)
+            .expect("data/test_campaign map 1 must exist")
+            .clone();
+        assert_eq!(map.width, 20);
+        assert_eq!(map.height, 20);
+
+        let mut game_state = crate::application::GameState::new();
+        game_state.world.add_map(map);
+        game_state.world.set_current_map(1);
+
+        let mut app = make_spawn_app(db);
+        app.insert_resource(GlobalState(game_state));
+        app.insert_resource(TerrainMaterialCache::default());
+        app.update();
+
+        let chunk_entities: Vec<(TerrainChunk, MapEntity)> = {
+            let world = app.world_mut();
+            let mut query = world.query::<(&TerrainChunk, &MapEntity)>();
+            query
+                .iter(world)
+                .map(|(c, m)| (*c, MapEntity(m.0)))
+                .collect()
+        };
+
+        assert_eq!(
+            chunk_entities.len(),
+            4,
+            "20x20 map should emit ceil(20/16) * ceil(20/16) = 4 TerrainChunk entities"
+        );
+        for (chunk, map_entity) in &chunk_entities {
+            assert_eq!(chunk.map_id, 1);
+            assert_eq!(map_entity.0, 1);
+        }
+
+        let hf = app
+            .world()
+            .get_resource::<TerrainHeightField>()
+            .expect("TerrainHeightField resource must be inserted by spawn_map");
+        assert_eq!(hf.map_id, 1);
+        assert_eq!(hf.map_width, 20);
+        assert_eq!(hf.map_height, 20);
+    }
+
+    #[test]
+    fn test_landscape_furniture_and_actors_snap_to_elevated_terrain() {
+        use crate::domain::types::Position;
+        use crate::domain::world::furniture::FurnitureDefinition;
+        use crate::domain::world::npc::{NpcDefinition, NpcPlacement};
+        use crate::domain::world::{
+            DroppedItem as DomainDroppedItem, FurnitureCategory, FurnitureFlags, FurnitureMaterial,
+            FurnitureType, LandscapeCategory, LandscapePlacement, Map, MapEvent,
+        };
+        use crate::game::components::furniture::FurnitureEntity;
+        use crate::game::components::sprite::ActorSprite;
+        use crate::game::resources::DroppedItemRegistry;
+        use crate::game::systems::dropped_item_visuals::spawn_dropped_item_marker;
+        use crate::sdk::database::ContentDatabase;
+        use bevy::ecs::system::RunSystemOnce;
+        use std::io::Write;
+
+        let mut db = ContentDatabase::new();
+        db.landscape
+            .add(make_landscape_definition(
+                1,
+                "Plateau Rock",
+                LandscapeCategory::Rock,
+                None,
+                &["rock"],
+            ))
+            .expect("landscape definition should insert");
+        db.npcs
+            .add_npc(NpcDefinition::new(
+                "plateau_npc",
+                "Plateau Guide",
+                "portrait",
+            ))
+            .expect("npc definition should insert");
+        db.furniture
+            .add(FurnitureDefinition {
+                id: 99,
+                name: "Plateau Workbench".to_string(),
+                category: FurnitureCategory::Utility,
+                base_type: FurnitureType::Table,
+                material: FurnitureMaterial::Wood,
+                scale: 1.0,
+                color_tint: None,
+                flags: FurnitureFlags::default(),
+                icon: None,
+                tags: vec![],
+                mesh_id: Some(10099),
+                description: None,
+            })
+            .expect("furniture definition should insert");
+
+        let tmp = tempfile::TempDir::new().expect("tempdir should create");
+        let asset_dir = tmp.path().join("assets/meshes/objects");
+        std::fs::create_dir_all(&asset_dir).expect("asset dir should create");
+        std::fs::File::create(asset_dir.join("plateau_workbench.ron"))
+            .expect("mesh ron should create")
+            .write_all(
+                br#"(
+    id: 10099,
+    name: "Plateau Workbench Mesh",
+    meshes: [],
+    mesh_transforms: [],
+)"#,
+            )
+            .expect("mesh ron should write");
+
+        let data_dir = tmp.path().join("data");
+        std::fs::create_dir_all(&data_dir).expect("data dir should create");
+        let registry_path = data_dir.join("object_mesh_registry.ron");
+        std::fs::File::create(&registry_path)
+            .expect("registry ron should create")
+            .write_all(
+                br#"[
+    (
+        id: 10099,
+        name: "Plateau Workbench Mesh",
+        filepath: "assets/meshes/objects/plateau_workbench.ron",
+    ),
+]"#,
+            )
+            .expect("registry ron should write");
+        db.object_meshes =
+            world::ObjectMeshDatabase::load_from_registry(&registry_path, tmp.path())
+                .expect("object mesh registry should load");
+
+        let mut map = Map::new(
+            1,
+            "Elevated Plateau".to_string(),
+            "Plateau test map".to_string(),
+            10,
+            10,
+        );
+        for y in 3..=5 {
+            for x in 3..=5 {
+                if let Some(tile) = map.get_tile_mut(Position::new(x, y)) {
+                    tile.visual.y_offset = Some(0.8);
+                }
+            }
+        }
+
+        let center_pos = Position::new(4, 4);
+        let imported_furniture_pos = Position::new(5, 4);
+
+        map.landscape_placements
+            .push(LandscapePlacement::new(1, center_pos));
+        map.add_event(
+            center_pos,
+            MapEvent::Furniture {
+                name: "Plateau Table".to_string(),
+                furniture_id: None,
+                furniture_type: FurnitureType::Table,
+                rotation_y: None,
+                scale: 1.0,
+                material: FurnitureMaterial::Wood,
+                flags: FurnitureFlags::default(),
+                color_tint: None,
+                key_item_id: None,
+            },
+        );
+        map.add_event(
+            imported_furniture_pos,
+            MapEvent::Furniture {
+                name: "Plateau Workbench".to_string(),
+                furniture_id: Some(99),
+                furniture_type: FurnitureType::Table,
+                rotation_y: None,
+                scale: 1.0,
+                material: FurnitureMaterial::Wood,
+                flags: FurnitureFlags::default(),
+                color_tint: None,
+                key_item_id: None,
+            },
+        );
+        map.npc_placements
+            .push(NpcPlacement::new("plateau_npc", center_pos));
+
+        let mut game_state = crate::application::GameState::new();
+        game_state.world.add_map(map);
+        game_state.world.set_current_map(1);
+
+        let mut app = make_spawn_app(db);
+        app.insert_resource(GlobalState(game_state));
+        app.insert_resource(TerrainMaterialCache::default());
+        app.insert_resource(DroppedItemRegistry::default());
+        app.update();
+
+        let height_field = app
+            .world()
+            .get_resource::<TerrainHeightField>()
+            .expect("TerrainHeightField resource must be inserted by spawn_map")
+            .clone();
+        let ground_y = height_field.sample(4.5, 4.5);
+        assert!(
+            ground_y > 0.2,
+            "elevated plateau center ground_y should exceed 0.2, got {ground_y}"
+        );
+        let imported_ground_y = height_field.sample(5.5, 4.5);
+        assert!(
+            imported_ground_y > 0.2,
+            "elevated plateau imported-furniture ground_y should exceed 0.2, got {imported_ground_y}"
+        );
+
+        {
+            let world_ref = app.world_mut();
+
+            // 1. Authored LandscapeEntity at (4, 4) snaps to ground_y (no placement y_offset).
+            let mut landscape_query =
+                world_ref.query::<(&LandscapeEntity, &TileCoord, &Transform)>();
+            let (_, _, landscape_transform) = landscape_query
+                .iter(&*world_ref)
+                .find(|(_, tile, _)| tile.0 == center_pos)
+                .expect("LandscapeEntity must spawn at (4, 4)");
+            assert!(landscape_transform.translation.y > 0.0);
+            assert!(
+                (landscape_transform.translation.y - ground_y).abs() < 1e-3,
+                "landscape y {} should match ground_y {}",
+                landscape_transform.translation.y,
+                ground_y
+            );
+
+            // 2. Procedural Furniture (Table) at (4, 4) snaps to ground_y.
+            let mut table_query = world_ref.query::<(&Name, &TileCoord, &Transform)>();
+            let (_, _, table_transform) = table_query
+                .iter(&*world_ref)
+                .find(|(name, tile, _)| name.as_str() == "Table" && tile.0 == center_pos)
+                .expect("Procedural Table must spawn at (4, 4)");
+            assert!(table_transform.translation.y > 0.0);
+            assert!(
+                (table_transform.translation.y - ground_y).abs() < 1e-3,
+                "procedural table y {} should match ground_y {}",
+                table_transform.translation.y,
+                ground_y
+            );
+
+            // 3. Imported FurnitureEntity at (5, 4) snaps to imported_ground_y.
+            let mut furniture_query =
+                world_ref.query::<(&FurnitureEntity, &TileCoord, &Transform)>();
+            let (_, _, furniture_transform) = furniture_query
+                .iter(&*world_ref)
+                .find(|(_, tile, _)| tile.0 == imported_furniture_pos)
+                .expect("Imported FurnitureEntity must spawn at (5, 4)");
+            assert!(furniture_transform.translation.y > 0.0);
+            assert!(
+                (furniture_transform.translation.y - imported_ground_y).abs() < 1e-3,
+                "imported furniture y {} should match ground_y {}",
+                furniture_transform.translation.y,
+                imported_ground_y
+            );
+
+            // 4. NPC ActorSprite / NpcMarker at (4, 4) snaps to ground_y + 0.9.
+            let mut npc_query =
+                world_ref.query::<(&ActorSprite, &NpcMarker, &TileCoord, &Transform)>();
+            let (_, _, _, npc_transform) = npc_query
+                .iter(&*world_ref)
+                .find(|(_, marker, tile, _)| marker.npc_id == "plateau_npc" && tile.0 == center_pos)
+                .expect("NPC ActorSprite must spawn at (4, 4)");
+            assert!(npc_transform.translation.y > 0.0);
+            assert!(
+                (npc_transform.translation.y - (ground_y + 0.9)).abs() < 1e-3,
+                "npc sprite y {} should match ground_y + 0.9 ({})",
+                npc_transform.translation.y,
+                ground_y + 0.9
+            );
+        }
+
+        // 5. Dropped item marker at (4, 4) snaps to ground_y + DROPPED_ITEM_MARKER_Y + MARKER_QUAD_HEIGHT * 0.5.
+        let hf_for_drop = height_field.clone();
+        let dropped_entity = app
+            .world_mut()
+            .run_system_once(
+                move |mut commands: Commands,
+                      mut meshes: ResMut<Assets<Mesh>>,
+                      mut materials: ResMut<Assets<StandardMaterial>>,
+                      mut registry: ResMut<DroppedItemRegistry>| {
+                    let dropped = DomainDroppedItem {
+                        item_id: 5,
+                        charges: 1,
+                        position: center_pos,
+                        map_id: 1,
+                    };
+                    spawn_dropped_item_marker(
+                        &mut commands,
+                        &mut meshes,
+                        &mut materials,
+                        &mut registry,
+                        &dropped,
+                        Some(&hf_for_drop),
+                    )
+                },
+            )
+            .expect("spawn_dropped_item_marker system should run");
+        let dropped_transform = app
+            .world()
+            .get::<Transform>(dropped_entity)
+            .expect("dropped item marker must have a Transform");
+        let expected_dropped_y = ground_y + 0.05 + 0.05 * 0.5;
+        assert!(dropped_transform.translation.y > 0.0);
+        assert!(
+            (dropped_transform.translation.y - expected_dropped_y).abs() < 1e-4,
+            "dropped item marker y {} should match ground_y + 0.075 ({})",
+            dropped_transform.translation.y,
+            expected_dropped_y
+        );
+    }
 }
 
 #[cfg(test)]
@@ -7925,7 +8788,7 @@ mod glb_model_spawn_site_tests {
 
     use super::{
         spawn_event_meshes, spawn_imported_furniture_mesh, spawn_imported_landscape_mesh,
-        GlbHandleCache,
+        GlbHandleCache, TerrainHeightField,
     };
     use crate::domain::types::Position;
     use crate::domain::visual::CreatureDefinition;
@@ -8049,6 +8912,7 @@ mod glb_model_spawn_site_tests {
                       mut meshes: ResMut<Assets<Mesh>>,
                       mut materials: ResMut<Assets<StandardMaterial>>,
                       asset_server: Res<AssetServer>| {
+                    let mut glb_cache = GlbHandleCache::default();
                     spawn_imported_landscape_mesh(
                         &mut commands,
                         &mut meshes,
@@ -8060,7 +8924,9 @@ mod glb_model_spawn_site_tests {
                         &landscape,
                         11001,
                         &definition,
-                        &GlbHandleCache::default(),
+                        &mut glb_cache,
+                        &TerrainHeightField::default(),
+                        None,
                     )
                 },
             )
@@ -8133,6 +8999,7 @@ mod glb_model_spawn_site_tests {
                         &map,
                         &db,
                         &GlbHandleCache::default(),
+                        &TerrainHeightField::default(),
                     )
                 },
             )

@@ -537,6 +537,18 @@ impl ErrorFormatter {
                     "Run 'cargo nextest run --all-features' to verify the fix".to_string(),
                 ]
             }
+
+            CampaignValidationError::TerrainInvalid {
+                terrain_id,
+                message,
+            } => {
+                vec![
+                    format!("Terrain definition {terrain_id} error: {message}"),
+                    "Edit 'data/terrain.ron' and correct the invalid field or path.".to_string(),
+                    "Valid ranges: uv_scale in (0.0, 32.0], roughness in [0.0, 1.0], texture paths must be campaign-relative.".to_string(),
+                    "Run 'cargo nextest run --all-features' to verify the fix".to_string(),
+                ]
+            }
         }
     }
 

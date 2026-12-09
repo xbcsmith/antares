@@ -25,6 +25,51 @@
         filepath: "assets/meshes/landscape/brush.ron",
     ),
     (
+        id: 11006,
+        name: "OakTreeTall",
+        filepath: "assets/meshes/landscape/oak_tree_tall.ron",
+    ),
+    (
+        id: 11007,
+        name: "PineTreeTall",
+        filepath: "assets/meshes/landscape/pine_tree_tall.ron",
+    ),
+    (
+        id: 11008,
+        name: "BirchTree",
+        filepath: "assets/meshes/landscape/birch_tree.ron",
+    ),
+    (
+        id: 11009,
+        name: "BirchTreeSilver",
+        filepath: "assets/meshes/landscape/birch_tree_silver.ron",
+    ),
+    (
+        id: 11010,
+        name: "WillowTree",
+        filepath: "assets/meshes/landscape/willow_tree.ron",
+    ),
+    (
+        id: 11011,
+        name: "WillowTreeWeeping",
+        filepath: "assets/meshes/landscape/willow_tree_weeping.ron",
+    ),
+    (
+        id: 11012,
+        name: "DeadTreeGnarled",
+        filepath: "assets/meshes/landscape/dead_tree_gnarled.ron",
+    ),
+    (
+        id: 11013,
+        name: "ShrubLow",
+        filepath: "assets/meshes/landscape/shrub_low.ron",
+    ),
+    (
+        id: 11014,
+        name: "PalmTreeLeaning",
+        filepath: "assets/meshes/landscape/palm_tree_leaning.ron",
+    ),
+    (
         id: 11099,
         name: "TestTriangleGlb",
         filepath: "assets/creatures/test_triangle_glb.ron",

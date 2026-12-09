@@ -33,6 +33,7 @@
 //! ```
 
 use crate::domain::classes::ClassId;
+use crate::domain::path_security::validate_campaign_relative_path;
 use crate::domain::races::RaceId;
 use crate::domain::types::{ItemId, MapId, MonsterId, SpellId};
 use crate::sdk::creature_validation::validate_creature_topology;
@@ -304,6 +305,15 @@ pub enum CampaignValidationError {
         /// Human-readable reason describing why the dice roll is invalid.
         reason: String,
     },
+
+    /// A terrain definition has invalid field values or unsafe texture paths.
+    #[error("Terrain {terrain_id} is invalid: {message}")]
+    TerrainInvalid {
+        /// The terrain ID whose definition failed validation.
+        terrain_id: crate::domain::types::TerrainId,
+        /// Human-readable description of why the terrain definition is invalid.
+        message: String,
+    },
 }
 
 impl CampaignValidationError {
@@ -353,6 +363,8 @@ impl CampaignValidationError {
             CampaignValidationError::WindConfigInvalid { .. } => Severity::Error,
 
             CampaignValidationError::InvalidDiceRoll { .. } => Severity::Error,
+
+            CampaignValidationError::TerrainInvalid { .. } => Severity::Error,
         }
     }
 
@@ -490,7 +502,80 @@ impl<'a> Validator<'a> {
         // Validate dice roll specifications (e.g. monster attacks with 0-sided dice)
         errors.extend(self.validate_dice_rolls());
 
+        // Validate terrain definitions (UV scale, roughness, and relative texture paths)
+        errors.extend(self.validate_terrains());
+
         Ok(errors)
+    }
+
+    /// Validates all terrain definitions in the campaign terrain database.
+    ///
+    /// Enforces for every [`TerrainDefinition`](crate::domain::world::terrain::TerrainDefinition):
+    /// - `uv_scale` is finite and within `(0.0, 32.0]`
+    /// - `roughness` is finite and within `[0.0, 1.0]`
+    /// - `texture_path` (when non-empty) passes [`validate_campaign_relative_path`]
+    /// - `normal_texture_path` (when `Some`) passes [`validate_campaign_relative_path`]
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::sdk::database::ContentDatabase;
+    /// use antares::sdk::validation::Validator;
+    ///
+    /// let db = ContentDatabase::new();
+    /// let validator = Validator::new(&db);
+    /// assert!(validator.validate_terrains().is_empty());
+    /// ```
+    pub fn validate_terrains(&self) -> Vec<CampaignValidationError> {
+        const MAX_TERRAIN_UV_SCALE: f32 = 32.0;
+
+        let mut errors = Vec::new();
+        let base_dir = std::path::Path::new(".");
+
+        for def in self.db.terrain.all_definitions() {
+            if !(def.uv_scale.is_finite()
+                && def.uv_scale > 0.0
+                && def.uv_scale <= MAX_TERRAIN_UV_SCALE)
+            {
+                errors.push(CampaignValidationError::TerrainInvalid {
+                    terrain_id: def.id,
+                    message: format!(
+                        "uv_scale {} must be finite and within (0.0, {}]",
+                        def.uv_scale, MAX_TERRAIN_UV_SCALE
+                    ),
+                });
+            }
+
+            if !(def.roughness.is_finite() && (0.0..=1.0).contains(&def.roughness)) {
+                errors.push(CampaignValidationError::TerrainInvalid {
+                    terrain_id: def.id,
+                    message: format!(
+                        "roughness {} must be finite and within [0.0, 1.0]",
+                        def.roughness
+                    ),
+                });
+            }
+
+            if !def.texture_path.is_empty() {
+                if let Err(err) = validate_campaign_relative_path(base_dir, &def.texture_path) {
+                    errors.push(CampaignValidationError::TerrainInvalid {
+                        terrain_id: def.id,
+                        message: format!("invalid texture_path '{}': {}", def.texture_path, err),
+                    });
+                }
+            }
+
+            if let Some(ref normal_path) = def.normal_texture_path {
+                if let Err(err) = validate_campaign_relative_path(base_dir, normal_path) {
+                    errors.push(CampaignValidationError::TerrainInvalid {
+                        terrain_id: def.id,
+                        message: format!("invalid normal_texture_path '{}': {}", normal_path, err),
+                    });
+                }
+            }
+        }
+
+        errors
     }
 
     /// Validates dice roll specifications used by monster attacks.
@@ -3597,6 +3682,123 @@ mod tests {
                 .any(|e| matches!(e, CampaignValidationError::CreatureNoMeshes { .. })),
             "GLB-backed creature must not be flagged as having no meshes, got: {:?}",
             errors
+        );
+    }
+
+    #[test]
+    fn test_validate_terrains_rejects_invalid_uv_scale_and_traversal_normal_path() {
+        use crate::domain::world::terrain::{
+            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
+        };
+
+        let mut db = ContentDatabase::new();
+
+        // Zero UV scale -> rejected
+        db.terrain
+            .add(TerrainDefinition {
+                id: 13_100,
+                name: "Zero UV".to_string(),
+                texture_path: "assets/textures/terrain/ground.png".to_string(),
+                roughness: 0.8,
+                mesh_style: TerrainMeshStyle::Flat,
+                vegetation: TerrainVegetation::None,
+                blocked: false,
+                height: 0.0,
+                color: [0.5, 0.5, 0.5],
+                normal_texture_path: None,
+                uv_scale: 0.0,
+            })
+            .unwrap();
+
+        // Out-of-range UV scale (64.0 > 32.0) -> rejected
+        db.terrain
+            .add(TerrainDefinition {
+                id: 13_101,
+                name: "Huge UV".to_string(),
+                texture_path: "assets/textures/terrain/ground.png".to_string(),
+                roughness: 0.8,
+                mesh_style: TerrainMeshStyle::Flat,
+                vegetation: TerrainVegetation::None,
+                blocked: false,
+                height: 0.0,
+                color: [0.5, 0.5, 0.5],
+                normal_texture_path: None,
+                uv_scale: 64.0,
+            })
+            .unwrap();
+
+        // Parent traversal in normal_texture_path -> rejected
+        db.terrain
+            .add(TerrainDefinition {
+                id: 13_102,
+                name: "Traversal Normal".to_string(),
+                texture_path: "assets/textures/terrain/ground.png".to_string(),
+                roughness: 0.8,
+                mesh_style: TerrainMeshStyle::Flat,
+                vegetation: TerrainVegetation::None,
+                blocked: false,
+                height: 0.0,
+                color: [0.5, 0.5, 0.5],
+                normal_texture_path: Some("../escape.png".to_string()),
+                uv_scale: DEFAULT_TERRAIN_UV_SCALE,
+            })
+            .unwrap();
+
+        // Valid terrain -> accepted with no errors
+        db.terrain
+            .add(TerrainDefinition {
+                id: 13_103,
+                name: "Valid Terrain".to_string(),
+                texture_path: "assets/textures/terrain/grass.png".to_string(),
+                roughness: 0.9,
+                mesh_style: TerrainMeshStyle::Flat,
+                vegetation: TerrainVegetation::GrassCover,
+                blocked: false,
+                height: 0.0,
+                color: [0.3, 0.6, 0.2],
+                normal_texture_path: Some("assets/textures/terrain/grass_normal.png".to_string()),
+                uv_scale: 0.75,
+            })
+            .unwrap();
+
+        let validator = Validator::new(&db);
+        let errors = validator.validate_terrains();
+
+        for expected_id in [13_100, 13_101, 13_102] {
+            let matched = errors.iter().find(|e| {
+                matches!(
+                    e,
+                    CampaignValidationError::TerrainInvalid { terrain_id, .. }
+                    if *terrain_id == expected_id
+                )
+            });
+            assert!(
+                matched.is_some(),
+                "expected TerrainInvalid for terrain {expected_id}, got: {:?}",
+                errors
+            );
+            assert_eq!(matched.unwrap().severity(), Severity::Error);
+        }
+
+        assert!(
+            !errors.iter().any(|e| matches!(
+                e,
+                CampaignValidationError::TerrainInvalid {
+                    terrain_id: 13_103,
+                    ..
+                }
+            )),
+            "valid terrain 13103 should not produce errors, got: {:?}",
+            errors
+        );
+
+        let all_errors = validator.validate_all().unwrap();
+        assert_eq!(
+            all_errors
+                .iter()
+                .filter(|e| matches!(e, CampaignValidationError::TerrainInvalid { .. }))
+                .count(),
+            3
         );
     }
 }

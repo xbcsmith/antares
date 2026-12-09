@@ -86,6 +86,7 @@ fn run_instance_bench(label: &str, cluster_count: u32, blades_per_cluster: u32) 
                     GrassBladeInstance {
                         mesh: mesh.clone(),
                         material: material.clone(),
+                        surface_normal: [0.0, 1.0, 0.0],
                     },
                 ))
                 .id();

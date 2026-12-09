@@ -548,4 +548,67 @@ mod visual_quality_validation_tests {
         const _: () = assert!(QA_CHECKLIST, "Manual QA checklist documented");
         const _: () = assert!(SUCCESS_CRITERIA, "All success criteria met");
     }
+
+    /// Verifies every LandscapeDefinition in data/test_campaign/data/landscape.ron
+    /// resolves through landscape_mesh_registry.ron to an existing GLB file on disk
+    /// with valid glTF 2.0 binary magic bytes.
+    #[test]
+    fn test_test_campaign_landscape_glb_registry_integrity() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data/test_campaign");
+        let db = antares::sdk::database::ContentDatabase::load_campaign(&root)
+            .unwrap_or_else(|e| panic!("failed to load data/test_campaign: {e}"));
+
+        assert!(
+            db.landscape.len() >= 14,
+            "data/test_campaign must define at least 14 landscape entries, found {}",
+            db.landscape.len()
+        );
+
+        for def in db.landscape.all_definitions() {
+            let mesh_id = def.mesh_id.unwrap_or_else(|| {
+                panic!(
+                    "landscape definition {} ('{}') must have mesh_id: Some(...)",
+                    def.id, def.name
+                )
+            });
+            let mesh_def = db.landscape_meshes.get_mesh(mesh_id).unwrap_or_else(|| {
+                panic!(
+                    "landscape definition {} ('{}') mesh_id {mesh_id} missing from landscape_mesh_registry.ron",
+                    def.id, def.name
+                )
+            });
+            assert!(
+                mesh_def.meshes.is_empty(),
+                "landscape mesh {mesh_id} ('{}') should use GLB instead of inline meshes",
+                mesh_def.name
+            );
+            let rel_path = mesh_def.glb_path.as_deref().unwrap_or_else(|| {
+                panic!(
+                    "landscape mesh {mesh_id} ('{}') must have glb_path: Some(...)",
+                    mesh_def.name
+                )
+            });
+            assert!(
+                rel_path.starts_with("assets/"),
+                "landscape mesh {mesh_id} ('{}') glb_path '{rel_path}' must start with 'assets/'",
+                mesh_def.name
+            );
+            let abs_path = root.join(rel_path);
+            assert!(
+                abs_path.exists(),
+                "GLB file '{rel_path}' for landscape {} ('{}') does not exist at '{}'",
+                def.id,
+                def.name,
+                abs_path.display()
+            );
+            let bytes = std::fs::read(&abs_path)
+                .unwrap_or_else(|e| panic!("failed to read GLB '{}': {e}", abs_path.display()));
+            assert!(
+                bytes.starts_with(b"glTF"),
+                "GLB file '{rel_path}' for landscape {} ('{}') must start with glTF magic bytes",
+                def.id,
+                def.name
+            );
+        }
+    }
 }

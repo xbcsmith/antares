@@ -1766,6 +1766,10 @@ impl DetailLevel {
     }
 }
 
+fn default_instance_normal() -> [f32; 3] {
+    [0.0, 1.0, 0.0]
+}
+
 /// Configuration for GPU mesh instancing
 ///
 /// Stores transform data for multiple instances of the same mesh to be drawn
@@ -1778,6 +1782,9 @@ pub struct InstanceData {
     pub scale: f32,
     /// Rotation in radians around Y-axis
     pub rotation_y: f32,
+    /// Ground-surface normal used to align instanced geometry to sloped terrain
+    #[serde(default = "default_instance_normal")]
+    pub normal: [f32; 3],
 }
 
 impl InstanceData {
@@ -1789,19 +1796,21 @@ impl InstanceData {
     ///
     /// # Examples
     ///
-    /// ```text
-    /// use antares::domain::world::types::InstanceData;
+    /// ```
+    /// use antares::domain::world::InstanceData;
     ///
     /// let instance = InstanceData::new([1.0, 0.0, 2.0]);
     /// assert_eq!(instance.position, [1.0, 0.0, 2.0]);
     /// assert_eq!(instance.scale, 1.0);
     /// assert_eq!(instance.rotation_y, 0.0);
+    /// assert_eq!(instance.normal, [0.0, 1.0, 0.0]);
     /// ```
     pub fn new(position: [f32; 3]) -> Self {
         Self {
             position,
             scale: 1.0,
             rotation_y: 0.0,
+            normal: default_instance_normal(),
         }
     }
 
@@ -1814,6 +1823,21 @@ impl InstanceData {
     /// Set the rotation
     pub fn with_rotation(mut self, rotation_y: f32) -> Self {
         self.rotation_y = rotation_y;
+        self
+    }
+
+    /// Set the ground-surface normal for slope alignment
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::InstanceData;
+    ///
+    /// let instance = InstanceData::new([1.0, 0.5, 2.0]).with_normal([0.1, 0.995, 0.0]);
+    /// assert_eq!(instance.normal, [0.1, 0.995, 0.0]);
+    /// ```
+    pub fn with_normal(mut self, normal: [f32; 3]) -> Self {
+        self.normal = normal;
         self
     }
 }

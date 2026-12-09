@@ -198,7 +198,15 @@ impl Plugin for SkyBodyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyBodyState>();
         app.init_resource::<CloudNoiseTexture>();
-        app.init_asset::<Image>();
+        // Bevy 0.19 App::init_asset::<Image>() unconditionally replaces Assets<Image>
+        // and its AssetServer allocator; only initialize when absent (e.g. MinimalPlugins tests).
+        if !app.world().contains_resource::<Assets<Image>>() {
+            if app.world().contains_resource::<AssetServer>() {
+                app.init_asset::<Image>();
+            } else {
+                app.init_resource::<Assets<Image>>();
+            }
+        }
         // PostStartup (not Update): the cloud noise texture must be allocated
         // AFTER every Startup-issued asset load has reserved its asset index.
         // If the cloud noise image allocation interleaves with terrain texture
@@ -1580,6 +1588,26 @@ mod tests {
             (default_color[3] - expected_default_alpha).abs() < 1e-5,
             "default sky: alpha = 0.5 * 0.3 = 0.15, got {}",
             default_color[3]
+        );
+    }
+
+    #[test]
+    fn test_sky_body_plugin_preserves_preexisting_image_assets() {
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()));
+        app.init_asset::<Image>();
+
+        let existing_image = {
+            let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+            images.add(Image::default())
+        };
+
+        app.add_plugins(SkyBodyPlugin);
+
+        let images = app.world().resource::<Assets<Image>>();
+        assert!(
+            images.get(&existing_image).is_some(),
+            "SkyBodyPlugin must not overwrite preexisting Assets<Image>"
         );
     }
 }

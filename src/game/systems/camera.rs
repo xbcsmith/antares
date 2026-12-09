@@ -19,6 +19,7 @@
 
 use crate::domain::types::Direction;
 use crate::game::resources::GlobalState;
+use crate::game::systems::terrain_height::TerrainHeightField;
 use crate::sdk::game_config::{CameraConfig, CameraMode};
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
@@ -209,11 +210,18 @@ fn update_camera(
     mut light_query: Query<&mut Transform, (With<MainLight>, Without<MainCamera>)>,
     global_state: Res<GlobalState>,
     config: Res<CameraConfigResource>,
+    height_field: Option<Res<TerrainHeightField>>,
 ) {
     let game_state = &global_state.0;
     let party_pos = game_state.world.party_position;
     let party_facing = game_state.world.party_facing;
     let camera_config = &config.0;
+
+    let camera_x = party_pos.x as f32 + 0.5;
+    let camera_z = party_pos.y as f32 + 0.5;
+    let ground_y = height_field
+        .as_deref()
+        .map_or(0.0, |hf| hf.sample(camera_x, camera_z));
 
     if let Ok(mut camera_transform) = camera_query.single_mut() {
         match camera_config.mode {
@@ -224,10 +232,11 @@ fn update_camera(
                     party_facing,
                     camera_config,
                     time.delta_secs(),
+                    ground_y,
                 );
             }
             CameraMode::Tactical => {
-                update_tactical_camera(&mut camera_transform, party_pos, camera_config);
+                update_tactical_camera(&mut camera_transform, party_pos, camera_config, ground_y);
             }
             CameraMode::Isometric => {
                 update_isometric_camera(
@@ -235,6 +244,7 @@ fn update_camera(
                     party_pos,
                     camera_config,
                     time.delta_secs(),
+                    ground_y,
                 );
             }
         }
@@ -255,7 +265,7 @@ fn update_camera(
             };
             light_transform.translation = Vec3::new(
                 camera_transform.translation.x + fwd_x,
-                camera_config.light_height,
+                ground_y + camera_config.light_height,
                 camera_transform.translation.z + fwd_z,
             );
         }
@@ -264,21 +274,22 @@ fn update_camera(
 
 /// Updates first-person camera position and rotation
 ///
-/// Positions camera at party location at configured eye height, facing the party's direction.
-/// Optionally applies smooth rotation based on configuration.
+/// Positions camera at party location at configured eye height above `ground_y`,
+/// facing the party's direction. Optionally applies smooth rotation based on configuration.
 fn update_first_person_camera(
     transform: &mut Transform,
     party_pos: crate::domain::types::Position,
     party_facing: Direction,
     config: &CameraConfig,
     delta_time: f32,
+    ground_y: f32,
 ) {
-    // First-person camera: positioned AT party location at eye level
+    // First-person camera: positioned AT party location at eye level above terrain
     // Party center position in world space
     // Add 0.5 to center camera in the tile
     let camera_pos = Vec3::new(
         party_pos.x as f32 + 0.5,
-        config.eye_height,
+        ground_y + config.eye_height,
         party_pos.y as f32 + 0.5,
     );
 
@@ -329,14 +340,15 @@ fn update_tactical_camera(
     transform: &mut Transform,
     party_pos: crate::domain::types::Position,
     _config: &CameraConfig,
+    ground_y: f32,
 ) {
     let center_x = party_pos.x as f32 + 0.5;
     let center_z = party_pos.y as f32 + 0.5;
-    let height = 30.0_f32;
+    let height = ground_y + 30.0_f32;
     transform.translation = Vec3::new(center_x, height, center_z);
     // Look straight down, using NEG_Z as the "up" direction so the view
     // faces north (world -Z = map north) when the camera points down.
-    transform.look_at(Vec3::new(center_x, 0.0, center_z), Vec3::NEG_Z);
+    transform.look_at(Vec3::new(center_x, ground_y, center_z), Vec3::NEG_Z);
 }
 
 /// Updates isometric camera position to follow the party.
@@ -348,6 +360,7 @@ fn update_isometric_camera(
     party_pos: crate::domain::types::Position,
     _config: &CameraConfig,
     _delta_time: f32,
+    ground_y: f32,
 ) {
     let center_x = party_pos.x as f32 + 0.5;
     let center_z = party_pos.y as f32 + 0.5;
@@ -356,8 +369,12 @@ fn update_isometric_camera(
     let iso_height = 14.0_f32;
 
     // Camera is always at a 45° azimuth (NE diagonal) offset from party
-    transform.translation = Vec3::new(center_x + iso_distance, iso_height, center_z + iso_distance);
-    transform.look_at(Vec3::new(center_x, 0.0, center_z), Vec3::Y);
+    transform.translation = Vec3::new(
+        center_x + iso_distance,
+        ground_y + iso_height,
+        center_z + iso_distance,
+    );
+    transform.look_at(Vec3::new(center_x, ground_y, center_z), Vec3::Y);
 }
 
 #[cfg(test)]
@@ -396,6 +413,7 @@ mod tests {
             Direction::North,
             &config,
             0.016,
+            0.0,
         );
 
         // North should have 0 rotation
@@ -419,6 +437,7 @@ mod tests {
             Direction::South,
             &config,
             0.016,
+            0.0,
         );
 
         // South should have PI rotation
@@ -442,6 +461,7 @@ mod tests {
             Direction::East,
             &config,
             0.016,
+            0.0,
         );
 
         // East should have -PI/2 rotation
@@ -465,6 +485,7 @@ mod tests {
             Direction::West,
             &config,
             0.016,
+            0.0,
         );
 
         // West should have PI/2 rotation
@@ -485,6 +506,7 @@ mod tests {
             Direction::North,
             &config,
             0.016,
+            0.0,
         );
 
         // Position should be centered in tile (+0.5)
@@ -513,6 +535,7 @@ mod tests {
             Direction::South,
             &config,
             0.1,
+            0.0,
         );
 
         // Should have rotated partially, not snapped to target
@@ -546,6 +569,7 @@ mod tests {
             Direction::South,
             &config,
             0.1,
+            0.0,
         );
 
         // Should snap immediately to target rotation
@@ -569,6 +593,7 @@ mod tests {
             Direction::North,
             &config,
             0.016,
+            0.0,
         );
 
         assert_eq!(transform.translation.y, 1.5);
@@ -579,7 +604,7 @@ mod tests {
         let mut transform = Transform::default();
         let config = CameraConfig::default();
 
-        update_tactical_camera(&mut transform, Position { x: 5, y: 3 }, &config);
+        update_tactical_camera(&mut transform, Position { x: 5, y: 3 }, &config, 0.0);
 
         // Camera should be directly above party tile center
         assert!(
@@ -601,7 +626,7 @@ mod tests {
         let mut transform = Transform::default();
         let config = CameraConfig::default();
 
-        update_tactical_camera(&mut transform, Position { x: 0, y: 0 }, &config);
+        update_tactical_camera(&mut transform, Position { x: 0, y: 0 }, &config, 0.0);
 
         // Camera forward direction should be mostly downward (Y < 0 after look_at)
         let forward = transform.forward();
@@ -616,10 +641,22 @@ mod tests {
         let mut transform = Transform::default();
         let config = CameraConfig::default();
 
-        update_isometric_camera(&mut transform, Position { x: 10, y: 5 }, &config, 0.016);
+        update_isometric_camera(
+            &mut transform,
+            Position { x: 10, y: 5 },
+            &config,
+            0.016,
+            0.0,
+        );
         let pos1 = transform.translation;
 
-        update_isometric_camera(&mut transform, Position { x: 11, y: 5 }, &config, 0.016);
+        update_isometric_camera(
+            &mut transform,
+            Position { x: 11, y: 5 },
+            &config,
+            0.016,
+            0.0,
+        );
         let pos2 = transform.translation;
 
         // Moving party by 1 tile in X should move camera by exactly 1 unit in X
@@ -634,7 +671,7 @@ mod tests {
         let mut transform = Transform::default();
         let config = CameraConfig::default();
 
-        update_isometric_camera(&mut transform, Position { x: 5, y: 5 }, &config, 0.016);
+        update_isometric_camera(&mut transform, Position { x: 5, y: 5 }, &config, 0.016, 0.0);
 
         // Camera should be elevated (not on the ground)
         assert!(
@@ -660,8 +697,14 @@ mod tests {
             crate::domain::types::Direction::North,
             &config,
             0.016,
+            0.0,
         );
-        update_tactical_camera(&mut tactical_transform, Position { x: 5, y: 5 }, &config);
+        update_tactical_camera(
+            &mut tactical_transform,
+            Position { x: 5, y: 5 },
+            &config,
+            0.0,
+        );
 
         // Tactical camera should be much higher than first-person
         assert!(
@@ -686,5 +729,132 @@ mod tests {
         assert_eq!(config.light_intensity, 2_000_000.0);
         assert_eq!(config.light_range, 60.0);
         assert!(config.shadows_enabled);
+    }
+
+    #[test]
+    fn test_camera_and_light_track_terrain_height_field() {
+        use crate::application::GameState;
+        use crate::domain::world::terrain::builtin_terrain_db;
+        use crate::domain::world::Map;
+
+        let db = builtin_terrain_db();
+        let mut map = Map::new(
+            1,
+            "Heightfield Camera Test".to_string(),
+            "Tests camera and light tracking TerrainHeightField".to_string(),
+            10,
+            10,
+        );
+        map.is_outdoor = false;
+
+        // Elevate the 3x3 plateau around tile (5, 5) to 0.6 so vertex
+        // averaging yields an exact 0.6 elevation at (5.5, 5.5).
+        for tz in 4..=6 {
+            for tx in 4..=6 {
+                if let Some(tile) = map.get_tile_mut(Position::new(tx, tz)) {
+                    tile.visual.y_offset = Some(0.6);
+                }
+            }
+        }
+
+        let hf = TerrainHeightField::from_map(&map, &db, 4);
+        assert!(
+            hf.sample(1.5, 1.5).abs() < 1e-4,
+            "expected ground_y ~ 0.0 at (1.5, 1.5), got {}",
+            hf.sample(1.5, 1.5)
+        );
+        assert!(
+            (hf.sample(5.5, 5.5) - 0.6).abs() < 1e-4,
+            "expected ground_y ~ 0.6 at (5.5, 5.5), got {}",
+            hf.sample(5.5, 5.5)
+        );
+
+        let camera_config = CameraConfig::default();
+        let eye_height = camera_config.eye_height;
+        let light_height = camera_config.light_height;
+
+        let mut game_state = GameState::default();
+        game_state.world.party_position = Position::new(1, 1);
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(CameraConfigResource(camera_config))
+            .insert_resource(GlobalState(game_state))
+            .insert_resource(hf)
+            .add_systems(Update, update_camera);
+
+        let camera_entity = app
+            .world_mut()
+            .spawn((Transform::default(), MainCamera))
+            .id();
+        let light_entity = app
+            .world_mut()
+            .spawn((Transform::default(), MainLight))
+            .id();
+
+        app.update();
+
+        let cam_y_flat = app
+            .world()
+            .entity(camera_entity)
+            .get::<Transform>()
+            .expect("MainCamera must have Transform")
+            .translation
+            .y;
+        let light_y_flat = app
+            .world()
+            .entity(light_entity)
+            .get::<Transform>()
+            .expect("MainLight must have Transform")
+            .translation
+            .y;
+        assert!(
+            (cam_y_flat - eye_height).abs() < 1e-4,
+            "expected camera y = {}, got {}",
+            eye_height,
+            cam_y_flat
+        );
+        assert!(
+            (light_y_flat - light_height).abs() < 1e-4,
+            "expected light y = {}, got {}",
+            light_height,
+            light_y_flat
+        );
+
+        // Move party onto the elevated plateau at (5, 5).
+        app.world_mut()
+            .resource_mut::<GlobalState>()
+            .0
+            .world
+            .party_position = Position::new(5, 5);
+
+        app.update();
+
+        let cam_y_elev = app
+            .world()
+            .entity(camera_entity)
+            .get::<Transform>()
+            .expect("MainCamera must have Transform")
+            .translation
+            .y;
+        let light_y_elev = app
+            .world()
+            .entity(light_entity)
+            .get::<Transform>()
+            .expect("MainLight must have Transform")
+            .translation
+            .y;
+        assert!(
+            (cam_y_elev - (0.6 + eye_height)).abs() < 1e-4,
+            "expected camera y = {}, got {}",
+            0.6 + eye_height,
+            cam_y_elev
+        );
+        assert!(
+            (light_y_elev - (0.6 + light_height)).abs() < 1e-4,
+            "expected light y = {}, got {}",
+            0.6 + light_height,
+            light_y_elev
+        );
     }
 }

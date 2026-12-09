@@ -64,9 +64,9 @@ pub use npc_runtime::{
 pub use object_mesh::{ObjectMeshDatabase, ObjectMeshError};
 pub use terrain::{
     builtin_terrain_db, builtin_terrain_definitions, TerrainDatabase, TerrainDatabaseError,
-    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_DIRT, TERRAIN_FOREST,
-    TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND,
-    TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE, TERRAIN_DIRT,
+    TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
+    TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
 };
 pub use types::DEFAULT_WALL_HEIGHT;
 pub use types::{

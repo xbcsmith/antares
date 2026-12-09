@@ -8014,8 +8014,8 @@
             name: "Starting Town Portal",
             description: "Portal leading back to the Starting Town",
             destination: (
-                x: 19,
-                y: 11,
+                x: 24,
+                y: 14,
             ),
             map_id: 1,
         ),

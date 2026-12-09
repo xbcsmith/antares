@@ -53,6 +53,7 @@ pub mod error_formatter;
 pub mod game_config;
 pub mod map_editor;
 pub mod name_generator;
+pub mod normal_map;
 pub mod quest_editor;
 pub mod serialization;
 pub mod templates;
@@ -81,6 +82,10 @@ pub use map_editor::{
     suggest_spell_ids, validate_map,
 };
 pub use name_generator::{NameGenerator, NameTheme};
+pub use normal_map::{
+    default_terrain_roughness_for_stem, generate_normal_roughness_map, NormalMapConfig,
+    NormalMapError,
+};
 pub use quest_editor::{
     generate_quest_summary, get_quest_dependencies, validate_quest, QuestValidationError,
 };

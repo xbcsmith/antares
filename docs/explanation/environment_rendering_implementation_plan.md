@@ -325,28 +325,28 @@ ordered phases:
 
 #### 1.5 Deliverables
 
-- [ ] `src/game/components/terrain.rs` created with `TerrainChunk` component and
-      re-exported in `src/game/components/mod.rs`
-- [ ] `src/game/systems/terrain_height.rs` created with `TerrainHeightField`,
+- [x] `src/game/components/terrain.rs` created with `TerrainChunk` component and
+      re-exported in `src/game/components/mod.rs` (completed)
+- [x] `src/game/systems/terrain_height.rs` created with `TerrainHeightField`,
       deterministic `Fbm<Perlin>` outdoor synthesis, `WallType`/`Forest`
-      elevation guards, `sample`, and `sample_normal`
-- [ ] `src/game/systems/terrain_chunks.rs` created with
+      elevation guards, `sample`, and `sample_normal` (completed)
+- [x] `src/game/systems/terrain_chunks.rs` created with
       `TERRAIN_CHUNK_SIZE = 16` and `build_terrain_chunk_mesh` (including
-      tangents)
-- [ ] `src/sdk/game_config.rs`, `src/bin/antares.rs`,
+      tangents) (completed)
+- [x] `src/sdk/game_config.rs`, `src/bin/antares.rs`,
       `sdk/campaign_builder/src/config_editor.rs`,
       `campaigns/config.template.ron`, `campaigns/tutorial/config.ron`, and
-      `data/test_campaign/config.ron` updated with `terrain_subdivisions: u32`
-- [ ] `src/game/systems/map.rs` (`MapRenderingPlugin`, `MapManagerPlugin`,
+      `data/test_campaign/config.ron` updated with `terrain_subdivisions: u32` (completed)
+- [x] `src/game/systems/map.rs` (`MapRenderingPlugin`, `MapManagerPlugin`,
       `spawn_map_system`, `spawn_map_markers`, `spawn_map`) updated to spawn
-      `TerrainChunk` meshes and insert `TerrainHeightField`
-- [ ] Unit and integration tests added for `TerrainHeightField`,
+      `TerrainChunk` meshes and insert `TerrainHeightField` (completed)
+- [x] Unit and integration tests added for `TerrainHeightField`,
       `build_terrain_chunk_mesh`, chunk seam continuity, and `GraphicsConfig`
-      validation
-- [ ] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
-      updated with Phase 1 module and config specifications
-- [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
-      quality gates passing
+      validation (completed)
+- [x] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
+      updated with Phase 1 module and config specifications (completed)
+- [x] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
+      quality gates passing (completed)
 
 #### 1.6 Success Criteria
 
@@ -556,29 +556,29 @@ ordered phases:
 
 #### 2.5 Deliverables
 
-- [ ] `TerrainDefinition` extended with `normal_texture_path: Option<String>`
-      and `uv_scale: f32` across all 26 struct literal sites and RON data files
-- [ ] `CampaignValidationError::TerrainInvalid` and
-      `Validator::validate_terrains` implemented in `src/sdk/validation.rs`
-- [ ] `src/game/systems/terrain_splat_material.rs` created with
+- [x] `TerrainDefinition` extended with `normal_texture_path: Option<String>`
+      and `uv_scale: f32` across all 26 struct literal sites and RON data files (completed)
+- [x] `CampaignValidationError::TerrainInvalid` and
+      `Validator::validate_terrains` implemented in `src/sdk/validation.rs` (completed)
+- [x] `src/game/systems/terrain_splat_material.rs` created with
       `TerrainSplatMaterial`, `TerrainSplatExtension`, `TerrainSplatUniform`,
       `TERRAIN_SPLAT_SHADER_HANDLE`, 2D array texture builder, and
-      control/weight map generator
-- [ ] `assets/shaders/terrain_splat.wgsl` created with 4-layer splat blending,
+      control/weight map generator (completed)
+- [x] `assets/shaders/terrain_splat.wgsl` created with 4-layer splat blending,
       `splatting_enabled` toggle, dual-cell stochastic UV de-tiling
-      (`textureSampleGrad`), and triplanar cliff projection
-- [ ] `GraphicsConfig.terrain_splatting: bool` wired through
+      (`textureSampleGrad`), and triplanar cliff projection (completed)
+- [x] `GraphicsConfig.terrain_splatting: bool` wired through
       `src/sdk/game_config.rs`, `src/bin/antares.rs`,
-      `sdk/campaign_builder/src/config_editor.rs`, and all `config.ron` files
-- [ ] `sdk/campaign_builder/src/terrain_editor.rs` and
+      `sdk/campaign_builder/src/config_editor.rs`, and all `config.ron` files (completed)
+- [x] `sdk/campaign_builder/src/terrain_editor.rs` and
       `sdk/campaign_builder/src/campaign_io.rs` updated for
-      `normal_texture_path` and `uv_scale`
-- [ ] Automated tests added for control/weight map invariants, array texture
-      fallback, RON backward compatibility, and SDK terrain validation
-- [ ] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
-      updated with Phase 2 specifications
-- [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
-      quality gates passing
+      `normal_texture_path` and `uv_scale` (completed)
+- [x] Automated tests added for control/weight map invariants, array texture
+      fallback, RON backward compatibility, and SDK terrain validation (completed)
+- [x] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
+      updated with Phase 2 specifications (completed)
+- [x] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
+      quality gates passing (completed)
 
 #### 2.6 Success Criteria
 
@@ -745,30 +745,30 @@ ordered phases:
 
 #### 3.5 Deliverables
 
-- [ ] `src/sdk/normal_map.rs` created with `generate_normal_roughness_map`,
-      `NormalMapConfig`, and `NormalMapError`, exported in `src/sdk/mod.rs`
-- [ ] `src/bin/generate_normal_map.rs` upgraded to CLI with `--input`/`--output`
-      and `--terrain-dir` batch mode
-- [ ] All 12 `512x512` `*_n.png` normal+roughness textures generated in both
+- [x] `src/sdk/normal_map.rs` created with `generate_normal_roughness_map`,
+      `NormalMapConfig`, and `NormalMapError`, exported in `src/sdk/mod.rs` (completed)
+- [x] `src/bin/generate_normal_map.rs` upgraded to CLI with `--input`/`--output`
+      and `--terrain-dir` batch mode (completed)
+- [x] All 12 `512x512` `*_n.png` normal+roughness textures generated in both
       `assets/textures/terrain/` and
-      `campaigns/tutorial/assets/textures/terrain/`
-- [ ] `normal_texture_path` populated in `src/domain/world/terrain.rs`
+      `campaigns/tutorial/assets/textures/terrain/` (completed)
+- [x] `normal_texture_path` populated in `src/domain/world/terrain.rs`
       (`builtin_terrain_definitions`), `campaigns/tutorial/data/terrain.ron`,
-      and `data/test_campaign/data/terrain.ron`
-- [ ] `assets/shaders/terrain_splat.wgsl`,
+      and `data/test_campaign/data/terrain.ron` (completed)
+- [x] `assets/shaders/terrain_splat.wgsl`,
       `src/game/systems/terrain_splat_material.rs`, and
       `src/game/systems/terrain_materials.rs` updated to sample tangent-space
-      normals and per-texel roughness
-- [ ] `src/game/systems/water_material.rs`, `WaterChunk` component,
+      normals and per-texel roughness (completed)
+- [x] `src/game/systems/water_material.rs`, `WaterChunk` component,
       `build_water_chunk_mesh`, and `assets/shaders/water.wgsl` created and
-      wired into `src/bin/antares.rs` and `src/game/systems/map.rs`
-- [ ] Unit and integration tests (`src/sdk/normal_map.rs`,
+      wired into `src/bin/antares.rs` and `src/game/systems/map.rs` (completed)
+- [x] Unit and integration tests (`src/sdk/normal_map.rs`,
       `tests/terrain_normal_map_spec_test.rs`,
-      `src/game/systems/water_material.rs`) added
-- [ ] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
-      updated with Phase 3 specifications
-- [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
-      quality gates passing
+      `src/game/systems/water_material.rs`) added (completed)
+- [x] `docs/reference/architecture.md` and `docs/explanation/implementations.md`
+      updated with Phase 3 specifications (completed)
+- [x] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
+      quality gates passing (completed)
 
 #### 3.6 Success Criteria
 
@@ -875,24 +875,24 @@ ordered phases:
 
 #### 4.5 Deliverables
 
-- [ ] `clamped_surface_tilt_quat` and `clamped_surface_normal` implemented in
-      `src/game/systems/terrain_height.rs`
-- [ ] Instanced grass (`src/game/systems/grass_instancing.rs`,
+- [x] `clamped_surface_tilt_quat` and `clamped_surface_normal` implemented in
+      `src/game/systems/terrain_height.rs` (completed)
+- [x] Instanced grass (`src/game/systems/grass_instancing.rs`,
       `assets/shaders/grass_instanced.wgsl` + campaign shader copies) and
       per-entity grass (`src/game/systems/advanced_grass.rs`) updated for
-      ground-height snapping and capped normal tilt
-- [ ] All landscape, event-mesh, procedural prop, actor, and dropped-item spawn
+      ground-height snapping and capped normal tilt (completed)
+- [x] All landscape, event-mesh, procedural prop, actor, and dropped-item spawn
       paths (`src/game/systems/map.rs`, `src/game/systems/procedural_meshes.rs`,
       `src/game/systems/dropped_item_visuals.rs`,
-      `src/game/systems/item_world_events.rs`) snapped to `TerrainHeightField`
-- [ ] `update_camera_system` in `src/game/systems/camera.rs` (and optional
+      `src/game/systems/item_world_events.rs`) snapped to `TerrainHeightField` (completed)
+- [x] `update_camera_system` in `src/game/systems/camera.rs` (and optional
       click-ray refinement in `src/game/systems/mouse_input.rs`) updated to
-      track `TerrainHeightField`
-- [ ] Unit and integration tests added for tilt clamping, instanced/entity grass
-      height snapping, prop/actor/item ground lift, and camera height tracking
-- [ ] `docs/explanation/implementations.md` updated with Phase 4 summary
-- [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
-      quality gates passing
+      track `TerrainHeightField` (completed)
+- [x] Unit and integration tests added for tilt clamping, instanced/entity grass
+      height snapping, prop/actor/item ground lift, and camera height tracking (completed)
+- [x] `docs/explanation/implementations.md` updated with Phase 4 summary (completed)
+- [x] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
+      quality gates passing (completed)
 
 #### 4.6 Success Criteria
 
@@ -1054,42 +1054,42 @@ ordered phases:
 
 #### 5.5 Deliverables
 
-- [ ] `src/game/systems/advanced_trees.rs`,
+- [x] `src/game/systems/advanced_trees.rs`,
       `src/bin/generate_foliage_textures.rs` (plus `Cargo.toml` `[[bin]]`
       entry), `tests/advanced_trees_integration_test.rs`,
       `tests/foliage_rendering_test.rs`, `tests/foliage_texture_spec_test.rs`,
       legacy `assets/textures/trees/` &
       `campaigns/tutorial/assets/textures/trees/` PNGs, and legacy root
       `assets/meshes/{brush,dead_tree,oak_tree_short,palm_tree,pine_tree}.ron`
-      deleted
-- [ ] Dead procedural tree/foliage cache code removed from
+      deleted (completed)
+- [x] Dead procedural tree/foliage cache code removed from
       `src/game/systems/mod.rs`, `src/game/systems/map.rs`, and
       `src/game/systems/procedural_meshes.rs`, and legacy `SDK-TEX-03..=09` tree
       PNG checks retired from `sdk/campaign_builder/src/asset_manager.rs` and
-      `sdk/campaign_builder/src/campaign_io.rs`
-- [ ] `spawn_terrain_vegetation_as_landscape_mesh` implemented in
+      `sdk/campaign_builder/src/campaign_io.rs` (completed)
+- [x] `spawn_terrain_vegetation_as_landscape_mesh` implemented in
       `src/game/systems/map.rs` with deterministic multi-variant selection (`1`
-      or `N` candidates), yaw/scale jitter, and slope-clamped trunk tilt
-- [ ] `data/test_campaign/assets/meshes/landscape/`,
+      or `N` candidates), yaw/scale jitter, and slope-clamped trunk tilt (completed)
+- [x] `data/test_campaign/assets/meshes/landscape/`,
       `data/test_campaign/data/landscape_mesh_registry.ron`, and
       `data/test_campaign/data/landscape.ron` migrated from inline-RON meshes to
       `14` lightweight `.glb`-backed fixtures (`2` variants for each of the 7
-      `TreeType` species)
-- [ ] `campaigns/tutorial/data/landscape.ron` updated with explicit species tags
+      `TreeType` species) (completed)
+- [x] `campaigns/tutorial/data/landscape.ron` updated with explicit species tags
       (`"oak"`, `"pine"`, `"birch"`, `"willow"`, `"palm"`, `"dead"`, `"shrub"`)
       mapping all 7 `TreeType` species onto the 14 existing tutorial `.glb`
-      landscape assets
-- [ ] Automated tests added for 7-species multi-variant `.glb` resolution,
+      landscape assets (completed)
+- [x] Automated tests added for 7-species multi-variant `.glb` resolution,
       single-candidate jitter, deterministic variant diversity, `GlbHandleCache`
-      reuse, and empty-DB graceful skip
-- [ ] `docs/reference/architecture.md`,
+      reuse, and empty-DB graceful skip (completed)
+- [x] `docs/reference/architecture.md`,
       `docs/reference/campaign_content_format.md`,
       `docs/explanation/modding_guide.md`, `sdk/campaign_builder/README.md`, and
       `docs/explanation/implementations.md` updated to remove
       `advanced_trees.rs` / `textures/trees/` and document the `.glb`-only
-      vegetation pipeline
-- [ ] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
-      quality gates passing
+      vegetation pipeline (completed)
+- [x] Deliverable checkboxes above marked `[x]` with `(completed)` and all 4
+      quality gates passing (completed)
 
 #### 5.6 Success Criteria
 

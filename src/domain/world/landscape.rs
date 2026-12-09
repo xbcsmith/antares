@@ -1854,53 +1854,45 @@ mod tests {
         let registry_path = root.join("data/landscape_mesh_registry.ron");
         let db = LandscapeMeshDatabase::load_from_registry(&registry_path, &root).unwrap();
 
-        assert_eq!(db.count(), 6);
+        assert_eq!(db.count(), 15);
+        db.validate().unwrap();
         db.validate_texture_paths(Some(&root)).unwrap();
 
-        let mut mesh_count = 0;
-        for creature in db.as_creature_database().all_creatures() {
-            // GLB-only entries have no inline meshes — skip inline mesh checks for them
-            if creature.glb_path.is_some() {
-                continue;
-            }
+        for expected_id in (11001..=11014).chain(std::iter::once(11099)) {
             assert!(
-                !creature.meshes.is_empty(),
-                "{} has no meshes",
+                db.has_mesh(expected_id),
+                "missing expected landscape mesh ID {expected_id}"
+            );
+        }
+
+        for creature in db.as_creature_database().all_creatures() {
+            assert!(
+                creature.meshes.is_empty(),
+                "{} should not have inline meshes",
                 creature.name
             );
-            for mesh in &creature.meshes {
-                mesh_count += 1;
-                assert!(
-                    !mesh.vertices.is_empty(),
-                    "{} has no vertices",
-                    creature.name
-                );
-                assert!(!mesh.indices.is_empty(), "{} has no indices", creature.name);
-                if let Some(normals) = &mesh.normals {
-                    assert_eq!(normals.len(), mesh.vertices.len());
-                }
-                if let Some(uvs) = &mesh.uvs {
-                    assert_eq!(uvs.len(), mesh.vertices.len());
-                }
-                assert!(mesh.material.is_some(), "{} has no material", creature.name);
-                let texture_path = mesh
-                    .texture_path
-                    .as_deref()
-                    .expect("landscape fixture texture");
-                assert!(texture_path.starts_with("assets/"));
-                assert!(
-                    root.join(texture_path).exists(),
-                    "missing texture {texture_path}"
-                );
-                if texture_path.contains("foliage_") {
-                    assert_eq!(
-                        mesh.material.as_ref().unwrap().alpha_mode,
-                        AlphaMode::Mask,
-                        "foliage texture {texture_path} should use alpha masking"
-                    );
-                }
-            }
+            let glb_rel_path = creature
+                .glb_path
+                .as_deref()
+                .unwrap_or_else(|| panic!("{} must define glb_path", creature.name));
+            assert!(
+                glb_rel_path.starts_with("assets/"),
+                "{} glb_path '{glb_rel_path}' must start with 'assets/'",
+                creature.name
+            );
+            let glb_abs_path = root.join(glb_rel_path);
+            assert!(
+                glb_abs_path.exists(),
+                "missing GLB file '{glb_rel_path}' for {}",
+                creature.name
+            );
+            let bytes = fs::read(&glb_abs_path)
+                .unwrap_or_else(|e| panic!("failed to read '{}': {e}", glb_abs_path.display()));
+            assert!(
+                bytes.starts_with(b"glTF"),
+                "GLB file '{glb_rel_path}' for {} must start with glTF magic bytes",
+                creature.name
+            );
         }
-        assert!(mesh_count >= 5);
     }
 }
