@@ -4396,11 +4396,8 @@ mod tests {
         assert_eq!(state.party.size(), 6);
 
         // Verify all are marked as InParty
-        for i in 0..6 {
-            assert_eq!(
-                state.roster.character_locations[i],
-                CharacterLocation::InParty
-            );
+        for location in state.roster.character_locations.iter().take(6) {
+            assert_eq!(*location, CharacterLocation::InParty);
         }
     }
 

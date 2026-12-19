@@ -417,7 +417,7 @@ impl ErrorFormatter {
                         "NPC '{}' service catalog contains unrecognised service ID '{}'",
                         context, service_id
                     ),
-                    format!("Known built-in service IDs: heal_all, heal, restore_sp, cure_poison, cure_disease, cure_all, resurrect, rest"),
+                    "Known built-in service IDs: heal_all, heal, restore_sp, cure_poison, cure_disease, cure_all, resurrect, rest".to_string(),
                     format!("If '{}' is a custom service, this warning can be ignored — custom IDs are supported for extensibility", service_id),
                     "Edit 'data/npcs.ron' or the campaign npcs.ron to correct the service ID".to_string(),
                 ]
@@ -517,9 +517,7 @@ impl ErrorFormatter {
                         "Map {} has multiple LockedDoor/LockedContainer events sharing lock_id '{}'",
                         map_id, lock_id
                     ),
-                    format!(
-                        "Each locked object on a map must have a unique lock_id (used as key in Map::lock_states)"
-                    ),
+                    "Each locked object on a map must have a unique lock_id (used as key in Map::lock_states)".to_string(),
                     format!(
                         "Edit the map data and assign distinct lock_id values to each locked event on map {}",
                         map_id

@@ -22,16 +22,12 @@
 //! │  Eligible party members:                                    │
 //! │  ┌──────────────────────────────────────────────────────┐  │
 //! │  │  [►] Aldric   Knight   Level 3 → 4                  │  │
-//! │  │       XP: 5,196 / 5,196 ✓   Fee: 1,500 gold         │  │
-//! │  │                               [Select]  [Train]      │  │
-//! │  │  [ ] Selwyn   Archer   Level 2 → 3                   │  │
-//! │  │       XP: 2,828 / 2,828 ✓   Fee: 1,000 gold         │  │
-//! │  └──────────────────────────────────────────────────────┘  │
-//! │                                                             │
-//! │  [Leave Training Grounds]   (or press ESC)                  │
-//! │                                                             │
-//! │  ── Status ──────────────────────────────────────────────── │
-//! │  Aldric advanced to level 4! (+8 HP)                        │
+//! │  │       XP: 5,196 / 5,196 ✓   Fee: 1,500 gold     [Train]  │  │
+//! │  │  [ ] Selwyn   Archer   Level 2 → 3                       │  │
+//! │  │       XP: 2,828 / 2,828 ✓   Fee: 1,000 gold     [Train]  │  │
+//! │  └──────────────────────────────────────────────────────────┘  │
+//! │                                                                │
+//! │  [Leave Training Grounds]   Aldric advanced to level 4! (+8 HP)│
 //! └─────────────────────────────────────────────────────────────┘
 //! ```
 //!
@@ -54,8 +50,11 @@ use crate::domain::levels::LevelDatabase;
 use crate::domain::progression::experience_for_level_with_config;
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
+use crate::game::systems::ui_helpers::{
+    gated_button, selectable_row, title_bar_with_hints, RowHighlight,
+};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 use rand::rng;
 
 // ── Marker component ──────────────────────────────────────────────────────────
@@ -93,15 +92,18 @@ impl Plugin for TrainingPlugin {
             .init_resource::<TrainingNavState>()
             .add_systems(
                 Update,
+                (training_input_system, training_selection_system).chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, training_ui_system)
+            .add_systems(
+                PostUpdate,
                 (
-                    training_input_system,
                     training_selection_system,
-                    training_ui_system,
-                    training_selection_system, // second pass: handle UI-generated selections
                     training_action_system,
                     training_cleanup_system,
                 )
-                    .chain(),
+                    .chain()
+                    .after(EguiPostUpdateSet::EndPass),
             );
     }
 }
@@ -238,11 +240,37 @@ pub fn eligible_members<'p>(
         .collect()
 }
 
+// ── Gate helpers ──────────────────────────────────────────────────────────────
+
+/// Evaluates whether the party can afford a level-up training fee.
+///
+/// Returns `Ok(())` when `party_gold >= fee`, or `Err(reason)` suitable for
+/// [`gated_button`] hover text.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::training_ui::training_level_up_gate;
+///
+/// assert!(training_level_up_gate(1000, 500).is_ok());
+/// assert_eq!(
+///     training_level_up_gate(300, 500).unwrap_err(),
+///     "Need 200 more gold"
+/// );
+/// ```
+pub fn training_level_up_gate(party_gold: u32, fee: u32) -> Result<(), String> {
+    if party_gold >= fee {
+        Ok(())
+    } else {
+        Err(format!("Need {} more gold", fee.saturating_sub(party_gold)))
+    }
+}
+
 // ── Row action enum ───────────────────────────────────────────────────────────
 
 /// Action produced by an eligible-member row interaction in the training UI.
 enum TrainingRowAction {
-    /// The user clicked "Select" for the member at the given list index.
+    /// The user clicked the row body for the member at the given list index.
     Select(usize),
     /// The user clicked "Train" for the member at the given party index.
     Train(usize),
@@ -250,16 +278,25 @@ enum TrainingRowAction {
 
 // ── Private UI helpers (extracted from `training_ui_system`) ──────────────────
 
-/// Renders the training panel header: title, flavour quote, and party gold.
+/// Renders the training panel header: title bar with hints, flavour quote, and
+/// party gold.
 fn render_training_header(ui: &mut egui::Ui, npc_name: &str, party_gold: u32) {
-    ui.heading(format!("Training Grounds — {}", npc_name));
-    ui.add_space(6.0);
+    title_bar_with_hints(
+        ui,
+        format!("Training Grounds \u{2014} {}", npc_name),
+        &[
+            "[ESC] Leave",
+            "[Enter] Train",
+            "[\u{2191}\u{2193}] Navigate",
+        ],
+    );
+    ui.add_space(4.0);
     ui.label(
         egui::RichText::new("\"Present your heroes. I shall forge them into legends.\"")
             .italics()
             .color(egui::Color32::from_rgb(200, 200, 140)),
     );
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
     ui.horizontal(|ui| {
@@ -267,79 +304,66 @@ fn render_training_header(ui: &mut egui::Ui, npc_name: &str, party_gold: u32) {
             egui::RichText::new(format!("Party gold: {}", party_gold)).color(egui::Color32::YELLOW),
         );
     });
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     ui.separator();
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 }
 
 /// Renders a single eligible-member row inside the training scroll area.
 ///
-/// `highlight` carries the name-label colour when the row is active:
-/// `Some(green)` for keyboard focus, `Some(yellow)` for mouse selection,
-/// `None` when the row is idle.
-///
-/// Returns `Some(TrainingRowAction)` when the user clicks a button in the row,
-/// or `None` if no interaction occurred this frame.
+/// Clicking the row body syncs selection via [`selectable_row`]; clicking the
+/// inline `Train` button ([`gated_button`]) advances the character in a single
+/// click whenever affordable.
 #[allow(clippy::too_many_arguments)]
 fn render_eligible_member_row(
     ui: &mut egui::Ui,
     list_idx: usize,
     party_idx: usize,
     member: &Character,
-    highlight: Option<egui::Color32>,
+    highlight: RowHighlight,
     xp_threshold: u64,
     fee: u32,
-    can_afford: bool,
+    party_gold: u32,
 ) -> Option<TrainingRowAction> {
     let mut action = None;
-    let is_active = highlight.is_some();
+    let is_active = highlight != RowHighlight::None;
+    let name_color = match highlight {
+        RowHighlight::KeyboardFocused => egui::Color32::from_rgb(80, 220, 120),
+        RowHighlight::Selected => egui::Color32::YELLOW,
+        RowHighlight::None => egui::Color32::WHITE,
+    };
+    let gate = training_level_up_gate(party_gold, fee);
+    let gate_err = gate.as_ref().err().map(String::as_str);
 
     ui.push_id(format!("training_member_{}", list_idx), |ui| {
-        let mut frame = egui::Frame::group(ui.style());
-        if is_active {
-            frame = frame
-                .fill(egui::Color32::from_rgba_premultiplied(0, 80, 40, 120))
-                .stroke(egui::Stroke::new(
-                    2.0_f32,
-                    egui::Color32::from_rgb(80, 220, 120),
-                ));
-        } else {
-            frame = frame.fill(egui::Color32::from_gray(30));
-        }
-
-        frame.show(ui, |ui| {
+        let row_resp = selectable_row(ui, highlight, false, |ui| {
             ui.horizontal(|ui| {
-                // Selection indicator arrow
                 if is_active {
-                    ui.label(egui::RichText::new("►").color(egui::Color32::from_rgb(80, 220, 120)));
+                    ui.label(egui::RichText::new("\u{25ba}").color(name_color));
                 } else {
                     ui.label("  ");
                 }
 
                 ui.vertical(|ui| {
-                    // Character name, class, and level progression
-                    let name_text = egui::RichText::new(format!(
-                        "{} — {} Level {} → {}",
-                        member.name,
-                        member.class_id,
-                        member.level,
-                        member.level + 1,
-                    ))
-                    .strong()
-                    .color(highlight.unwrap_or(egui::Color32::WHITE));
-                    ui.label(name_text);
-
-                    // XP progress — member is eligible so experience >= threshold
                     ui.label(
                         egui::RichText::new(format!(
-                            "XP: {} / {} ✓",
+                            "{} \u{2014} {} Level {} \u{2192} {}",
+                            member.name,
+                            member.class_id,
+                            member.level,
+                            member.level + 1,
+                        ))
+                        .strong()
+                        .color(name_color),
+                    );
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "XP: {} / {} \u{2713}",
                             member.experience, xp_threshold,
                         ))
                         .small()
                         .color(egui::Color32::from_rgb(120, 200, 120)),
                     );
-
-                    // Training fee for this member
                     ui.label(
                         egui::RichText::new(format!("Training fee: {} gold", fee))
                             .small()
@@ -348,37 +372,23 @@ fn render_eligible_member_row(
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    // Train button — enabled only when this row is active and party can afford
-                    let train_enabled = can_afford && is_active;
-                    if ui
-                        .add_enabled(
-                            train_enabled,
-                            egui::Button::new(egui::RichText::new("Train").color(
-                                if train_enabled {
-                                    egui::Color32::from_rgb(80, 220, 120)
-                                } else {
-                                    egui::Color32::GRAY
-                                },
-                            )),
-                        )
-                        .clicked()
-                    {
+                    if gated_button(ui, "Train", gate_err.map(Err).unwrap_or(Ok(()))) {
                         action = Some(TrainingRowAction::Train(party_idx));
-                    }
-
-                    if ui.button("Select").clicked() {
-                        action = Some(TrainingRowAction::Select(list_idx));
                     }
                 });
             });
         });
-        ui.add_space(4.0);
+
+        if action.is_none() && row_resp.clicked() {
+            action = Some(TrainingRowAction::Select(list_idx));
+        }
     });
 
+    ui.add_space(4.0);
     action
 }
 
-/// Renders the training panel footer: status message, Leave button, and instructions.
+/// Renders the training panel footer: Leave button and status feedback.
 ///
 /// Returns `true` when the user clicks the "Leave Training Grounds" button.
 fn render_training_footer(
@@ -392,23 +402,6 @@ fn render_training_footer(
     ui.separator();
     ui.add_space(6.0);
 
-    // Status / error message
-    if let Some(msg) = status_message {
-        let is_error = msg.contains("Insufficient")
-            || msg.contains("not eligible")
-            || msg.contains("not a trainer")
-            || msg.contains("failed")
-            || msg.contains("Failed");
-        let text = if is_error {
-            egui::RichText::new(msg).color(egui::Color32::RED)
-        } else {
-            egui::RichText::new(msg).color(egui::Color32::from_rgb(80, 220, 120))
-        };
-        ui.label(text);
-        ui.add_space(6.0);
-    }
-
-    // Leave button
     ui.horizontal(|ui| {
         let leave_text = if focus_on_leave {
             egui::RichText::new("Leave Training Grounds")
@@ -424,35 +417,21 @@ fn render_training_footer(
         {
             leave_clicked = true;
         }
-        ui.label(
-            egui::RichText::new("(or press ESC)")
-                .weak()
-                .color(egui::Color32::LIGHT_GREEN),
-        );
+        if let Some(msg) = status_message {
+            ui.add_space(12.0);
+            let is_error = msg.contains("Insufficient")
+                || msg.contains("not eligible")
+                || msg.contains("not a trainer")
+                || msg.contains("failed")
+                || msg.contains("Failed");
+            let text = if is_error {
+                egui::RichText::new(msg).color(egui::Color32::RED)
+            } else {
+                egui::RichText::new(msg).color(egui::Color32::from_rgb(80, 220, 120))
+            };
+            ui.label(text);
+        }
     });
-
-    ui.add_space(10.0);
-    ui.label(egui::RichText::new("Instructions:").weak());
-    ui.label(
-        egui::RichText::new(
-            "• Click Select or use Arrow Keys to highlight an eligible party member",
-        )
-        .weak()
-        .small(),
-    );
-    ui.label(
-        egui::RichText::new(
-            "• Click Train or press Enter/Space to advance to the next level (costs gold)",
-        )
-        .weak()
-        .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Press ESC or click Leave to exit the training grounds")
-            .weak()
-            .small()
-            .color(egui::Color32::from_rgb(144, 238, 144)),
-    );
 
     leave_clicked
 }
@@ -461,8 +440,8 @@ fn render_training_footer(
 
 /// Renders the training panel when the game is in [`GameMode::Training`] mode.
 ///
-/// This system runs every `Update` frame and is a **complete no-op** when the
-/// game is in any mode other than `Training`.
+/// This system runs in [`EguiPrimaryContextPass`] and is a **complete no-op**
+/// when the game is in any mode other than `Training`.
 ///
 /// # Parameters
 ///
@@ -528,7 +507,8 @@ fn training_ui_system(
         } else {
             egui::ScrollArea::vertical()
                 .id_salt("training_member_list")
-                .max_height(240.0)
+                .auto_shrink([true, false])
+                .max_height(260.0)
                 .show(ui, |ui| {
                     for (list_idx, (party_idx, member)) in members.iter().enumerate() {
                         // Compute XP threshold for the next level.
@@ -543,16 +523,15 @@ fn training_ui_system(
                         let fee = npc
                             .map(|n| n.training_fee_for_level(member.level, campaign_config))
                             .unwrap_or(0);
-                        let can_afford = party_gold >= fee;
 
                         let is_keyboard = nav_state.focused_index == Some(list_idx);
                         let is_selected = training_state.selected_member_index == Some(list_idx);
                         let highlight = if is_keyboard {
-                            Some(egui::Color32::from_rgb(80, 220, 120))
+                            RowHighlight::KeyboardFocused
                         } else if is_selected {
-                            Some(egui::Color32::YELLOW)
+                            RowHighlight::Selected
                         } else {
-                            None
+                            RowHighlight::None
                         };
 
                         let row_action = render_eligible_member_row(
@@ -563,7 +542,7 @@ fn training_ui_system(
                             highlight,
                             xp_threshold,
                             fee,
-                            can_afford,
+                            party_gold,
                         );
 
                         match row_action {
@@ -571,6 +550,9 @@ fn training_ui_system(
                                 select_events.write(SelectTrainingMember { member_index: idx });
                             }
                             Some(TrainingRowAction::Train(idx)) => {
+                                select_events.write(SelectTrainingMember {
+                                    member_index: list_idx,
+                                });
                                 train_events.write(TrainCharacter { party_index: idx });
                             }
                             None => {}
@@ -591,18 +573,26 @@ fn training_ui_system(
 
 // ── Selection system ──────────────────────────────────────────────────────────
 
-/// Updates [`TrainingState::selected_member_index`] from
-/// [`SelectTrainingMember`] events.
+/// Updates [`TrainingState::selected_member_index`] and syncs
+/// [`TrainingNavState`] from [`SelectTrainingMember`] events.
 fn training_selection_system(
-    mut select_events: MessageReader<SelectTrainingMember>,
+    mut select_events: ResMut<Messages<SelectTrainingMember>>,
     mut global_state: ResMut<GlobalState>,
+    mut nav_state: Option<ResMut<TrainingNavState>>,
 ) {
-    for ev in select_events.read() {
+    for ev in select_events.drain() {
         if let GameMode::Training(ref mut ts) = global_state.0.mode {
             if ev.member_index == usize::MAX {
                 ts.selected_member_index = None;
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = None;
+                }
             } else {
                 ts.selected_member_index = Some(ev.member_index);
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = Some(ev.member_index);
+                    nav.focus_on_leave = false;
+                }
             }
         }
     }
@@ -622,6 +612,7 @@ fn training_action_system(
     mut global_state: ResMut<GlobalState>,
     content: Res<GameContent>,
     mut game_log: Option<ResMut<GameLog>>,
+    mut nav_state: Option<ResMut<TrainingNavState>>,
 ) {
     // Bail early when not in Training mode — nothing to do.
     let npc_id = match &global_state.0.mode {
@@ -676,6 +667,9 @@ fn training_action_system(
                 if let GameMode::Training(ref mut ts) = global_state.0.mode {
                     ts.status_message = Some(msg);
                     ts.selected_member_index = None;
+                }
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = None;
                 }
             }
             Err(e) => {
@@ -1318,5 +1312,18 @@ mod tests {
         // Verify that the resources registered by the plugin are accessible.
         // (No update() call — we only verify registration succeeds.)
         let _ = app.world().get_resource::<TrainingNavState>();
+    }
+
+    #[test]
+    fn test_training_level_up_gate_various_balances() {
+        let cases = [
+            (500, 500, Ok(())),
+            (1000, 500, Ok(())),
+            (499, 500, Err("Need 1 more gold".to_string())),
+            (0, 1500, Err("Need 1500 more gold".to_string())),
+        ];
+        for (gold, fee, expected) in cases {
+            assert_eq!(training_level_up_gate(gold, fee), expected);
+        }
     }
 }

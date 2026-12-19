@@ -6,6 +6,69 @@ history for the full record.
 
 ---
 
+## Egui Mouse Input Fix and Interactive UI Modernization
+
+Fixed dead mouse input across all `egui` screens in Antares (`bevy 0.19` +
+`bevy_egui 0.41` + `egui 0.35`) and modernized all 15 interactive management
+and overlay screens with Acrux-style mouse ergonomics while preserving
+Antares's separate vintage-RPG screens and full keyboard navigation.
+
+### Root cause and schedule migration
+
+- `EguiPlugin::default()` enables multi-pass (`EguiPrimaryContextPass`), so
+  `egui` systems registered in `Update` painted visuals while `begin_pass()` in
+  `PostUpdate` wiped widget hit-test rects before pointer hit-testing.
+- Migrated all 13 existing `egui` plugins (`inventory_ui`,
+  `merchant_inventory_ui`, `container_inventory_ui`, `inn_ui`, `temple_ui`,
+  `training_ui`, `skill_training_ui`, `character_sheet_ui`, `spellbook_ui`,
+  `lock_ui`, `trap_notification_ui`, `recruitment_dialog`, and fullscreen game
+  log in `ui`) so keyboard input runs in `Update`, `egui` rendering runs in
+  `EguiPrimaryContextPass`, and selection/action/cleanup systems run in
+  `PostUpdate.after(EguiPostUpdateSet::EndPass)`.
+- Enabled `EguiGlobalSettings::enable_absorb_bevy_input_system = true` in
+  `src/bin/antares.rs` and added headless-safe `ui_helpers::egui_not_using_pointer`
+  to guard Bevy UI click handlers (`hud.rs`, `ui.rs`) against pointer
+  bleed-through.
+- Fixed widget-level click defects: extracted `lock_prompt_input_system` into
+  `Update`, added `Sense::click()` on `skill_training_ui` rows, made
+  `spellbook_ui` tabs/rows/`Cast Spell` clickable, made `render_character_strip`
+  clickable for `merchant_inventory_ui` and `container_inventory_ui`, and
+  removed overlapping dummy full-card buttons in `inn_ui`.
+
+### Shared egui primitives and screen modernization
+
+- Added `RowHighlight`, `gated_button`, and `selectable_row` with `///` docs
+  and examples in `src/game/systems/ui_helpers.rs`.
+- Replaced manual `painter` + `ui.new_child(UiBuilder::new().max_rect(...))`
+  rect slicing in `inventory_ui.rs`, `merchant_inventory_ui.rs`, and
+  `container_inventory_ui.rs` with standard `egui::Frame`, `ScrollArea`,
+  `selectable_row`, and inline one-click action buttons (`Equip`, `Use`, `Give`
+  popover, `Drop`, `Buy`, `Sell`, `Take`, `Stash`, `Take All`/`Take Gold`/`Take
+  Gems`) gated with clear disabled hover tooltips.
+- Upgraded `temple_ui.rs`, `training_ui.rs`, `skill_training_ui.rs`,
+  `inn_ui.rs`, `spellbook_ui.rs`, `character_sheet_ui.rs`, `lock_ui.rs`,
+  `trap_notification_ui.rs`, `recruitment_dialog.rs`, and fullscreen game log
+  in `ui.rs` with one-click rows/cards, `gated_button` preconditions,
+  synchronized mouse+keyboard focus, `title_bar_with_hints`, and clickable
+  `Close`/`Exit` buttons.
+
+### Exploration Spell Casting and Rest overlays converted to egui
+
+- Converted `src/game/systems/exploration_spells.rs` from per-frame Bevy UI
+  entity despawn/respawn churn to `spell_casting_ui_system` in
+  `EguiPrimaryContextPass` emitting `SpellCastingUiAction` consumed by
+  `spell_casting_action_system` in `PostUpdate.after(EguiPostUpdateSet::EndPass)`
+  across all 5 steps (`SelectCaster`, `SelectSpell`, `SelectTarget`,
+  `SelectMapTarget`, `ShowResult`).
+- Converted `src/game/systems/rest.rs` from hidden Bevy UI overlays to
+  `rest_ui_system` in `EguiPrimaryContextPass` with food-gated 4h/8h/12h
+  duration buttons and an `egui::ProgressBar` resting overlay, scheduling
+  `(process_rest, handle_rest_complete).chain().after(EguiPostUpdateSet::EndPass)`
+  once per frame in `PostUpdate` so `RestTickTimer` ticks once per frame and
+  handles both keyboard and mouse triggers on the same frame.
+
+---
+
 ## Tutorial Town Square Map Resize (20x20 to 25x25)
 
 `campaigns/tutorial/data/maps/map_1.ron` grew from 20x20 to 25x25 to relieve the
@@ -812,11 +875,13 @@ available.
 **Migration procedure** — once GLB files are available for any registry entry:
 
 1. Convert embedded PNG/JPEG textures to KTX2:
+
    ```bash
    gltf-transform ktx2 input.glb output_ktx2.glb \
      --slots "baseColorTexture,normalTexture,metallicRoughnessTexture" \
      --codec uastc
    ```
+
 2. Open Campaign Builder → Importer → load KTX2 GLB → select **Raw GLB** export
    mode with the matching `ExportType` (Landscape / Furniture / Item / ObjectMesh).
 3. Export to tutorial campaign; the importer copies the `.glb` to

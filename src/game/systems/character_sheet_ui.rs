@@ -125,7 +125,7 @@ use crate::game::systems::inventory_ui_common::SELECT_HIGHLIGHT_COLOR;
 use crate::game::systems::ui_helpers::{three_column, UI_HINT_COLOR, UI_TITLE_COLOR};
 use crate::sdk::database::ContentDatabase;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiTextureHandle};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, EguiTextureHandle};
 
 // ── Colour constants ──────────────────────────────────────────────────────────
 
@@ -166,11 +166,9 @@ const PARTY_OVERVIEW_CARD_MIN_H: f32 = 250.0;
 
 /// Bevy plugin that provides the in-game Character Sheet viewer.
 ///
-/// Registers the three-system chain
-/// `(character_sheet_input_system, character_sheet_ui_system,
-///   character_sheet_cleanup_system)`.
-/// Input runs first; the egui renderer follows so it sees the updated state
-/// in the same frame; the cleanup stub closes the chain.
+/// Registers [`character_sheet_input_system`] in `Update`,
+/// [`character_sheet_ui_system`] in [`EguiPrimaryContextPass`], and
+/// [`character_sheet_cleanup_system`] in `PostUpdate`.
 ///
 /// # Examples
 ///
@@ -189,13 +187,13 @@ impl Plugin for CharacterSheetPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (
-                character_sheet_input_system
-                    .run_if(crate::game::run_conditions::in_character_sheet_mode),
-                character_sheet_ui_system,
-                character_sheet_cleanup_system,
-            )
-                .chain(),
+            character_sheet_input_system
+                .run_if(crate::game::run_conditions::in_character_sheet_mode),
+        )
+        .add_systems(EguiPrimaryContextPass, character_sheet_ui_system)
+        .add_systems(
+            PostUpdate,
+            character_sheet_cleanup_system.after(EguiPostUpdateSet::EndPass),
         );
     }
 }
@@ -562,7 +560,14 @@ fn render_single_view(
     } = params;
 
     if party_len == 0 {
-        ui.colored_label(STAT_EMPTY_COLOR, "No party members.");
+        ui.horizontal(|ui| {
+            ui.colored_label(STAT_EMPTY_COLOR, "No party members.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    global_state.0.close_modal();
+                }
+            });
+        });
         return;
     }
 
@@ -586,6 +591,9 @@ fn render_single_view(
     // title then truncates into whatever space is left.
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Close").clicked() {
+                global_state.0.close_modal();
+            }
             if ui.small_button("Party Overview").clicked() {
                 if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
                     cs.toggle_view();
@@ -1258,72 +1266,95 @@ fn render_party_overview_card(
         egui::Stroke::new(1.0_f32, egui::Color32::DARK_GRAY)
     };
 
-    egui::Frame::default()
-        .inner_margin(egui::Margin::same(8))
-        .stroke(border_stroke)
-        .show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            ui.vertical(|ui| {
-                // Use truncate() on all text labels so long names/class IDs cannot
-                // wrap to extra lines and push the View button outside the card's
-                // clip rect.
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&character.name)
-                            .color(UI_TITLE_COLOR)
-                            .strong(),
-                    )
-                    .truncate(),
-                );
-                ui.add(
-                    egui::Label::new(format!("{} Lv {}", character.class_id, character.level))
-                        .truncate(),
-                );
-                ui.add(
-                    egui::Label::new(format!(
-                        "{} -- {}, Age {}",
-                        character.race_id,
-                        sex_display(character.sex),
-                        character.age
-                    ))
-                    .truncate(),
-                );
-                ui.separator();
+    let mut view_clicked = false;
+    let card_response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            egui::Frame::default()
+                .inner_margin(egui::Margin::same(8))
+                .stroke(border_stroke)
+                .show(ui, |ui| {
+                    ui.set_min_size(ui.available_size());
+                    ui.vertical(|ui| {
+                        // Use truncate() on all text labels so long names/class IDs cannot
+                        // wrap to extra lines and push the View button outside the card's
+                        // clip rect.
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&character.name)
+                                    .color(UI_TITLE_COLOR)
+                                    .strong(),
+                            )
+                            .truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(format!(
+                                "{} Lv {}",
+                                character.class_id, character.level
+                            ))
+                            .truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(format!(
+                                "{} -- {}, Age {}",
+                                character.race_id,
+                                sex_display(character.sex),
+                                character.age
+                            ))
+                            .truncate(),
+                        );
+                        ui.separator();
 
-                ui.horizontal(|ui| {
-                    ui.label("HP:");
-                    ui.colored_label(
-                        hp_color,
-                        format!("{} / {}", character.hp.current, character.hp.base),
-                    );
+                        ui.horizontal(|ui| {
+                            ui.label("HP:");
+                            ui.colored_label(
+                                hp_color,
+                                format!("{} / {}", character.hp.current, character.hp.base),
+                            );
+                        });
+                        ui.add(
+                            egui::Label::new(format!("XP: {}", character.experience)).truncate(),
+                        );
+                        ui.add(
+                            egui::Label::new(format!(
+                                "Gold: {}  Gems: {}",
+                                character.gold, character.gems
+                            ))
+                            .truncate(),
+                        );
+
+                        let conditions = if character.active_conditions.is_empty() {
+                            "Conditions: None".to_string()
+                        } else {
+                            let names: Vec<&str> = character
+                                .active_conditions
+                                .iter()
+                                .map(|c| c.condition_id.as_str())
+                                .collect();
+                            format!("Conditions: {}", names.join(", "))
+                        };
+                        ui.add(egui::Label::new(conditions).truncate());
+
+                        ui.add_space(4.0);
+                        if ui.small_button("View").clicked() {
+                            view_clicked = true;
+                        }
+                    });
                 });
-                ui.add(egui::Label::new(format!("XP: {}", character.experience)).truncate());
-                ui.add(
-                    egui::Label::new(format!(
-                        "Gold: {}  Gems: {}",
-                        character.gold, character.gems
-                    ))
-                    .truncate(),
-                );
-
-                let conditions = if character.active_conditions.is_empty() {
-                    "Conditions: None".to_string()
-                } else {
-                    let names: Vec<&str> = character
-                        .active_conditions
-                        .iter()
-                        .map(|c| c.condition_id.as_str())
-                        .collect();
-                    format!("Conditions: {}", names.join(", "))
-                };
-                ui.add(egui::Label::new(conditions).truncate());
-
-                ui.add_space(4.0);
-                ui.small_button("View").clicked()
-            })
-            .inner
         })
-        .inner
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if card_response.hovered() && !highlighted {
+        ui.painter().rect_stroke(
+            card_response.rect,
+            2.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    view_clicked || card_response.clicked()
 }
 
 /// Renders the compact party overview as an all-member card grid.
@@ -1338,7 +1369,14 @@ fn render_party_overview(
     focused_index: usize,
 ) {
     if party_len == 0 {
-        ui.colored_label(STAT_EMPTY_COLOR, "No party members.");
+        ui.horizontal(|ui| {
+            ui.colored_label(STAT_EMPTY_COLOR, "No party members.");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    global_state.0.close_modal();
+                }
+            });
+        });
         return;
     }
 
@@ -1348,6 +1386,9 @@ fn render_party_overview(
     // before the button gets a chance to reserve its own space).
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Close").clicked() {
+                global_state.0.close_modal();
+            }
             if ui.small_button("Single View").clicked() {
                 if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
                     cs.toggle_view();

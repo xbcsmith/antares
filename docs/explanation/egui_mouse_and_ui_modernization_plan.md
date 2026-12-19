@@ -130,8 +130,14 @@ keyboard-only modal overlays (`exploration_spells.rs` and `rest.rs`) to
 1. In [antares.rs](../../src/bin/antares.rs#L48) and
    [antares.rs](../../src/bin/antares.rs#L234), import
    `bevy_egui::EguiGlobalSettings` and immediately after
-   `.add_plugins(EguiPlugin::default())` set
-   `app.world_mut().resource_mut::<EguiGlobalSettings>().enable_absorb_bevy_input_system = true;`.
+   `.add_plugins(EguiPlugin::default())` enable input absorption:
+
+   ```rust
+   app.world_mut()
+       .resource_mut::<EguiGlobalSettings>()
+       .enable_absorb_bevy_input_system = true;
+   ```
+
 2. In [hud.rs](../../src/game/systems/hud.rs#L476), gate
    `handle_portrait_click_system` with
    `.run_if(not(bevy_egui::input::egui_wants_any_pointer_input))` using
@@ -143,11 +149,17 @@ keyboard-only modal overlays (`exploration_spells.rs` and `rest.rs`) to
    (returning `!egui_wants.is_some_and(|w| w.wants_any_pointer_input())`) so
    headless `MinimalPlugins` tests that add `HudPlugin` without `EguiPlugin`
    never panic on a missing resource.
-3. Add that same reusable
-   `pub fn egui_not_using_pointer(egui_wants: Option<Res<bevy_egui::input::EguiWantsInput>>) -> bool`
-   run condition to [ui_helpers.rs](../../src/game/systems/ui_helpers.rs) (with
-   full `///` doc comment and runnable example) and apply
-   `.run_if(egui_not_using_pointer)` to:
+3. Add that same reusable `egui_not_using_pointer` run condition to
+   [ui_helpers.rs](../../src/game/systems/ui_helpers.rs) (with full `///` doc
+   comment and runnable example):
+
+   ```rust
+   pub fn egui_not_using_pointer(
+       egui_wants: Option<Res<bevy_egui::input::EguiWantsInput>>,
+   ) -> bool
+   ```
+
+   and apply `.run_if(egui_not_using_pointer)` to:
    - `handle_portrait_click_system` in
      [hud.rs](../../src/game/systems/hud.rs#L476)
    - `handle_game_log_header_click` and `handle_log_filter_buttons` in
@@ -260,29 +272,29 @@ existing headless tests that write keyboard inputs or action messages and call
 Rule: As each deliverable is completed and verified, update its checkbox from
 `- [ ]` to `- [x]` and append `(completed)`.
 
-- [ ] `EguiGlobalSettings::enable_absorb_bevy_input_system = true` configured in
-      `src/bin/antares.rs`
-- [ ] `egui_not_using_pointer` run condition added in
+- [x] `EguiGlobalSettings::enable_absorb_bevy_input_system = true` configured in
+      `src/bin/antares.rs` (completed)
+- [x] `egui_not_using_pointer` run condition added in
       `src/game/systems/ui_helpers.rs` and applied to HUD portrait and Game Log
-      click handlers
-- [ ] All 13 existing `egui` UI systems migrated from `Update` to
+      click handlers (completed)
+- [x] All 13 existing `egui` UI systems migrated from `Update` to
       `EguiPrimaryContextPass` with post-UI systems in
-      `PostUpdate.after(EguiPostUpdateSet::EndPass)`
-- [ ] `lock_prompt_input_system` extracted to `Update` in
-      `src/game/systems/lock_ui.rs`
-- [ ] `skill_training_ui.rs` member and skill rows interactive via
-      `Sense::click()`
-- [ ] `spellbook_ui.rs` character tabs, spell rows, and Cast button interactive
-      by mouse
-- [ ] `inventory_ui_common.rs` `render_character_strip` returns `Option<usize>`
+      `PostUpdate.after(EguiPostUpdateSet::EndPass)` (completed)
+- [x] `lock_prompt_input_system` extracted to `Update` in
+      `src/game/systems/lock_ui.rs` (completed)
+- [x] `skill_training_ui.rs` member and skill rows interactive via
+      `Sense::click()` (completed)
+- [x] `spellbook_ui.rs` character tabs, spell rows, and Cast button interactive
+      by mouse (completed)
+- [x] `inventory_ui_common.rs` `render_character_strip` returns `Option<usize>`
       and switches active character in both `merchant_inventory_ui.rs` and
-      `container_inventory_ui.rs`
-- [ ] `inn_ui.rs` party and roster cards use non-overlapping `Frame` +
-      `Sense::click()` instead of dummy background `Button`
-- [ ] Quality gates passing (`cargo fmt --all`,
+      `container_inventory_ui.rs` (completed)
+- [x] `inn_ui.rs` party and roster cards use non-overlapping `Frame` +
+      `Sense::click()` instead of dummy background `Button` (completed)
+- [x] Quality gates passing (`cargo fmt --all`,
       `cargo check --all-targets --all-features`,
       `cargo clippy --all-targets --all-features -- -D warnings`,
-      `cargo nextest run --all-features`)
+      `cargo nextest run --all-features`) (completed)
 
 #### 1.6 Success Criteria
 
@@ -419,22 +431,22 @@ using the same standard `egui` widgets and `split_panel`:
 Rule: As each deliverable is completed and verified, update its checkbox from
 `- [ ]` to `- [x]` and append `(completed)`.
 
-- [ ] `gated_button`, `RowHighlight`, and `selectable_row` added with `///` docs
-      and examples in `src/game/systems/ui_helpers.rs`
-- [ ] `src/game/systems/inventory_ui.rs` modernized to standard `egui` widgets
+- [x] `gated_button`, `RowHighlight`, and `selectable_row` added with `///` docs
+      and examples in `src/game/systems/ui_helpers.rs` (completed)
+- [x] `src/game/systems/inventory_ui.rs` modernized to standard `egui` widgets
       with inline `Equip`/`Use`/`Give`/`Drop`/`Unequip` actions and
       `gated_button` tooltips while preserving Multi/Single views and keyboard
-      nav
-- [ ] `src/game/systems/merchant_inventory_ui.rs` modernized with inline
+      nav (completed)
+- [x] `src/game/systems/merchant_inventory_ui.rs` modernized with inline
       `Buy`/`Sell` buttons, `gated_button` tooltips, and zero manual
-      `ui.new_child(max_rect)` rect slicing
-- [ ] `src/game/systems/container_inventory_ui.rs` modernized with inline
+      `ui.new_child(max_rect)` rect slicing (completed)
+- [x] `src/game/systems/container_inventory_ui.rs` modernized with inline
       `Take`/`Stash` + header `Take All`/`Take Gold`/`Take Gems` buttons and
-      zero manual `ui.new_child(max_rect)` rect slicing
-- [ ] Quality gates passing (`cargo fmt --all`,
+      zero manual `ui.new_child(max_rect)` rect slicing (completed)
+- [x] Quality gates passing (`cargo fmt --all`,
       `cargo check --all-targets --all-features`,
       `cargo clippy --all-targets --all-features -- -D warnings`,
-      `cargo nextest run --all-features`)
+      `cargo nextest run --all-features`) (completed)
 
 #### 2.6 Success Criteria
 
@@ -536,21 +548,21 @@ Rule: As each deliverable is completed and verified, update its checkbox from
 Rule: As each deliverable is completed and verified, update its checkbox from
 `- [ ]` to `- [x]` and append `(completed)`.
 
-- [ ] `temple_ui.rs` and `training_ui.rs` upgraded to one-click rows +
-      `gated_button` actions + `title_bar_with_hints`
-- [ ] `skill_training_ui.rs` and `inn_ui.rs` upgraded to `selectable_row` /
-      `gated_button` with synchronized mouse+keyboard focus
-- [ ] `spellbook_ui.rs` upgraded with `selectable_row`, `gated_button` Cast
-      Spell action, and `Close` button
-- [ ] `character_sheet_ui.rs` Party Overview cards fully clickable + `Close`
-      button in header
-- [ ] `lock_ui.rs`, `trap_notification_ui.rs`, `recruitment_dialog.rs`, and
+- [x] `temple_ui.rs` and `training_ui.rs` upgraded to one-click rows +
+      `gated_button` actions + `title_bar_with_hints` (completed)
+- [x] `skill_training_ui.rs` and `inn_ui.rs` upgraded to `selectable_row` /
+      `gated_button` with synchronized mouse+keyboard focus (completed)
+- [x] `spellbook_ui.rs` upgraded with `selectable_row`, `gated_button` Cast
+      Spell action, and `Close` button (completed)
+- [x] `character_sheet_ui.rs` Party Overview cards fully clickable + `Close`
+      button in header (completed)
+- [x] `lock_ui.rs`, `trap_notification_ui.rs`, `recruitment_dialog.rs`, and
       `ui.rs` fullscreen game log polished with `gated_button` and `AGENTS.md`
-      Rule 6 title bars
-- [ ] Quality gates passing (`cargo fmt --all`,
+      Rule 6 title bars (completed)
+- [x] Quality gates passing (`cargo fmt --all`,
       `cargo check --all-targets --all-features`,
       `cargo clippy --all-targets --all-features -- -D warnings`,
-      `cargo nextest run --all-features`)
+      `cargo nextest run --all-features`) (completed)
 
 #### 3.5 Success Criteria
 
@@ -682,16 +694,18 @@ Refactor [rest.rs](../../src/game/systems/rest.rs#L213-L641):
 Rule: As each deliverable is completed and verified, update its checkbox from
 `- [ ]` to `- [x]` and append `(completed)`.
 
-- [ ] `src/game/systems/exploration_spells.rs` converted to
+- [x] `src/game/systems/exploration_spells.rs` converted to
       `EguiPrimaryContextPass` with full mouse + keyboard parity and zero
-      per-frame Bevy UI entity churn
-- [ ] `src/game/systems/rest.rs` converted to `EguiPrimaryContextPass` with
+      per-frame Bevy UI entity churn (completed)
+- [x] `src/game/systems/rest.rs` converted to `EguiPrimaryContextPass` with
       clickable duration choices, food gating, progress bar, and single-tick
-      `process_rest` in `PostUpdate`
-- [ ] Obsolete Bevy UI overlay components and stale tests removed/updated in
-      `exploration_spells.rs` and `rest.rs`
-- [ ] `docs/explanation/implementations.md` updated with implementation summary
-- [ ] All four Antares quality gates passing with zero errors and zero warnings
+      `process_rest` in `PostUpdate` (completed)
+- [x] Obsolete Bevy UI overlay components and stale tests removed/updated in
+      `exploration_spells.rs` and `rest.rs` (completed)
+- [x] `docs/explanation/implementations.md` updated with implementation summary
+      (completed)
+- [x] All four Antares quality gates passing with zero errors and zero warnings
+      (completed)
 
 #### 4.6 Success Criteria
 

@@ -51,19 +51,16 @@ use crate::domain::types::ItemId;
 use crate::game::resources::GlobalState;
 use crate::game::systems::inventory_ui_common::{
     render_character_strip, split_panel, NavigationPhase, ACTION_FOCUSED_COLOR,
-    FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_ACTION_H, PANEL_BG_COLOR, PANEL_HEADER_H,
-    SELECT_HIGHLIGHT_COLOR, SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR,
+    FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR,
 };
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
-use crate::game::systems::ui_helpers::format_gold;
+use crate::game::systems::ui_helpers::{format_gold, gated_button, selectable_row, RowHighlight};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 // ===== Layout constants (file-local) =====
 
-/// Height of each stock entry row in the merchant panel.
-const STOCK_ROW_H: f32 = 28.0;
 /// Colour for item names in the merchant stock list.
 const STOCK_ITEM_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(200, 220, 255, 255);
 /// Colour for "out of stock" entries.
@@ -72,6 +69,44 @@ const STOCK_EMPTY_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(
 const BUY_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 200, 120);
 /// Sell button accent colour.
 const SELL_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 160, 60);
+
+/// Evaluates whether a merchant stock entry can be purchased by the active
+/// character.
+pub(crate) fn merchant_buy_gate(
+    qty: u8,
+    price: u32,
+    party_gold: u32,
+    char_inv_full: bool,
+) -> Result<(), &'static str> {
+    if qty == 0 {
+        Err("Out of stock")
+    } else if party_gold < price {
+        Err("Not enough gold")
+    } else if char_inv_full {
+        Err("Backpack is full")
+    } else {
+        Ok(())
+    }
+}
+
+/// Evaluates whether an inventory item can be sold to a merchant.
+pub(crate) fn merchant_sell_gate(
+    item_opt: Option<&crate::domain::items::Item>,
+    is_equipped: bool,
+) -> Result<(), &'static str> {
+    if let Some(item) = item_opt {
+        if matches!(
+            item.item_type,
+            crate::domain::items::types::ItemType::Quest(_)
+        ) {
+            return Err("Quest items cannot be sold");
+        }
+        if item.is_cursed && is_equipped {
+            return Err("Cursed equipped item cannot be sold");
+        }
+    }
+    Ok(())
+}
 
 // ===== Helpers =====
 
@@ -121,39 +156,36 @@ impl Plugin for MerchantInventoryPlugin {
             .add_message::<SellItemAction>()
             .add_message::<SelectMerchantStockSlotAction>()
             .add_message::<SelectMerchantCharacterSlotAction>()
+            .add_message::<SwitchMerchantCharacterAction>()
             .init_resource::<MerchantNavState>()
+            .add_systems(Update, merchant_inventory_input_system)
+            .add_systems(EguiPrimaryContextPass, merchant_inventory_ui_system)
             .add_systems(
-                Update,
-                (
-                    merchant_inventory_input_system,
-                    merchant_inventory_ui_system,
-                    merchant_inventory_action_system,
-                )
-                    .chain(),
+                PostUpdate,
+                merchant_inventory_action_system.after(EguiPostUpdateSet::EndPass),
             );
     }
 }
 
 // ===== Messages =====
 
-/// Emitted when the player confirms buying a stock entry from the merchant.
-///
-/// Gold is deducted from the party and the item is added to the active
-/// character's inventory.
+/// Emitted when the player mouse-clicks a party member button in the
+/// character selector strip to switch the active trading character.
 ///
 /// # Examples
 ///
 /// ```
-/// use antares::game::systems::merchant_inventory_ui::BuyItemAction;
+/// use antares::game::systems::merchant_inventory_ui::SwitchMerchantCharacterAction;
 ///
-/// let action = BuyItemAction {
-///     npc_id: "merchant_tom".to_string(),
-///     stock_index: 2,
-///     character_index: 0,
-/// };
-/// assert_eq!(action.stock_index, 2);
-/// assert_eq!(action.character_index, 0);
+/// let action = SwitchMerchantCharacterAction { character_index: 1 };
+/// assert_eq!(action.character_index, 1);
 /// ```
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchMerchantCharacterAction {
+    /// Target party member index (0-based).
+    pub character_index: usize,
+}
+
 /// Emitted when the player mouse-clicks a stock row in the merchant panel
 /// to set it as the active selection.
 ///
@@ -193,6 +225,24 @@ pub struct SelectMerchantCharacterSlotAction {
     pub slot_index: usize,
 }
 
+/// Emitted when the player confirms buying a stock entry from the merchant.
+///
+/// Gold is deducted from the party and the item is added to the active
+/// character's inventory.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::merchant_inventory_ui::BuyItemAction;
+///
+/// let action = BuyItemAction {
+///     npc_id: "merchant_tom".to_string(),
+///     stock_index: 2,
+///     character_index: 0,
+/// };
+/// assert_eq!(action.stock_index, 2);
+/// assert_eq!(action.character_index, 0);
+/// ```
 #[derive(Message)]
 pub struct BuyItemAction {
     /// The NPC ID of the merchant (for stock lookup).
@@ -475,17 +525,29 @@ fn merchant_inventory_input_system(
 
 // ===== Private UI helpers (extracted from `merchant_inventory_ui_system`) =====
 
-/// Renders the top bar with title, keyboard hints, and party gold display.
-fn render_merchant_top_bar(ui: &mut egui::Ui, party_gold: u32) {
+/// Renders the top bar with title, party gold & gems, keyboard hints, and Close
+/// button. Returns `true` when the player clicks Close.
+fn render_merchant_top_bar(ui: &mut egui::Ui, party_gold: u32, party_gems: u32) -> bool {
+    let mut close_clicked = false;
     ui.horizontal(|ui| {
         ui.heading("Merchant Trade");
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Close").clicked() {
+                close_clicked = true;
+            }
+            ui.separator();
             ui.label(
-                egui::RichText::new("[Esc] close   [Tab] switch panel   [1-6] switch character")
+                egui::RichText::new("[Esc] Close   [Tab] Panel   [1-6] Char")
                     .small()
                     .weak(),
             );
             ui.separator();
+            ui.label(
+                egui::RichText::new(format!("Gems: {}", party_gems))
+                    .color(egui::Color32::from_rgb(100, 200, 255))
+                    .strong(),
+            );
+            ui.add_space(6.0);
             let gold_str = format_gold(party_gold);
             ui.label(
                 egui::RichText::new(format!("Gold: {}", gold_str))
@@ -494,6 +556,7 @@ fn render_merchant_top_bar(ui: &mut egui::Ui, party_gold: u32) {
             );
         });
     });
+    close_clicked
 }
 
 /// Returns the hint text for the current navigation phase.
@@ -510,13 +573,14 @@ fn merchant_hint_text(phase: &NavigationPhase) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn merchant_inventory_ui_system(
     mut contexts: EguiContexts,
-    global_state: Res<GlobalState>,
+    mut global_state: ResMut<GlobalState>,
     game_content: Option<Res<GameContent>>,
     nav_state: Res<MerchantNavState>,
     mut buy_writer: MessageWriter<BuyItemAction>,
     mut sell_writer: MessageWriter<SellItemAction>,
     mut select_stock_writer: MessageWriter<SelectMerchantStockSlotAction>,
     mut select_char_writer: MessageWriter<SelectMerchantCharacterSlotAction>,
+    mut switch_char_writer: MessageWriter<SwitchMerchantCharacterAction>,
 ) {
     let merchant_state = match &global_state.0.mode {
         GameMode::MerchantInventory(s) => s.clone(),
@@ -531,17 +595,25 @@ fn merchant_inventory_ui_system(
     let char_idx = merchant_state.active_character_index;
     let char_focused = merchant_state.character_has_focus();
     let merchant_focused = merchant_state.merchant_has_focus();
+    let mut close_clicked = false;
 
     let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "merchant_inventory_ui");
     egui::CentralPanel::default().show(&mut root, |ui| {
-        render_merchant_top_bar(ui, global_state.0.party.gold);
+        close_clicked =
+            render_merchant_top_bar(ui, global_state.0.party.gold, global_state.0.party.gems);
         ui.label(
             egui::RichText::new(merchant_hint_text(&nav_state.phase))
                 .small()
                 .weak(),
         );
         ui.separator();
-        render_character_strip(ui, &global_state.0.party, char_idx, "merch_char_btn");
+        if let Some(clicked_char) =
+            render_character_strip(ui, &global_state.0.party, char_idx, "merch_char_btn")
+        {
+            switch_char_writer.write(SwitchMerchantCharacterAction {
+                character_index: clicked_char,
+            });
+        }
         ui.add_space(4.0);
 
         // ── Split panel layout ───────────────────────────────────────────
@@ -624,6 +696,10 @@ fn merchant_inventory_ui_system(
             },
         );
     });
+
+    if close_clicked {
+        global_state.0.close_modal();
+    }
 }
 
 // ===== Panel render helpers =====
@@ -698,220 +774,155 @@ fn render_character_sell_panel(params: CharacterSellPanelParams) -> CharacterPan
         clicked_slot: None,
     };
 
-    let has_action = selected_slot.map(|s| s < items.len()).unwrap_or(false);
-    let action_reserve = if has_action { PANEL_ACTION_H } else { 0.0 };
-    let body_h = (size.y - PANEL_HEADER_H - action_reserve).max(20.0);
+    let buy_rate = game_content
+        .and_then(|gc| gc.db().npcs.get_npc(npc_id))
+        .and_then(|npc| npc.economy.as_ref().map(|e| e.buy_rate))
+        .unwrap_or(0.5_f32);
 
-    // ── Border ────────────────────────────────────────────────────────────
     let border_color = if is_focused {
         FOCUSED_BORDER_COLOR
     } else {
         UNFOCUSED_BORDER_COLOR
     };
-    let (panel_rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    // ── Painting: border, header, body background (painter borrow dropped before
-    // ui.new_child() below, which requires a mutable borrow of ui) ──────────
-    let body_rect = {
-        let painter = ui.painter();
-        painter.rect_stroke(
-            panel_rect,
-            2.0,
-            egui::Stroke::new(2.0_f32, border_color),
-            egui::StrokeKind::Outside,
-        );
 
-        // ── Header ────────────────────────────────────────────────────────
-        let header_rect =
-            egui::Rect::from_min_size(panel_rect.min, egui::vec2(size.x, PANEL_HEADER_H));
-        painter.rect_filled(header_rect, 0.0, HEADER_BG_COLOR);
-        painter.text(
-            header_rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &character.name,
-            egui::FontId::proportional(16.0),
-            egui::Color32::WHITE,
-        );
-        painter.text(
-            header_rect.right_center() - egui::vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            "CHARACTER",
-            egui::FontId::proportional(11.0),
-            egui::Color32::from_rgb(160, 160, 160),
-        );
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new()
+            .fill(PANEL_BG_COLOR)
+            .stroke(egui::Stroke::new(2.0_f32, border_color))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_size(egui::vec2(
+                    (size.x - 12.0).max(40.0),
+                    (size.y - 12.0).max(40.0),
+                ));
 
-        // ── Body background ───────────────────────────────────────────────
-        let body_rect = egui::Rect::from_min_size(
-            panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H),
-            egui::vec2(size.x, body_h),
-        );
-        painter.rect_filled(body_rect, 0.0, PANEL_BG_COLOR);
-        // painter borrow ends here — dropped at end of block.
-        body_rect
-    };
+                // ── Header ───────────────────────────────────────────────
+                egui::Frame::new()
+                    .fill(HEADER_BG_COLOR)
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&character.name)
+                                    .strong()
+                                    .size(15.0)
+                                    .color(egui::Color32::WHITE),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "CHARACTER ({}/{})",
+                                            items.len(),
+                                            crate::domain::character::Inventory::MAX_ITEMS
+                                        ))
+                                        .small()
+                                        .weak(),
+                                    );
+                                },
+                            );
+                        });
+                    });
 
-    // ── Body: scrollable inventory text list ──────────────────────────────
-    let mut body_child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(body_rect)
-            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt(format!("merch_char_inv_scroll_{}", party_index))
-        .auto_shrink([true, false])
-        .max_height(body_h)
-        .show(&mut body_child, |ui| {
-            if items.is_empty() {
-                ui.label(
-                    egui::RichText::new("(empty)")
-                        .color(egui::Color32::from_rgba_premultiplied(120, 120, 120, 255))
-                        .small(),
-                );
-            } else {
-                for (slot_idx, slot) in items.iter().enumerate() {
-                    ui.push_id(format!("sell_row_{}", slot_idx), |ui| {
-                        let is_selected = selected_slot == Some(slot_idx);
+                ui.add_space(4.0);
 
-                        let item_def =
-                            game_content.and_then(|gc| gc.db().items.get_item(slot.item_id));
-                        let item_name = item_def
-                            .map(|it| it.name.clone())
-                            .unwrap_or_else(|| format!("#{}", slot.item_id));
-                        let type_tag = item_def
-                            .map(|it| item_type_tag(&it.item_type))
-                            .unwrap_or("");
-
-                        const SELL_ROW_H: f32 = 24.0;
-                        let (row_rect, response) = ui.allocate_exact_size(
-                            egui::vec2(body_rect.width(), SELL_ROW_H),
-                            egui::Sense::click(),
-                        );
-
-                        if is_selected {
-                            response.scroll_to_me(Some(egui::Align::Center));
+                // ── Scrollable sell list with inline Sell buttons ────────
+                egui::ScrollArea::vertical()
+                    .id_salt(format!("merch_char_inv_scroll_{}", party_index))
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| {
+                        if items.is_empty() {
+                            ui.label(
+                                egui::RichText::new("(empty)")
+                                    .color(egui::Color32::from_gray(120))
+                                    .small(),
+                            );
+                            return;
                         }
 
-                        // Selection highlight — amber fill + yellow border
-                        if is_selected {
-                            ui.painter().rect_filled(
-                                row_rect,
-                                0.0,
-                                egui::Color32::from_rgba_premultiplied(100, 85, 0, 80),
-                            );
-                            ui.painter().rect_stroke(
-                                row_rect.shrink(1.0),
-                                0.0,
-                                egui::Stroke::new(1.5_f32, SELECT_HIGHLIGHT_COLOR),
-                                egui::StrokeKind::Outside,
-                            );
-                        }
+                        for (slot_idx, slot) in items.iter().enumerate() {
+                            ui.push_id(format!("sell_row_{}", slot_idx), |ui| {
+                                let is_selected = selected_slot == Some(slot_idx);
+                                let highlight = if is_selected {
+                                    if focused_action_index.is_some() {
+                                        RowHighlight::KeyboardFocused
+                                    } else {
+                                        RowHighlight::Selected
+                                    }
+                                } else {
+                                    RowHighlight::None
+                                };
 
-                        let dim_color = egui::Color32::from_rgba_premultiplied(120, 120, 120, 255);
+                                let item_def = game_content
+                                    .and_then(|gc| gc.db().items.get_item(slot.item_id));
+                                let item_name = item_def
+                                    .map(|it| it.name.clone())
+                                    .unwrap_or_else(|| format!("#{}", slot.item_id));
+                                let type_tag = item_def
+                                    .map(|it| item_type_tag(&it.item_type))
+                                    .unwrap_or("");
+                                let (base_cost, raw_sell_cost) = item_def
+                                    .map(|it| (it.base_cost, it.sell_cost))
+                                    .unwrap_or((0, 0));
+                                let sell_price =
+                                    compute_sell_price(base_cost, raw_sell_cost, buy_rate).max(1);
+                                let is_equipped =
+                                    character.equipment.is_item_equipped(slot.item_id);
+                                let sell_gate = merchant_sell_gate(item_def, is_equipped);
+                                let sell_focused = is_selected && focused_action_index == Some(0);
 
-                        // Slot index (dim, left edge)
-                        ui.painter().text(
-                            row_rect.min + egui::vec2(4.0, SELL_ROW_H / 2.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{:2}.", slot_idx + 1),
-                            egui::FontId::proportional(11.0),
-                            dim_color,
-                        );
+                                let mut sold_here = false;
+                                let row_resp = selectable_row(ui, highlight, false, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("{:2}.", slot_idx + 1))
+                                                .small()
+                                                .weak(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(&item_name)
+                                                .color(egui::Color32::WHITE),
+                                        );
+                                        if !type_tag.is_empty() {
+                                            ui.label(egui::RichText::new(type_tag).small().weak());
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let sell_label = egui::RichText::new(format!(
+                                                    "Sell ({sell_price} gp)"
+                                                ))
+                                                .color(if sell_focused {
+                                                    ACTION_FOCUSED_COLOR
+                                                } else {
+                                                    SELL_COLOR
+                                                })
+                                                .small();
+                                                if gated_button(ui, sell_label, sell_gate) {
+                                                    result.sell_action = Some(SellAction {
+                                                        character_index: party_index,
+                                                        slot_index: slot_idx,
+                                                    });
+                                                    sold_here = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
 
-                        // Item name (white, main area)
-                        ui.painter().text(
-                            row_rect.min + egui::vec2(28.0, SELL_ROW_H / 2.0),
-                            egui::Align2::LEFT_CENTER,
-                            &item_name,
-                            egui::FontId::proportional(13.0),
-                            egui::Color32::WHITE,
-                        );
-
-                        // Type tag (dim, right side)
-                        if !type_tag.is_empty() {
-                            ui.painter().text(
-                                row_rect.right_center() - egui::vec2(4.0, 0.0),
-                                egui::Align2::RIGHT_CENTER,
-                                type_tag,
-                                egui::FontId::proportional(11.0),
-                                dim_color,
-                            );
-                        }
-
-                        if response.clicked() {
-                            result.clicked_slot = Some(slot_idx);
+                                if !sold_here && row_resp.clicked() {
+                                    result.clicked_slot = Some(slot_idx);
+                                }
+                            });
+                            ui.add_space(2.0);
                         }
                     });
-                }
-            }
-        });
-
-    // ── Action strip: Sell button ─────────────────────────────────────────
-    if has_action {
-        if let Some(slot_idx) = selected_slot {
-            let action_rect = egui::Rect::from_min_size(
-                panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-                egui::vec2(size.x, action_reserve),
-            );
-            // Use painter_at so there is no live painter borrow when
-            // ui.new_child() is called immediately below.
-            ui.painter_at(action_rect)
-                .rect_filled(action_rect, 0.0, HEADER_BG_COLOR);
-
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(action_rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            child.add_space(6.0);
-
-            child.push_id("sell_actions", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let sell_focused = focused_action_index == Some(0);
-
-                    // Compute sell price using the correct formula:
-                    // 1. Use sell_cost if non-zero, else base_cost / 2
-                    // 2. Multiply by NPC economy buy_rate (default 0.5)
-                    // 3. Minimum 1 gold
-                    let (base_cost, raw_sell_cost) = game_content
-                        .and_then(|gc| gc.db().items.get_item(items[slot_idx].item_id))
-                        .map(|item| (item.base_cost, item.sell_cost))
-                        .unwrap_or((0, 0));
-                    let buy_rate = game_content
-                        .and_then(|gc| gc.db().npcs.get_npc(npc_id))
-                        .and_then(|npc| npc.economy.as_ref().map(|e| e.buy_rate))
-                        .unwrap_or(0.5_f32);
-                    let sell_price = compute_sell_price(base_cost, raw_sell_cost, buy_rate).max(1);
-
-                    let sell_label = egui::RichText::new("[ Sell ]".to_string())
-                        .color(if sell_focused {
-                            ACTION_FOCUSED_COLOR
-                        } else {
-                            SELL_COLOR
-                        })
-                        .small();
-                    let mut sell_btn = egui::Button::new(sell_label);
-                    if sell_focused {
-                        sell_btn =
-                            sell_btn.stroke(egui::Stroke::new(2.0_f32, ACTION_FOCUSED_COLOR));
-                    }
-                    if ui
-                        .add(sell_btn)
-                        .on_hover_text(format!("Sell this item for {} gold", sell_price))
-                        .clicked()
-                    {
-                        result.sell_action = Some(SellAction {
-                            character_index: party_index,
-                            slot_index: slot_idx,
-                        });
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("Sell value: {} gp", sell_price))
-                            .color(egui::Color32::from_rgb(200, 180, 100))
-                            .small(),
-                    );
-                });
             });
-        }
-    }
+    });
 
     result
 }
@@ -1001,240 +1012,156 @@ fn render_merchant_stock_panel(params: MerchantStockPanelParams) -> MerchantStoc
         }
     };
 
-    let stock_len = stock_entries.len();
-    let has_action = selected_slot
-        .map(|s| s < stock_len && stock_entries[s].1 > 0)
-        .unwrap_or(false);
-    let action_reserve = if has_action { PANEL_ACTION_H } else { 0.0 };
-    let body_h = (size.y - PANEL_HEADER_H - action_reserve).max(20.0);
+    let party_gold = global_state.0.party.gold;
+    let char_inv_full = global_state
+        .0
+        .party
+        .members
+        .get(merchant_state.active_character_index)
+        .map(|ch| ch.inventory.is_full())
+        .unwrap_or(true);
 
-    // ── Border ────────────────────────────────────────────────────────────
     let border_color = if is_focused {
         FOCUSED_BORDER_COLOR
     } else {
         UNFOCUSED_BORDER_COLOR
     };
-    let (panel_rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let painter = ui.painter();
-    painter.rect_stroke(
-        panel_rect,
-        2.0,
-        egui::Stroke::new(2.0_f32, border_color),
-        egui::StrokeKind::Outside,
-    );
 
-    // ── Header ────────────────────────────────────────────────────────────
-    let header_rect = egui::Rect::from_min_size(panel_rect.min, egui::vec2(size.x, PANEL_HEADER_H));
-    painter.rect_filled(header_rect, 0.0, HEADER_BG_COLOR);
-    painter.text(
-        header_rect.left_center() + egui::vec2(8.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        &merchant_state.npc_name,
-        egui::FontId::proportional(16.0),
-        egui::Color32::WHITE,
-    );
-    painter.text(
-        header_rect.right_center() - egui::vec2(8.0, 0.0),
-        egui::Align2::RIGHT_CENTER,
-        "MERCHANT",
-        egui::FontId::proportional(11.0),
-        egui::Color32::from_rgb(160, 160, 160),
-    );
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new()
+            .fill(PANEL_BG_COLOR)
+            .stroke(egui::Stroke::new(2.0_f32, border_color))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_size(egui::vec2(
+                    (size.x - 12.0).max(40.0),
+                    (size.y - 12.0).max(40.0),
+                ));
 
-    // ── Body: stock list ──────────────────────────────────────────────────
-    let body_rect = egui::Rect::from_min_size(
-        panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H),
-        egui::vec2(size.x, body_h),
-    );
-    // Paint body background then drop painter before calling ui.new_child() (mutable borrow)
-    painter.rect_filled(body_rect, 0.0, PANEL_BG_COLOR);
-    let _ = painter;
+                // ── Header ───────────────────────────────────────────────
+                egui::Frame::new()
+                    .fill(HEADER_BG_COLOR)
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&merchant_state.npc_name)
+                                    .strong()
+                                    .size(15.0)
+                                    .color(egui::Color32::WHITE),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(egui::RichText::new("MERCHANT").small().weak());
+                                },
+                            );
+                        });
+                    });
 
-    // Render stock entries as a scrollable list using egui widgets
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(body_rect)
-            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-    );
+                ui.add_space(4.0);
 
-    egui::ScrollArea::vertical()
-        .id_salt("merchant_stock_scroll")
-        .auto_shrink([true, false])
-        .max_height(body_h)
-        .show(&mut child, |ui| {
-            for (i, (item_id, qty, price)) in stock_entries.iter().enumerate() {
-                ui.push_id(format!("stock_row_{}", i), |ui| {
-                    let is_selected = selected_slot == Some(i);
-                    let is_available = *qty > 0;
-
-                    let item_name = game_content
-                        .and_then(|gc| gc.db().items.get_item(*item_id))
-                        .map(|it| it.name.clone())
-                        .unwrap_or_else(|| format!("Item #{}", item_id));
-
-                    let row_color = if !is_available {
-                        STOCK_EMPTY_COLOR
-                    } else {
-                        STOCK_ITEM_COLOR
-                    };
-
-                    let row_bg = if is_selected {
-                        egui::Color32::from_rgba_premultiplied(100, 85, 0, 80)
-                    } else {
-                        egui::Color32::TRANSPARENT
-                    };
-
-                    let (row_rect, response) = ui.allocate_exact_size(
-                        egui::vec2(body_rect.width(), STOCK_ROW_H),
-                        egui::Sense::click(),
-                    );
-
-                    if is_selected {
-                        response.scroll_to_me(Some(egui::Align::Center));
-                    }
-
-                    // Row background
-                    if is_selected {
-                        ui.painter().rect_filled(row_rect, 0.0, row_bg);
-                        ui.painter().rect_stroke(
-                            row_rect.shrink(1.0),
-                            0.0,
-                            egui::Stroke::new(1.5_f32, SELECT_HIGHLIGHT_COLOR),
-                            egui::StrokeKind::Outside,
-                        );
-                    }
-
-                    // Row text: name, qty, price
-                    let label = if is_available {
-                        format!("  {}  x{}  {} gp", item_name, qty, price)
-                    } else {
-                        format!("  {}  [Out of Stock]", item_name)
-                    };
-                    ui.painter().text(
-                        row_rect.left_center() + egui::vec2(4.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        label,
-                        egui::FontId::proportional(14.0),
-                        row_color,
-                    );
-
-                    // Mouse hover highlight (when not already keyboard-selected)
-                    if response.hovered() && !is_selected && is_available {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            0.0,
-                            egui::Color32::from_rgba_premultiplied(100, 85, 0, 40),
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect.shrink(1.0),
-                            0.0,
-                            egui::Stroke::new(1.0_f32, SELECT_HIGHLIGHT_COLOR),
-                            egui::StrokeKind::Outside,
-                        );
-                    }
-
-                    // Mouse click on a stock row → select it
-                    if response.clicked() {
-                        result.clicked_row = Some(i);
-                    }
-                });
-            }
-
-            if stock_entries.is_empty() {
-                ui.label(
-                    egui::RichText::new("  (No stock available)")
-                        .color(STOCK_EMPTY_COLOR)
-                        .small(),
-                );
-            }
-        });
-
-    // ── Action strip: Buy button ──────────────────────────────────────────
-    if has_action {
-        if let Some(stock_idx) = selected_slot {
-            if let Some(&(item_id, _qty, price)) = stock_entries.get(stock_idx) {
-                let item_name = game_content
-                    .and_then(|gc| gc.db().items.get_item(item_id))
-                    .map(|it| it.name.clone())
-                    .unwrap_or_else(|| format!("Item #{}", item_id));
-
-                let party_gold = global_state.0.party.gold;
-                let can_afford = party_gold >= price;
-                let char_inv_full = global_state
-                    .0
-                    .party
-                    .members
-                    .get(merchant_state.active_character_index)
-                    .map(|ch| ch.inventory.is_full())
-                    .unwrap_or(true);
-
-                let action_rect = egui::Rect::from_min_size(
-                    panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-                    egui::vec2(size.x, action_reserve),
-                );
-                // Use painter_at to avoid borrow conflict with ui.new_child()
-                ui.painter_at(action_rect)
-                    .rect_filled(action_rect, 0.0, HEADER_BG_COLOR);
-
-                let mut child = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(action_rect)
-                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                );
-                child.add_space(6.0);
-
-                child.push_id("buy_actions", |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        let buy_focused = focused_action_index == Some(0);
-                        let buy_enabled = can_afford && !char_inv_full;
-
-                        let buy_label = egui::RichText::new(format!("Buy ({} gold)", price))
-                            .color(if buy_focused {
-                                ACTION_FOCUSED_COLOR
-                            } else {
-                                BUY_COLOR
-                            })
-                            .small();
-                        let mut buy_btn = egui::Button::new(buy_label);
-                        if buy_focused {
-                            buy_btn =
-                                buy_btn.stroke(egui::Stroke::new(2.0_f32, ACTION_FOCUSED_COLOR));
+                // ── Scrollable stock list with inline Buy buttons ────────
+                egui::ScrollArea::vertical()
+                    .id_salt("merchant_stock_scroll")
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| {
+                        if stock_entries.is_empty() {
+                            ui.label(
+                                egui::RichText::new("  (No stock available)")
+                                    .color(STOCK_EMPTY_COLOR)
+                                    .small(),
+                            );
+                            return;
                         }
 
-                        let hover_text = if !can_afford {
-                            format!("Not enough gold (need {}, have {})", price, party_gold)
-                        } else if char_inv_full {
-                            "Character's inventory is full".to_string()
-                        } else {
-                            format!("Buy {} for {} gold", item_name, price)
-                        };
+                        for (i, &(item_id, qty, price)) in stock_entries.iter().enumerate() {
+                            ui.push_id(format!("stock_row_{}", i), |ui| {
+                                let is_selected = selected_slot == Some(i);
+                                let is_available = qty > 0;
+                                let highlight = if is_selected {
+                                    if focused_action_index.is_some() {
+                                        RowHighlight::KeyboardFocused
+                                    } else {
+                                        RowHighlight::Selected
+                                    }
+                                } else {
+                                    RowHighlight::None
+                                };
 
-                        if ui
-                            .add_enabled(buy_enabled, buy_btn)
-                            .on_hover_text(hover_text)
-                            .clicked()
-                        {
-                            result.buy_action = Some(BuyAction {
-                                npc_id: merchant_state.npc_id.clone(),
-                                stock_index: stock_idx,
-                                character_index: merchant_state.active_character_index,
+                                let item_name = game_content
+                                    .and_then(|gc| gc.db().items.get_item(item_id))
+                                    .map(|it| it.name.clone())
+                                    .unwrap_or_else(|| format!("Item #{}", item_id));
+                                let row_color = if is_available {
+                                    STOCK_ITEM_COLOR
+                                } else {
+                                    STOCK_EMPTY_COLOR
+                                };
+                                let buy_gate =
+                                    merchant_buy_gate(qty, price, party_gold, char_inv_full);
+                                let buy_focused = is_selected && focused_action_index == Some(0);
+
+                                let mut bought_here = false;
+                                let row_resp = selectable_row(ui, highlight, false, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let label = if is_available {
+                                            format!("{item_name}  x{qty}")
+                                        } else {
+                                            format!("{item_name}  [Out of Stock]")
+                                        };
+                                        ui.label(egui::RichText::new(label).color(row_color));
+
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let buy_label = egui::RichText::new(format!(
+                                                    "Buy ({price} gp)"
+                                                ))
+                                                .color(if buy_focused {
+                                                    ACTION_FOCUSED_COLOR
+                                                } else {
+                                                    BUY_COLOR
+                                                })
+                                                .small();
+                                                if gated_button(ui, buy_label, buy_gate) {
+                                                    result.buy_action = Some(BuyAction {
+                                                        npc_id: merchant_state.npc_id.clone(),
+                                                        stock_index: i,
+                                                        character_index: merchant_state
+                                                            .active_character_index,
+                                                    });
+                                                    bought_here = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+
+                                if !bought_here && row_resp.clicked() {
+                                    result.clicked_row = Some(i);
+                                }
                             });
+                            ui.add_space(2.0);
                         }
                     });
-                });
-            }
-        }
-    }
+            });
+    });
 
     result
 }
 
 // ===== Action system =====
 
-/// Executes buy and sell actions.
+/// Executes merchant trade, selection, and character-switch actions.
 ///
-/// Reads `BuyItemAction` and `SellItemAction` messages, mutates `GlobalState`,
-/// and resets keyboard navigation state after each action.
+/// Reads `SwitchMerchantCharacterAction`, `SelectMerchantStockSlotAction`,
+/// `SelectMerchantCharacterSlotAction`, `BuyItemAction`, and `SellItemAction`
+/// messages, mutates `GlobalState`, and resets keyboard navigation state after
+/// each action.
 ///
 /// On failure the reason is written to the `GameLog` resource (if present)
 /// so the player receives visible feedback instead of a silent `warn!`.
@@ -1244,11 +1171,30 @@ fn merchant_inventory_action_system(
     mut sell_reader: MessageReader<SellItemAction>,
     mut select_stock_reader: MessageReader<SelectMerchantStockSlotAction>,
     mut select_char_reader: MessageReader<SelectMerchantCharacterSlotAction>,
+    mut switch_char_reader: MessageReader<SwitchMerchantCharacterAction>,
     mut global_state: ResMut<GlobalState>,
     mut nav_state: ResMut<MerchantNavState>,
     game_content: Option<Res<GameContent>>,
     mut game_log_writer: Option<MessageWriter<GameLogEvent>>,
 ) {
+    let switch_char_events: Vec<usize> = switch_char_reader
+        .read()
+        .map(|e| e.character_index)
+        .collect();
+    for target_idx in switch_char_events {
+        let party_len = global_state.0.party.members.len();
+        if party_len > 0 {
+            if let GameMode::MerchantInventory(ref mut ms) = global_state.0.mode {
+                ms.switch_character(target_idx, party_len);
+                ms.character_selected_slot = None;
+                ms.merchant_selected_slot = None;
+            }
+            nav_state.selected_slot_index = None;
+            nav_state.focused_action_index = 0;
+            nav_state.phase = NavigationPhase::SlotNavigation;
+        }
+    }
+
     let buy_events: Vec<(String, usize, usize)> = buy_reader
         .read()
         .map(|e| (e.npc_id.clone(), e.stock_index, e.character_index))
@@ -1496,32 +1442,25 @@ fn merchant_inventory_action_system(
             .items[slot_index]
             .item_id;
 
-        // ── Cursed-item sell guard ─────────────────────────────────────
-        // A cursed item that is currently equipped cannot be removed or sold.
-        // A cursed item sitting in the bag (not equipped) may be sold — the
-        // curse only applies during the equip/unequip cycle per architecture §12.11.
-        if let Some(item_def) = game_content
+        // ── Quest & cursed-item sell guard ─────────────────────────────
+        let item_def = game_content
             .as_deref()
-            .and_then(|gc| gc.db().items.get_item(item_id))
-        {
-            if item_def.is_cursed {
-                let is_equipped = global_state.0.party.members[character_index]
-                    .equipment
-                    .is_item_equipped(item_id);
-                if is_equipped {
-                    warn!(
-                        "SellItemAction: item_id={} is cursed and equipped; rejecting sell for party[{}]",
-                        item_id, character_index
-                    );
-                    if let Some(ref mut writer) = game_log_writer {
-                        writer.write(GameLogEvent {
-                            text: "That item is cursed and cannot be removed or sold.".to_string(),
-                            category: LogCategory::Item,
-                        });
-                    }
-                    continue;
-                }
+            .and_then(|gc| gc.db().items.get_item(item_id));
+        let is_equipped = global_state.0.party.members[character_index]
+            .equipment
+            .is_item_equipped(item_id);
+        if let Err(reason) = merchant_sell_gate(item_def, is_equipped) {
+            warn!(
+                "SellItemAction: item_id={} rejected for party[{}]: {}",
+                item_id, character_index, reason
+            );
+            if let Some(ref mut writer) = game_log_writer {
+                writer.write(GameLogEvent {
+                    text: format!("{reason}."),
+                    category: LogCategory::Item,
+                });
             }
+            continue;
         }
 
         // Determine sell price using the same formula as the UI and domain sell_item():
@@ -1672,6 +1611,7 @@ mod tests {
     #[test]
     fn test_merchant_inventory_plugin_builds() {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(MerchantInventoryPlugin);
         // Plugin registers the resource and messages without panic
     }
@@ -2353,6 +2293,7 @@ mod tests {
         app.add_message::<SellItemAction>();
         app.add_message::<SelectMerchantStockSlotAction>();
         app.add_message::<SelectMerchantCharacterSlotAction>();
+        app.add_message::<SwitchMerchantCharacterAction>();
         app.insert_resource(GlobalState(state));
         app.init_resource::<MerchantNavState>();
         app.insert_resource(GameContent::new(db));
@@ -2725,5 +2666,131 @@ mod tests {
         let nav = app.world().resource::<MerchantNavState>();
         assert_eq!(nav.phase, NavigationPhase::SlotNavigation);
         assert_eq!(nav.selected_slot_index, None);
+    }
+
+    #[test]
+    fn test_switch_merchant_character_action_clamps_and_resets_selection() {
+        use crate::domain::character::{Alignment, Character, Sex};
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.add_plugins(MerchantInventoryPlugin);
+
+        let mut gs = GameState::new();
+        let c1 = Character::new(
+            "Aldric".to_string(),
+            "human".to_string(),
+            "knight".to_string(),
+            Sex::Male,
+            Alignment::Good,
+        );
+        let c2 = Character::new(
+            "Lyra".to_string(),
+            "elf".to_string(),
+            "sorcerer".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        gs.party.add_member(c1).unwrap();
+        gs.party.add_member(c2).unwrap();
+        let mut ms = MerchantInventoryState::new(
+            "merchant_1".to_string(),
+            "Merchant".to_string(),
+            0,
+            GameMode::Exploration,
+        );
+        ms.character_selected_slot = Some(2);
+        gs.mode = GameMode::MerchantInventory(ms);
+        app.insert_resource(GlobalState(gs));
+        app.world_mut().resource_mut::<MerchantNavState>().phase =
+            NavigationPhase::ActionNavigation;
+
+        for (target_idx, expected_char) in [(99, 1), (0, 0), (1, 1)] {
+            // Reset to character 0 with stale selection & ActionNavigation before
+            // each iteration so out-of-range clamping is genuinely exercised.
+            if let GameMode::MerchantInventory(ref mut st) =
+                app.world_mut().resource_mut::<GlobalState>().0.mode
+            {
+                st.active_character_index = 0;
+                st.character_selected_slot = Some(2);
+            }
+            app.world_mut().resource_mut::<MerchantNavState>().phase =
+                NavigationPhase::ActionNavigation;
+
+            app.world_mut()
+                .write_message(SwitchMerchantCharacterAction {
+                    character_index: target_idx,
+                });
+            app.update();
+            let GameMode::MerchantInventory(ref st) = app.world().resource::<GlobalState>().0.mode
+            else {
+                panic!("expected MerchantInventory mode");
+            };
+            assert_eq!(st.active_character_index, expected_char);
+            assert_eq!(st.character_selected_slot, None);
+            assert_eq!(
+                app.world().resource::<MerchantNavState>().phase,
+                NavigationPhase::SlotNavigation
+            );
+        }
+    }
+
+    #[test]
+    fn test_merchant_buy_gate_various_conditions() {
+        let cases = [
+            (0, 10, 100, false, Err("Out of stock")),
+            (1, 50, 20, false, Err("Not enough gold")),
+            (1, 10, 100, true, Err("Backpack is full")),
+            (2, 10, 10, false, Ok(())),
+        ];
+        for (qty, price, gold, full, expected) in cases {
+            assert_eq!(merchant_buy_gate(qty, price, gold, full), expected);
+        }
+    }
+
+    #[test]
+    fn test_merchant_sell_gate_various_conditions() {
+        use crate::domain::items::types::{ItemType, QuestData};
+        use crate::domain::items::{AccessoryData, AccessorySlot, Item};
+
+        let quest = Item {
+            id: 1,
+            name: "Quest Scroll".to_string(),
+            item_type: ItemType::Quest(QuestData {
+                quest_id: "q".to_string(),
+                is_key_item: true,
+            }),
+            base_cost: 0,
+            sell_cost: 0,
+            alignment_restriction: None,
+            constant_bonus: None,
+            temporary_bonus: None,
+            spell_effect: None,
+            max_charges: 0,
+            is_cursed: false,
+            icon_path: None,
+            tags: vec![],
+            mesh_descriptor_override: None,
+            mesh_id: None,
+        };
+        let mut cursed_ring = quest.clone();
+        cursed_ring.item_type = ItemType::Accessory(AccessoryData {
+            slot: AccessorySlot::Ring,
+            classification: None,
+        });
+        cursed_ring.is_cursed = true;
+        let mut normal_ring = cursed_ring.clone();
+        normal_ring.is_cursed = false;
+
+        assert_eq!(
+            merchant_sell_gate(Some(&quest), false),
+            Err("Quest items cannot be sold")
+        );
+        assert_eq!(
+            merchant_sell_gate(Some(&cursed_ring), true),
+            Err("Cursed equipped item cannot be sold")
+        );
+        assert_eq!(merchant_sell_gate(Some(&cursed_ring), false), Ok(()));
+        assert_eq!(merchant_sell_gate(Some(&normal_ring), true), Ok(()));
+        assert_eq!(merchant_sell_gate(None, false), Ok(()));
     }
 }

@@ -15,19 +15,7 @@
 
 use bevy_egui::egui;
 
-// ===== Layout constants =====
-
-/// Height of the character-name / panel header bar inside each panel.
-pub(crate) const PANEL_HEADER_H: f32 = 36.0;
-
-/// Height of the action-button strip below the grid when a slot is selected.
-pub(crate) const PANEL_ACTION_H: f32 = 48.0;
-
 // ===== Colour constants =====
-
-/// Faint grid-line colour.
-pub(crate) const GRID_LINE_COLOR: egui::Color32 =
-    egui::Color32::from_rgba_premultiplied(60, 60, 60, 255);
 
 /// Panel body background colour.
 pub(crate) const PANEL_BG_COLOR: egui::Color32 =
@@ -99,10 +87,9 @@ pub(crate) const SLOT_NAV_HINT: &str =
 /// overlays (merchant and container).
 ///
 /// Draws a `Character:` label followed by one `[n] Name` button per party
-/// member, highlighting the active character in yellow. The buttons are
-/// informational only — character switching is driven by number keys in each
-/// screen's input system, so the button click responses are intentionally
-/// discarded.
+/// member, highlighting the active character in yellow. Returns `Some(index)`
+/// when the player clicks a party member's button so the caller can switch
+/// the active character with the mouse as well as via number keys `1`-`6`.
 ///
 /// # Arguments
 ///
@@ -118,13 +105,12 @@ pub(crate) fn render_character_strip(
     party: &crate::domain::character::Party,
     active_char_idx: usize,
     id_prefix: &str,
-) {
-    let party_len = party.members.len();
+) -> Option<usize> {
+    let mut clicked = None;
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new("Character:").strong());
-        for i in 0..party_len {
+        for (i, member) in party.members.iter().enumerate() {
             ui.push_id(format!("{}_{}", id_prefix, i), |ui| {
-                let member = &party.members[i];
                 let is_active = i == active_char_idx;
                 let label = egui::RichText::new(format!("[{}] {}", i + 1, member.name))
                     .color(if is_active {
@@ -133,14 +119,13 @@ pub(crate) fn render_character_strip(
                         egui::Color32::LIGHT_GRAY
                     })
                     .small();
-                // Mouse clicks on character buttons are informational only;
-                // switching is handled via number keys in the input system, so
-                // the button's click Response is intentionally discarded.
-                #[allow(clippy::let_underscore_must_use)]
-                let _ = ui.button(label);
+                if ui.button(label).clicked() {
+                    clicked = Some(i);
+                }
             });
         }
     });
+    clicked
 }
 
 /// Run the two inventory panels side-by-side with 8 px spacing, passing each

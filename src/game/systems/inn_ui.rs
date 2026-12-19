@@ -13,8 +13,9 @@ use crate::domain::character::{CharacterLocation, PARTY_MAX_SIZE};
 use crate::game::resources::GlobalState;
 use crate::game::systems::map::DespawnRecruitableVisual;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
+use crate::game::systems::ui_helpers::{gated_button, title_bar_with_hints};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 /// Inn mouse/keyboard parity audit
 ///
@@ -51,16 +52,13 @@ impl Plugin for InnUiPlugin {
             // render UI, then selection (mouse), then actions.
             // Running the selection system twice ensures both keyboard-initiated
             // and UI-initiated selection events are handled within the same frame.
+            .add_systems(Update, (inn_input_system, inn_selection_system).chain())
+            .add_systems(EguiPrimaryContextPass, inn_ui_system)
             .add_systems(
-                Update,
-                (
-                    inn_input_system,
-                    inn_selection_system, // handle keyboard-based selection before UI
-                    inn_ui_system,
-                    inn_selection_system, // handle selection events produced by UI (mouse clicks)
-                    inn_action_system,
-                )
-                    .chain(),
+                PostUpdate,
+                (inn_selection_system, inn_action_system)
+                    .chain()
+                    .after(EguiPostUpdateSet::EndPass),
             );
     }
 }
@@ -150,6 +148,51 @@ enum InnRosterCardAction {
     },
 }
 
+/// Evaluates whether a party member may be dismissed at the inn.
+///
+/// Returns `Err("Cannot dismiss the last party member")` when `party_len <= 1`,
+/// otherwise `Ok(())`.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::inn_ui::inn_dismiss_gate;
+///
+/// assert!(inn_dismiss_gate(2).is_ok());
+/// assert_eq!(
+///     inn_dismiss_gate(1).unwrap_err(),
+///     "Cannot dismiss the last party member"
+/// );
+/// ```
+pub fn inn_dismiss_gate(party_len: usize) -> Result<(), &'static str> {
+    if party_len <= 1 {
+        Err("Cannot dismiss the last party member")
+    } else {
+        Ok(())
+    }
+}
+
+/// Evaluates whether a roster character may be recruited into the party.
+///
+/// Returns `Err("Party is full (6/6)")` when `party_len >= PARTY_MAX_SIZE`,
+/// otherwise `Ok(())`.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::inn_ui::inn_recruit_gate;
+///
+/// assert!(inn_recruit_gate(5).is_ok());
+/// assert_eq!(inn_recruit_gate(6).unwrap_err(), "Party is full (6/6)");
+/// ```
+pub fn inn_recruit_gate(party_len: usize) -> Result<(), &'static str> {
+    if party_len >= PARTY_MAX_SIZE {
+        Err("Party is full (6/6)")
+    } else {
+        Ok(())
+    }
+}
+
 /// Renders a single filled party-member card (or an empty slot placeholder).
 ///
 /// Returns `Some(InnPartyCardAction)` when the user clicks a button/card,
@@ -158,6 +201,7 @@ fn render_party_member_card(
     ui: &mut egui::Ui,
     party_idx: usize,
     member: &crate::domain::character::Character,
+    party_len: usize,
     is_mouse_selected: bool,
     is_keyboard_focused: bool,
 ) -> Option<InnPartyCardAction> {
@@ -173,36 +217,11 @@ fn render_party_member_card(
     }
 
     let size = egui::vec2(110.0, 160.0);
-    let response = ui.add(egui::Button::new("").frame(false).min_size(size));
-
-    if response.clicked() {
-        if is_mouse_selected {
-            action = Some(InnPartyCardAction::Deselect);
-        } else {
-            action = Some(InnPartyCardAction::Select(party_idx));
-        }
-    }
-
-    let rect = response.rect;
-    let painter = ui.painter();
-
-    painter.rect_filled(rect, 4.0, frame.fill);
-    painter.rect_stroke(rect, 4.0, frame.stroke, egui::StrokeKind::Inside);
-
-    if response.hovered() && !is_active {
-        painter.rect_stroke(
-            rect,
-            4.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
-            egui::StrokeKind::Inside,
-        );
-    }
-
-    ui.new_child(egui::UiBuilder::new().max_rect(rect))
-        .scope(|ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
+    let card_response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            frame.inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_min_size(size - egui::vec2(16.0, 16.0));
                 ui.vertical(|ui| {
                     let name_text = if is_keyboard_focused {
                         egui::RichText::new(&member.name)
@@ -225,12 +244,31 @@ fn render_party_member_card(
 
                     ui.add_space(5.0);
 
-                    if ui.button("Dismiss").clicked() {
+                    if gated_button(ui, "Dismiss", inn_dismiss_gate(party_len)) {
                         action = Some(InnPartyCardAction::Dismiss(party_idx));
                     }
                 });
             });
-        });
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if card_response.hovered() && !is_active {
+        ui.painter().rect_stroke(
+            card_response.rect,
+            4.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    if action.is_none() && card_response.clicked() {
+        if is_mouse_selected {
+            action = Some(InnPartyCardAction::Deselect);
+        } else {
+            action = Some(InnPartyCardAction::Select(party_idx));
+        }
+    }
 
     action
 }
@@ -243,9 +281,9 @@ fn render_roster_member_card(
     ui: &mut egui::Ui,
     roster_idx: usize,
     character: &crate::domain::character::Character,
+    party_len: usize,
     is_mouse_selected: bool,
     is_keyboard_focused: bool,
-    party_full: bool,
     swap_party_index: Option<usize>,
 ) -> Option<InnRosterCardAction> {
     let mut action = None;
@@ -260,35 +298,11 @@ fn render_roster_member_card(
     }
 
     let size = egui::vec2(130.0, 180.0);
-    let response = ui.add(egui::Button::new("").frame(false).min_size(size));
-
-    if response.clicked() {
-        if is_mouse_selected {
-            action = Some(InnRosterCardAction::Deselect);
-        } else {
-            action = Some(InnRosterCardAction::Select(roster_idx));
-        }
-    }
-
-    let rect = response.rect;
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, frame.fill);
-    painter.rect_stroke(rect, 4.0, frame.stroke, egui::StrokeKind::Inside);
-
-    if response.hovered() && !is_active {
-        painter.rect_stroke(
-            rect,
-            4.0,
-            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
-            egui::StrokeKind::Inside,
-        );
-    }
-
-    ui.new_child(egui::UiBuilder::new().max_rect(rect))
-        .scope(|ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(8.0);
+    let card_response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            frame.inner_margin(egui::Margin::same(8)).show(ui, |ui| {
+                ui.set_min_size(size - egui::vec2(16.0, 16.0));
                 ui.vertical(|ui| {
                     let name_text = if is_keyboard_focused {
                         egui::RichText::new(&character.name)
@@ -313,15 +327,8 @@ fn render_roster_member_card(
 
                     ui.add_space(5.0);
 
-                    if ui
-                        .add_enabled(!party_full, egui::Button::new("Recruit"))
-                        .clicked()
-                    {
+                    if gated_button(ui, "Recruit", inn_recruit_gate(party_len)) {
                         action = Some(InnRosterCardAction::Recruit(roster_idx));
-                    }
-
-                    if party_full {
-                        ui.label(egui::RichText::new("Party full").small().weak());
                     }
 
                     if let Some(party_idx) = swap_party_index {
@@ -334,56 +341,28 @@ fn render_roster_member_card(
                     }
                 });
             });
-        });
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if card_response.hovered() && !is_active {
+        ui.painter().rect_stroke(
+            card_response.rect,
+            4.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::LIGHT_GRAY),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    if action.is_none() && card_response.clicked() {
+        if is_mouse_selected {
+            action = Some(InnRosterCardAction::Deselect);
+        } else {
+            action = Some(InnRosterCardAction::Select(roster_idx));
+        }
+    }
 
     action
-}
-
-/// Renders the instruction lines at the bottom of the inn UI.
-fn render_inn_instructions(ui: &mut egui::Ui) {
-    ui.add_space(10.0);
-    ui.label(egui::RichText::new("Instructions:").weak());
-    ui.label(
-        egui::RichText::new("• Click Dismiss to send party member to this inn")
-            .weak()
-            .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Click Recruit to add character to party (if room)")
-            .weak()
-            .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Select party member, then click Swap on inn character to exchange")
-            .weak()
-            .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Press ESC or click Exit Inn to return to exploration")
-            .weak()
-            .small()
-            .color(egui::Color32::from_rgb(144, 238, 144)),
-    );
-    ui.label(
-        egui::RichText::new(
-            "• Keyboard: TAB to switch focus, Arrow Keys to navigate, Enter/Space to select",
-        )
-        .weak()
-        .small()
-        .color(egui::Color32::LIGHT_BLUE),
-    );
-    ui.label(
-        egui::RichText::new("• Keyboard: D to dismiss, R to recruit, S to swap")
-            .weak()
-            .small()
-            .color(egui::Color32::LIGHT_BLUE),
-    );
-    ui.label(
-        egui::RichText::new("• Mouse: Click to select, use buttons to perform actions")
-            .weak()
-            .small()
-            .color(egui::Color32::LIGHT_YELLOW),
-    );
 }
 
 // ===== UI System =====
@@ -417,10 +396,20 @@ fn inn_ui_system(
     let selected_roster = inn_state.selected_roster_slot;
 
     // Main inn panel
+    let party_len = global_state.0.party.members.len();
     let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "inn_ui");
     egui::CentralPanel::default().show(&mut root, |ui| {
-        ui.heading(format!("Inn: Town {} - Party Management", current_inn_id));
-        ui.add_space(10.0);
+        title_bar_with_hints(
+            ui,
+            format!("Inn: Town {} \u{2014} Party Management", current_inn_id),
+            &[
+                "[ESC] Exit",
+                "[D/R/S] Dismiss/Recruit/Swap",
+                "[Tab] Switch Section",
+                "[\u{2190}\u{2192}] Navigate",
+            ],
+        );
+        ui.add_space(6.0);
 
         // Active Party Section
         ui.label(egui::RichText::new("ACTIVE PARTY").size(16.0).strong());
@@ -428,12 +417,9 @@ fn inn_ui_system(
         ui.add_space(5.0);
 
         ui.horizontal_wrapped(|ui| {
-            let party_count = global_state.0.party.members.len();
-
-            for party_idx in 0..6 {
+            for party_idx in 0..PARTY_MAX_SIZE {
                 ui.push_id(format!("party_card_{}", party_idx), |ui| {
-                    if party_idx < party_count {
-                        let member = &global_state.0.party.members[party_idx];
+                    if let Some(member) = global_state.0.party.members.get(party_idx) {
                         let is_mouse_selected = selected_party == Some(party_idx);
                         let is_keyboard_focused = nav_state.focus_on_party
                             && nav_state.selected_party_index == Some(party_idx);
@@ -442,6 +428,7 @@ fn inn_ui_system(
                             ui,
                             party_idx,
                             member,
+                            party_len,
                             is_mouse_selected,
                             is_keyboard_focused,
                         );
@@ -503,7 +490,6 @@ fn inn_ui_system(
         if inn_characters.is_empty() {
             ui.label(egui::RichText::new("No characters available at this inn").italics());
         } else {
-            let party_full = global_state.0.party.members.len() >= PARTY_MAX_SIZE;
             let swap_party_index = selected_party.or(nav_state.selected_party_index);
 
             ui.horizontal_wrapped(|ui| {
@@ -517,9 +503,9 @@ fn inn_ui_system(
                             ui,
                             roster_idx,
                             character,
+                            party_len,
                             is_mouse_selected,
                             is_keyboard_focused,
-                            party_full,
                             swap_party_index,
                         );
                         match card_action {
@@ -574,16 +560,7 @@ fn inn_ui_system(
                 debug!("inn_ui: exit button clicked by mouse");
                 exit_events.write(ExitInn);
             }
-
-            // Show ESC hint
-            ui.label(
-                egui::RichText::new("(or press ESC)")
-                    .weak()
-                    .color(egui::Color32::LIGHT_GREEN),
-            );
         });
-
-        render_inn_instructions(ui);
     });
 }
 
@@ -591,13 +568,14 @@ fn inn_ui_system(
 // ===== Action Handler System =====
 
 fn inn_selection_system(
-    mut select_party_events: MessageReader<SelectPartyMember>,
-    mut select_roster_events: MessageReader<SelectRosterMember>,
+    mut select_party_events: ResMut<Messages<SelectPartyMember>>,
+    mut select_roster_events: ResMut<Messages<SelectRosterMember>>,
     mut global_state: ResMut<GlobalState>,
     mut nav_state: ResMut<InnNavigationState>,
 ) {
-    // Handle party selection events
-    for event in select_party_events.read() {
+    // Drain so each selection event is consumed strictly once across Update
+    // and PostUpdate (preventing double-toggle from separate MessageReaders).
+    for event in select_party_events.drain() {
         debug!(
             "inn_selection_system: received SelectPartyMember event -> {}",
             event.party_index
@@ -634,7 +612,7 @@ fn inn_selection_system(
     }
 
     // Handle roster selection events
-    for event in select_roster_events.read() {
+    for event in select_roster_events.drain() {
         debug!(
             "inn_selection_system: received SelectRosterMember event -> {}",
             event.roster_index
@@ -1066,10 +1044,17 @@ fn inn_input_system(
 
             // S key to swap (if both party and roster characters selected)
             if keyboard.just_pressed(KeyCode::KeyS) {
-                if let (Some(party_idx), Some(roster_idx)) = (
-                    nav_state.selected_party_index,
-                    nav_state.selected_roster_index,
-                ) {
+                let party_sel = if let GameMode::InnManagement(ref st) = global_state.0.mode {
+                    st.selected_party_slot.or(nav_state.selected_party_index)
+                } else {
+                    nav_state.selected_party_index
+                };
+                let roster_sel = if let GameMode::InnManagement(ref st) = global_state.0.mode {
+                    st.selected_roster_slot.or(nav_state.selected_roster_index)
+                } else {
+                    nav_state.selected_roster_index
+                };
+                if let (Some(party_idx), Some(roster_idx)) = (party_sel, roster_sel) {
                     debug!(
                         "inn_input_system: S pressed -> swap party_idx={} roster_idx={}",
                         party_idx, roster_idx
@@ -1813,5 +1798,67 @@ mod tests {
 
         let global = app.world().resource::<GlobalState>();
         assert!(matches!(global.0.mode, GameMode::Exploration));
+    }
+
+    #[test]
+    fn test_inn_dismiss_and_recruit_gates() {
+        assert_eq!(
+            inn_dismiss_gate(0),
+            Err("Cannot dismiss the last party member")
+        );
+        assert_eq!(
+            inn_dismiss_gate(1),
+            Err("Cannot dismiss the last party member")
+        );
+        assert!(inn_dismiss_gate(2).is_ok());
+
+        assert!(inn_recruit_gate(0).is_ok());
+        assert!(inn_recruit_gate(PARTY_MAX_SIZE - 1).is_ok());
+        assert_eq!(inn_recruit_gate(PARTY_MAX_SIZE), Err("Party is full (6/6)"));
+    }
+
+    #[test]
+    fn test_inn_plugin_selection_persists_across_two_frames_without_double_toggle() {
+        use crate::application::GameState;
+        use crate::domain::character::{Alignment, Character, Sex};
+        use crate::sdk::database::ContentDatabase;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InnUiPlugin));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.insert_resource(GameContent::new(ContentDatabase::new()));
+
+        let mut gs = GameState::new();
+        gs.party.members.push(Character::new(
+            "Hero".to_string(),
+            "human".to_string(),
+            "knight".to_string(),
+            Sex::Male,
+            Alignment::Good,
+        ));
+        gs.mode = GameMode::InnManagement(crate::application::InnManagementState::new(
+            "town_1".to_string(),
+        ));
+        app.insert_resource(GlobalState(gs));
+
+        // Emit a single SelectPartyMember (as mouse click or keyboard Enter does).
+        app.world_mut()
+            .resource_mut::<Messages<SelectPartyMember>>()
+            .write(SelectPartyMember { party_index: 0 });
+
+        // Frame 1 & Frame 2: selection must remain Some(0) and NOT toggle back off!
+        app.update();
+        app.update();
+
+        let gs = app.world().resource::<GlobalState>();
+        if let GameMode::InnManagement(ref st) = gs.0.mode {
+            assert_eq!(
+                st.selected_party_slot,
+                Some(0),
+                "selection must persist across frames without double-toggle"
+            );
+        } else {
+            panic!("expected InnManagement mode");
+        }
     }
 }

@@ -53,17 +53,15 @@ use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
 use crate::game::systems::inventory_ui_common::{
     render_character_strip, split_panel, NavigationPhase, ACTION_FOCUSED_COLOR,
-    FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_ACTION_H, PANEL_BG_COLOR, PANEL_HEADER_H,
-    SELECT_HIGHLIGHT_COLOR, SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR,
+    FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR,
 };
+use crate::game::systems::ui_helpers::{gated_button, selectable_row, RowHighlight};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 // ===== Layout constants (file-local) =====
 
-/// Height of each item row in the container panel.
-const CONTAINER_ROW_H: f32 = 28.0;
 /// Colour for item names in the container list.
 const CONTAINER_ITEM_COLOR: egui::Color32 =
     egui::Color32::from_rgba_premultiplied(200, 235, 200, 255);
@@ -71,6 +69,34 @@ const CONTAINER_ITEM_COLOR: egui::Color32 =
 const TAKE_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 200, 200);
 /// Stash button accent colour.
 const STASH_COLOR: egui::Color32 = egui::Color32::from_rgb(200, 160, 80);
+
+/// Evaluates whether a single item can be taken from the container into the
+/// active character's backpack.
+pub(crate) fn container_take_gate(char_inv_full: bool) -> Result<(), &'static str> {
+    if char_inv_full {
+        Err("Backpack is full")
+    } else {
+        Ok(())
+    }
+}
+
+/// Evaluates whether the Take All action is currently available.
+///
+/// Containers holding only gold/gems can still use Take All even when
+/// `item_count == 0` or the character's backpack is full.
+pub(crate) fn container_take_all_gate(
+    item_count: usize,
+    has_currency: bool,
+    char_inv_full: bool,
+) -> Result<(), &'static str> {
+    if item_count == 0 && !has_currency {
+        Err("Container is empty")
+    } else if item_count > 0 && char_inv_full && !has_currency {
+        Err("Backpack is full")
+    } else {
+        Ok(())
+    }
+}
 
 /// Returns a short category tag string for the given item type, shown dim in the
 /// inventory text list to the right of each item name.
@@ -99,26 +125,44 @@ impl Plugin for ContainerInventoryPlugin {
             .add_message::<SelectContainerSlotAction>()
             .add_message::<SelectContainerCharacterSlotAction>()
             .add_message::<TakeCurrencyAction>()
+            .add_message::<SwitchContainerCharacterAction>()
             .init_resource::<ContainerNavState>()
             .add_systems(
                 Update,
-                (
-                    // Run AFTER global toggles so that Esc always closes the
-                    // container first (via handle_global_input_toggles →
-                    // close_modal).  Without this ordering, the container
-                    // input system could change navigation phase on the same
-                    // frame that global toggles try to close the modal, leaving
-                    // the mode as Exploration and causing the game menu to open.
-                    container_inventory_input_system.after(GlobalInputSet::GlobalToggles),
-                    container_inventory_ui_system,
-                    container_inventory_action_system,
-                )
-                    .chain(),
+                // Run AFTER global toggles so that Esc always closes the
+                // container first (via handle_global_input_toggles ->
+                // close_modal).  Without this ordering, the container
+                // input system could change navigation phase on the same
+                // frame that global toggles try to close the modal, leaving
+                // the mode as Exploration and causing the game menu to open.
+                container_inventory_input_system.after(GlobalInputSet::GlobalToggles),
+            )
+            .add_systems(EguiPrimaryContextPass, container_inventory_ui_system)
+            .add_systems(
+                PostUpdate,
+                container_inventory_action_system.after(EguiPostUpdateSet::EndPass),
             );
     }
 }
 
 // ===== Messages =====
+
+/// Emitted when the player mouse-clicks a party member button in the
+/// character selector strip to switch the active container-interacting character.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::container_inventory_ui::SwitchContainerCharacterAction;
+///
+/// let action = SwitchContainerCharacterAction { character_index: 1 };
+/// assert_eq!(action.character_index, 1);
+/// ```
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwitchContainerCharacterAction {
+    /// Target party member index (0-based).
+    pub character_index: usize,
+}
 
 /// Emitted when the player confirms taking a single item from the container.
 ///
@@ -602,18 +646,45 @@ fn container_inventory_input_system(
 
 // ===== Private UI helpers (extracted from `container_inventory_ui_system`) ====
 
-/// Renders the top bar with container name and keyboard hints.
-fn render_container_top_bar(ui: &mut egui::Ui, container_name: &str) {
+/// Renders the top bar with container name, party gold & gems, keyboard hints,
+/// and Close button. Returns `true` when the player clicks Close.
+fn render_container_top_bar(
+    ui: &mut egui::Ui,
+    container_name: &str,
+    party_gold: u32,
+    party_gems: u32,
+) -> bool {
+    let mut close_clicked = false;
     ui.horizontal(|ui| {
         ui.heading(format!("Container: {}", container_name));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("Close").clicked() {
+                close_clicked = true;
+            }
+            ui.separator();
             ui.label(
-                egui::RichText::new("[Esc] close   [Tab] switch panel   [1-6] switch character")
+                egui::RichText::new("[Esc] Close   [Tab] Panel   [1-6] Char")
                     .small()
                     .weak(),
             );
+            ui.separator();
+            ui.label(
+                egui::RichText::new(format!("Gems: {}", party_gems))
+                    .color(egui::Color32::from_rgb(100, 200, 255))
+                    .strong(),
+            );
+            ui.add_space(6.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Gold: {}",
+                    crate::game::systems::ui_helpers::format_gold(party_gold)
+                ))
+                .color(egui::Color32::from_rgb(255, 215, 0))
+                .strong(),
+            );
         });
     });
+    close_clicked
 }
 
 /// Returns the hint text for the current navigation phase.
@@ -630,7 +701,7 @@ fn container_hint_text(phase: &NavigationPhase) -> &'static str {
 #[allow(clippy::too_many_arguments)]
 fn container_inventory_ui_system(
     mut contexts: EguiContexts,
-    global_state: Res<GlobalState>,
+    mut global_state: ResMut<GlobalState>,
     game_content: Option<Res<GameContent>>,
     nav_state: Res<ContainerNavState>,
     mut take_writer: MessageWriter<TakeItemAction>,
@@ -639,6 +710,7 @@ fn container_inventory_ui_system(
     mut stash_writer: MessageWriter<StashItemAction>,
     mut select_container_writer: MessageWriter<SelectContainerSlotAction>,
     mut select_char_writer: MessageWriter<SelectContainerCharacterSlotAction>,
+    mut switch_char_writer: MessageWriter<SwitchContainerCharacterAction>,
 ) {
     let container_state = match &global_state.0.mode {
         GameMode::ContainerInventory(s) => s.clone(),
@@ -653,17 +725,29 @@ fn container_inventory_ui_system(
     let char_idx = container_state.active_character_index;
     let char_focused = container_state.character_has_focus();
     let cont_focused = container_state.container_has_focus();
+    let mut close_clicked = false;
 
     let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "container_inventory_ui");
     egui::CentralPanel::default().show(&mut root, |ui| {
-        render_container_top_bar(ui, &container_state.container_name);
+        close_clicked = render_container_top_bar(
+            ui,
+            &container_state.container_name,
+            global_state.0.party.gold,
+            global_state.0.party.gems,
+        );
         ui.label(
             egui::RichText::new(container_hint_text(&nav_state.phase))
                 .small()
                 .weak(),
         );
         ui.separator();
-        render_character_strip(ui, &global_state.0.party, char_idx, "cont_char_btn");
+        if let Some(clicked_char) =
+            render_character_strip(ui, &global_state.0.party, char_idx, "cont_char_btn")
+        {
+            switch_char_writer.write(SwitchContainerCharacterAction {
+                character_index: clicked_char,
+            });
+        }
         ui.add_space(4.0);
 
         // ── Split panel layout ───────────────────────────────────────────
@@ -759,6 +843,11 @@ fn container_inventory_ui_system(
             },
         );
     });
+
+    if close_clicked {
+        sync_container_to_map(&mut global_state);
+        global_state.0.close_modal();
+    }
 }
 
 // ===== Panel render helpers =====
@@ -933,207 +1022,153 @@ fn render_character_stash_panel(
     let items = &character.inventory.items;
     let mut result: Option<CharacterStashPanelResult> = None;
 
-    let has_action = selected_slot.map(|s| s < items.len()).unwrap_or(false);
-    let action_reserve = if has_action { PANEL_ACTION_H } else { 0.0 };
-    let body_h = (size.y - PANEL_HEADER_H - action_reserve).max(20.0);
-
-    // ── Border ────────────────────────────────────────────────────────────
     let border_color = if is_focused {
         FOCUSED_BORDER_COLOR
     } else {
         UNFOCUSED_BORDER_COLOR
     };
-    let (panel_rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
 
-    // ── Painting: border, header, body background (painter borrow dropped before
-    // ui.new_child() below, which requires a mutable borrow of ui) ──────────
-    let body_rect = {
-        let painter = ui.painter();
-        painter.rect_stroke(
-            panel_rect,
-            2.0,
-            egui::Stroke::new(2.0_f32, border_color),
-            egui::StrokeKind::Outside,
-        );
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new()
+            .fill(PANEL_BG_COLOR)
+            .stroke(egui::Stroke::new(2.0_f32, border_color))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_size(egui::vec2(
+                    (size.x - 12.0).max(40.0),
+                    (size.y - 12.0).max(40.0),
+                ));
 
-        // ── Header ────────────────────────────────────────────────────────
-        let header_rect =
-            egui::Rect::from_min_size(panel_rect.min, egui::vec2(size.x, PANEL_HEADER_H));
-        painter.rect_filled(header_rect, 0.0, HEADER_BG_COLOR);
-        painter.text(
-            header_rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &character.name,
-            egui::FontId::proportional(16.0),
-            egui::Color32::WHITE,
-        );
-        painter.text(
-            header_rect.right_center() - egui::vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            "CHARACTER",
-            egui::FontId::proportional(11.0),
-            egui::Color32::from_rgb(160, 160, 160),
-        );
-
-        // ── Body background ───────────────────────────────────────────────
-        let body_rect = egui::Rect::from_min_size(
-            panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H),
-            egui::vec2(size.x, body_h),
-        );
-        painter.rect_filled(body_rect, 0.0, PANEL_BG_COLOR);
-        // painter borrow ends here — dropped at end of block.
-        body_rect
-    };
-
-    // ── Body: scrollable inventory text list ──────────────────────────────
-    let mut body_child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(body_rect)
-            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-    );
-    egui::ScrollArea::vertical()
-        .id_salt("cont_char_inv_scroll")
-        .max_height(body_h)
-        .auto_shrink([true, false])
-        .show(&mut body_child, |ui| {
-            if items.is_empty() {
-                ui.label(
-                    egui::RichText::new("(empty)")
-                        .color(egui::Color32::from_rgba_premultiplied(120, 120, 120, 255))
-                        .small(),
-                );
-            } else {
-                for (slot_idx, slot) in items.iter().enumerate() {
-                    ui.push_id(format!("stash_row_{}", slot_idx), |ui| {
-                        let is_selected = selected_slot == Some(slot_idx);
-
-                        let item_def =
-                            game_content.and_then(|gc| gc.db().items.get_item(slot.item_id));
-                        let item_name = item_def
-                            .map(|it| it.name.clone())
-                            .unwrap_or_else(|| format!("#{}", slot.item_id));
-                        let type_tag = item_def
-                            .map(|it| item_type_tag(&it.item_type))
-                            .unwrap_or("");
-
-                        const STASH_ROW_H: f32 = 24.0;
-                        let (row_rect, response) = ui.allocate_exact_size(
-                            egui::vec2(body_rect.width(), STASH_ROW_H),
-                            egui::Sense::click(),
-                        );
-
-                        // Selection highlight — amber fill + yellow border
-                        if is_selected {
-                            ui.painter().rect_filled(
-                                row_rect,
-                                0.0,
-                                egui::Color32::from_rgba_premultiplied(100, 85, 0, 80),
+                // ── Header ───────────────────────────────────────────────
+                egui::Frame::new()
+                    .fill(HEADER_BG_COLOR)
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&character.name)
+                                    .strong()
+                                    .size(15.0)
+                                    .color(egui::Color32::WHITE),
                             );
-                            ui.painter().rect_stroke(
-                                row_rect.shrink(1.0),
-                                0.0,
-                                egui::Stroke::new(1.5_f32, SELECT_HIGHLIGHT_COLOR),
-                                egui::StrokeKind::Outside,
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "CHARACTER ({}/{})",
+                                            items.len(),
+                                            crate::domain::character::Inventory::MAX_ITEMS
+                                        ))
+                                        .small()
+                                        .weak(),
+                                    );
+                                },
                             );
+                        });
+                    });
+
+                ui.add_space(4.0);
+
+                // ── Scrollable character items with inline Stash button ──
+                egui::ScrollArea::vertical()
+                    .id_salt(format!("cont_char_inv_scroll_{}", party_index))
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| {
+                        if items.is_empty() {
+                            ui.label(
+                                egui::RichText::new("(empty)")
+                                    .color(egui::Color32::from_gray(120))
+                                    .small(),
+                            );
+                            return;
                         }
 
-                        let dim_color = egui::Color32::from_rgba_premultiplied(120, 120, 120, 255);
+                        for (slot_idx, slot) in items.iter().enumerate() {
+                            ui.push_id(format!("stash_row_{}", slot_idx), |ui| {
+                                let is_selected = selected_slot == Some(slot_idx);
+                                let highlight = if is_selected {
+                                    if focused_action_index.is_some() {
+                                        RowHighlight::KeyboardFocused
+                                    } else {
+                                        RowHighlight::Selected
+                                    }
+                                } else {
+                                    RowHighlight::None
+                                };
 
-                        // Slot index (dim, left edge)
-                        ui.painter().text(
-                            row_rect.min + egui::vec2(4.0, STASH_ROW_H / 2.0),
-                            egui::Align2::LEFT_CENTER,
-                            format!("{:2}.", slot_idx + 1),
-                            egui::FontId::proportional(11.0),
-                            dim_color,
-                        );
+                                let item_def = game_content
+                                    .and_then(|gc| gc.db().items.get_item(slot.item_id));
+                                let item_name = item_def
+                                    .map(|it| it.name.clone())
+                                    .unwrap_or_else(|| format!("#{}", slot.item_id));
+                                let type_tag = item_def
+                                    .map(|it| item_type_tag(&it.item_type))
+                                    .unwrap_or("");
+                                let stash_focused = is_selected && focused_action_index == Some(0);
 
-                        // Item name (white, main area)
-                        ui.painter().text(
-                            row_rect.min + egui::vec2(28.0, STASH_ROW_H / 2.0),
-                            egui::Align2::LEFT_CENTER,
-                            &item_name,
-                            egui::FontId::proportional(13.0),
-                            egui::Color32::WHITE,
-                        );
+                                let mut stashed_here = false;
+                                let row_resp = selectable_row(ui, highlight, false, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!("{:2}.", slot_idx + 1))
+                                                .small()
+                                                .weak(),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new(&item_name)
+                                                .color(egui::Color32::WHITE),
+                                        );
+                                        if !type_tag.is_empty() {
+                                            ui.label(egui::RichText::new(type_tag).small().weak());
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let stash_label = egui::RichText::new("Stash")
+                                                    .color(if stash_focused {
+                                                        ACTION_FOCUSED_COLOR
+                                                    } else {
+                                                        STASH_COLOR
+                                                    })
+                                                    .small();
+                                                if ui
+                                                    .small_button(stash_label)
+                                                    .on_hover_text(format!(
+                                                        "Put {} into the container",
+                                                        item_name
+                                                    ))
+                                                    .clicked()
+                                                {
+                                                    result =
+                                                        Some(CharacterStashPanelResult::Stash(
+                                                            StashActionInner {
+                                                                character_index: party_index,
+                                                                slot_index: slot_idx,
+                                                            },
+                                                        ));
+                                                    stashed_here = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
 
-                        // Type tag (dim, right side)
-                        if !type_tag.is_empty() {
-                            ui.painter().text(
-                                row_rect.right_center() - egui::vec2(4.0, 0.0),
-                                egui::Align2::RIGHT_CENTER,
-                                type_tag,
-                                egui::FontId::proportional(11.0),
-                                dim_color,
-                            );
-                        }
-
-                        // Click → select this slot (all visible slots have items)
-                        if response.clicked() {
-                            result = Some(CharacterStashPanelResult::SelectSlot {
-                                slot_index: slot_idx,
-                                has_item: true,
+                                if !stashed_here && row_resp.clicked() {
+                                    result = Some(CharacterStashPanelResult::SelectSlot {
+                                        slot_index: slot_idx,
+                                        has_item: true,
+                                    });
+                                }
                             });
+                            ui.add_space(2.0);
                         }
                     });
-                }
-            }
-        });
-
-    // ── Action strip: Stash button ────────────────────────────────────────
-    if has_action {
-        if let Some(slot_idx) = selected_slot {
-            let item_name = game_content
-                .and_then(|gc| gc.db().items.get_item(items[slot_idx].item_id))
-                .map(|it| it.name.clone())
-                .unwrap_or_else(|| format!("Item #{}", items[slot_idx].item_id));
-
-            let action_rect = egui::Rect::from_min_size(
-                panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-                egui::vec2(size.x, action_reserve),
-            );
-            // Use painter_at so there is no live painter borrow when
-            // ui.new_child() is called immediately below.
-            ui.painter_at(action_rect)
-                .rect_filled(action_rect, 0.0, HEADER_BG_COLOR);
-
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(action_rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            child.add_space(6.0);
-
-            child.push_id("stash_actions", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let stash_focused = focused_action_index == Some(0);
-
-                    let stash_label = egui::RichText::new("Stash")
-                        .color(if stash_focused {
-                            ACTION_FOCUSED_COLOR
-                        } else {
-                            STASH_COLOR
-                        })
-                        .small();
-                    let mut stash_btn = egui::Button::new(stash_label);
-                    if stash_focused {
-                        stash_btn =
-                            stash_btn.stroke(egui::Stroke::new(2.0_f32, ACTION_FOCUSED_COLOR));
-                    }
-                    if ui
-                        .add(stash_btn)
-                        .on_hover_text(format!("Put {} into the container", item_name))
-                        .clicked()
-                    {
-                        result = Some(CharacterStashPanelResult::Stash(StashActionInner {
-                            character_index: party_index,
-                            slot_index: slot_idx,
-                        }));
-                    }
-                });
             });
-        }
-    }
+    });
 
     result
 }
@@ -1196,333 +1231,207 @@ fn render_container_items_panel(params: ContainerItemsPanelParams) -> ContainerP
 
     let items = &container_state.items;
     let item_count = items.len();
+    let char_inv_full = global_state
+        .0
+        .party
+        .members
+        .get(container_state.active_character_index)
+        .map(|ch| ch.inventory.is_full())
+        .unwrap_or(true);
+    let has_currency = container_state.gold > 0 || container_state.gems > 0;
+    let take_gate = container_take_gate(char_inv_full);
+    let take_all_gate = container_take_all_gate(item_count, has_currency, char_inv_full);
 
-    let has_action = selected_slot.map(|s| s < item_count).unwrap_or(false);
-    let action_reserve = if has_action { PANEL_ACTION_H } else { 0.0 };
-    let body_h = (size.y - PANEL_HEADER_H - action_reserve).max(20.0);
-
-    // ── Border ────────────────────────────────────────────────────────────
     let border_color = if is_focused {
         FOCUSED_BORDER_COLOR
     } else {
         UNFOCUSED_BORDER_COLOR
     };
-    let (panel_rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
 
-    // ── Static painting (border, header, body background) ─────────────────
-    // All painter calls are grouped here and the borrow dropped before
-    // the first `ui.new_child()` call, which requires a mutable borrow.
-    {
-        let painter = ui.painter();
-        painter.rect_stroke(
-            panel_rect,
-            2.0,
-            egui::Stroke::new(2.0_f32, border_color),
-            egui::StrokeKind::Outside,
-        );
+    ui.allocate_ui(size, |ui| {
+        egui::Frame::new()
+            .fill(PANEL_BG_COLOR)
+            .stroke(egui::Stroke::new(2.0_f32, border_color))
+            .corner_radius(3.0)
+            .inner_margin(egui::Margin::same(6))
+            .show(ui, |ui| {
+                ui.set_min_size(egui::vec2(
+                    (size.x - 12.0).max(40.0),
+                    (size.y - 12.0).max(40.0),
+                ));
 
-        let header_rect =
-            egui::Rect::from_min_size(panel_rect.min, egui::vec2(size.x, PANEL_HEADER_H));
-        painter.rect_filled(header_rect, 0.0, HEADER_BG_COLOR);
-        painter.text(
-            header_rect.left_center() + egui::vec2(8.0, 0.0),
-            egui::Align2::LEFT_CENTER,
-            &container_state.container_name,
-            egui::FontId::proportional(16.0),
-            egui::Color32::WHITE,
-        );
-        let count_label = format!(
-            "{} item{}",
-            item_count,
-            if item_count == 1 { "" } else { "s" }
-        );
-        painter.text(
-            header_rect.right_center() - egui::vec2(8.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            count_label,
-            egui::FontId::proportional(11.0),
-            egui::Color32::from_rgb(160, 160, 160),
-        );
+                // ── Header with item count and Take All ──────────────────
+                egui::Frame::new()
+                    .fill(HEADER_BG_COLOR)
+                    .corner_radius(2.0)
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&container_state.container_name)
+                                    .strong()
+                                    .size(15.0)
+                                    .color(egui::Color32::WHITE),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let take_all_focused = focused_action_index == Some(1);
+                                    let take_all_label = egui::RichText::new("Take All")
+                                        .color(if take_all_focused {
+                                            ACTION_FOCUSED_COLOR
+                                        } else {
+                                            TAKE_COLOR
+                                        })
+                                        .small();
+                                    if gated_button(ui, take_all_label, take_all_gate) {
+                                        result = ContainerPanelResult::TakeAll;
+                                    }
+                                    ui.separator();
+                                    let count_label = format!(
+                                        "{} item{}",
+                                        item_count,
+                                        if item_count == 1 { "" } else { "s" }
+                                    );
+                                    ui.label(egui::RichText::new(count_label).small().weak());
+                                },
+                            );
+                        });
+                    });
 
-        let body_rect = egui::Rect::from_min_size(
-            panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H),
-            egui::vec2(size.x, body_h),
-        );
-        painter.rect_filled(body_rect, 0.0, PANEL_BG_COLOR);
-    }
-
-    // ── Body: item list ───────────────────────────────────────────────────
-    let body_rect = egui::Rect::from_min_size(
-        panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H),
-        egui::vec2(size.x, body_h),
-    );
-
-    let mut child = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(body_rect)
-            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-    );
-
-    egui::ScrollArea::vertical()
-        .id_salt("container_items_scroll")
-        .max_height(body_h)
-        .show(&mut child, |ui| {
-            for (i, slot) in items.iter().enumerate() {
-                ui.push_id(format!("cont_row_{}", i), |ui| {
-                    let is_selected = selected_slot == Some(i);
-
-                    let item_name = game_content
-                        .and_then(|gc| gc.db().items.get_item(slot.item_id))
-                        .map(|it| it.name.clone())
-                        .unwrap_or_else(|| format!("Item #{}", slot.item_id));
-
-                    let charge_info = if slot.charges > 0 {
-                        format!(" ({})", slot.charges)
-                    } else {
-                        String::new()
-                    };
-
-                    let label_text = format!("  {}{}", item_name, charge_info);
-
-                    let (row_rect, row_response) = ui.allocate_exact_size(
-                        egui::vec2(body_rect.width(), CONTAINER_ROW_H),
-                        egui::Sense::click(),
-                    );
-
-                    if is_selected {
-                        ui.painter().rect_filled(
-                            row_rect,
-                            0.0,
-                            egui::Color32::from_rgba_premultiplied(0, 100, 85, 80),
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect.shrink(1.0),
-                            0.0,
-                            egui::Stroke::new(1.5_f32, SELECT_HIGHLIGHT_COLOR),
-                            egui::StrokeKind::Outside,
-                        );
-                    } else if row_response.hovered() {
-                        // Hover highlight when not already keyboard-selected
-                        ui.painter().rect_filled(
-                            row_rect,
-                            0.0,
-                            egui::Color32::from_rgba_premultiplied(0, 100, 85, 40),
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect.shrink(1.0),
-                            0.0,
-                            egui::Stroke::new(1.0_f32, SELECT_HIGHLIGHT_COLOR),
-                            egui::StrokeKind::Outside,
-                        );
-                    }
-
-                    ui.painter().text(
-                        row_rect.left_center() + egui::vec2(4.0, 0.0),
-                        egui::Align2::LEFT_CENTER,
-                        label_text,
-                        egui::FontId::proportional(14.0),
-                        CONTAINER_ITEM_COLOR,
-                    );
-
-                    // Mouse click on a container row → select it and enter
-                    // action mode immediately when it has content
-                    if row_response.clicked() {
-                        result = ContainerPanelResult::SelectSlot(i, true);
-                    }
-                });
-            }
-
-            if items.is_empty() {
-                // Centred "(Empty)" label when the container has no items.
-                ui.add_space(body_h * 0.35);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    ui.label(
-                        egui::RichText::new("(Empty)")
-                            .color(egui::Color32::from_rgb(130, 130, 130))
-                            .size(15.0),
-                    );
-                });
-            }
-        });
-
-    // ── Currency row ──────────────────────────────────────────────────────
-    if container_state.gold > 0 || container_state.gems > 0 {
-        let currency_area = egui::Rect::from_min_size(
-            panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-            egui::vec2(size.x, CONTAINER_ROW_H),
-        );
-        let mut currency_child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(currency_area)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        currency_child.push_id("container_currency_row", |ui| {
-            if container_state.gold > 0 {
-                ui.label(
-                    egui::RichText::new(format!("💰 Gold: {}", container_state.gold))
-                        .color(egui::Color32::from_rgb(220, 180, 60)),
-                );
-                if ui
-                    .button(egui::RichText::new("Take Gold").color(TAKE_COLOR).small())
-                    .on_hover_text("Add gold to party's shared gold pool")
-                    .clicked()
-                {
-                    result = ContainerPanelResult::TakeCurrency {
-                        gold: container_state.gold,
-                        gems: 0,
-                    };
+                // ── Currency row (non-overlapping standard layout) ───────
+                if container_state.gold > 0 || container_state.gems > 0 {
+                    ui.add_space(4.0);
+                    ui.push_id("container_currency_row", |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            if container_state.gold > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!("Gold: {}", container_state.gold))
+                                        .color(egui::Color32::from_rgb(220, 180, 60)),
+                                );
+                                if ui
+                                    .small_button(
+                                        egui::RichText::new("Take Gold").color(TAKE_COLOR).small(),
+                                    )
+                                    .on_hover_text("Add gold to party's shared gold pool")
+                                    .clicked()
+                                {
+                                    result = ContainerPanelResult::TakeCurrency {
+                                        gold: container_state.gold,
+                                        gems: 0,
+                                    };
+                                }
+                                ui.add_space(8.0);
+                            }
+                            if container_state.gems > 0 {
+                                ui.label(
+                                    egui::RichText::new(format!("Gems: {}", container_state.gems))
+                                        .color(egui::Color32::from_rgb(160, 100, 220)),
+                                );
+                                if ui
+                                    .small_button(
+                                        egui::RichText::new("Take Gems").color(TAKE_COLOR).small(),
+                                    )
+                                    .on_hover_text("Add gems to party's shared gem pool")
+                                    .clicked()
+                                {
+                                    result = ContainerPanelResult::TakeCurrency {
+                                        gold: 0,
+                                        gems: container_state.gems,
+                                    };
+                                }
+                            }
+                        });
+                    });
                 }
-                ui.add_space(8.0);
-            }
-            if container_state.gems > 0 {
-                ui.label(
-                    egui::RichText::new(format!("💎 Gems: {}", container_state.gems))
-                        .color(egui::Color32::from_rgb(160, 100, 220)),
-                );
-                if ui
-                    .button(egui::RichText::new("Take Gems").color(TAKE_COLOR).small())
-                    .on_hover_text("Add gems to party's shared gem pool")
-                    .clicked()
-                {
-                    result = ContainerPanelResult::TakeCurrency {
-                        gold: 0,
-                        gems: container_state.gems,
-                    };
-                }
-            }
-        });
-    }
 
-    // ── Action strip: Take / Take All buttons ─────────────────────────────
-    // When the container is empty, render greyed-out (disabled) Take and
-    // Take All buttons so the player can see the actions are unavailable.
-    if item_count == 0 {
-        let empty_action_rect = egui::Rect::from_min_size(
-            panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-            egui::vec2(size.x, PANEL_ACTION_H),
-        );
-        ui.painter_at(empty_action_rect)
-            .rect_filled(empty_action_rect, 0.0, HEADER_BG_COLOR);
+                ui.add_space(4.0);
 
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(empty_action_rect)
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        child.add_space(6.0);
-        child.push_id("container_empty_actions", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                let disabled_take = egui::Button::new(
-                    egui::RichText::new("Take")
-                        .color(egui::Color32::from_rgb(80, 80, 80))
-                        .small(),
-                );
-                let disabled_take_all = egui::Button::new(
-                    egui::RichText::new("Take All")
-                        .color(egui::Color32::from_rgb(80, 80, 80))
-                        .small(),
-                );
-                ui.add_enabled(false, disabled_take)
-                    .on_disabled_hover_text("Container is empty");
-                ui.add_space(8.0);
-                ui.add_enabled(false, disabled_take_all)
-                    .on_disabled_hover_text("Container is empty");
+                // ── Scrollable container items with inline Take button ───
+                egui::ScrollArea::vertical()
+                    .id_salt("container_items_scroll")
+                    .auto_shrink([true, false])
+                    .show(ui, |ui| {
+                        if items.is_empty() {
+                            ui.label(
+                                egui::RichText::new("(Empty)")
+                                    .color(egui::Color32::from_gray(130))
+                                    .small(),
+                            );
+                            return;
+                        }
+
+                        for (i, slot) in items.iter().enumerate() {
+                            ui.push_id(format!("cont_row_{}", i), |ui| {
+                                let is_selected = selected_slot == Some(i);
+                                let highlight = if is_selected {
+                                    if focused_action_index.is_some() {
+                                        RowHighlight::KeyboardFocused
+                                    } else {
+                                        RowHighlight::Selected
+                                    }
+                                } else {
+                                    RowHighlight::None
+                                };
+
+                                let item_def = game_content
+                                    .and_then(|gc| gc.db().items.get_item(slot.item_id));
+                                let item_name = item_def
+                                    .map(|it| it.name.clone())
+                                    .unwrap_or_else(|| format!("Item #{}", slot.item_id));
+                                let type_tag = item_def
+                                    .map(|it| item_type_tag(&it.item_type))
+                                    .unwrap_or("");
+                                let charge_info = if slot.charges > 0 {
+                                    format!(" ({})", slot.charges)
+                                } else {
+                                    String::new()
+                                };
+                                let take_focused = is_selected && focused_action_index == Some(0);
+
+                                let mut took_here = false;
+                                let row_resp = selectable_row(ui, highlight, false, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{item_name}{charge_info}"
+                                            ))
+                                            .color(CONTAINER_ITEM_COLOR),
+                                        );
+                                        if !type_tag.is_empty() {
+                                            ui.label(egui::RichText::new(type_tag).small().weak());
+                                        }
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                let take_label = egui::RichText::new("Take")
+                                                    .color(if take_focused {
+                                                        ACTION_FOCUSED_COLOR
+                                                    } else {
+                                                        TAKE_COLOR
+                                                    })
+                                                    .small();
+                                                if gated_button(ui, take_label, take_gate) {
+                                                    result = ContainerPanelResult::Take {
+                                                        slot_index: i,
+                                                    };
+                                                    took_here = true;
+                                                }
+                                            },
+                                        );
+                                    });
+                                });
+
+                                if !took_here && row_resp.clicked() {
+                                    result = ContainerPanelResult::SelectSlot(i, true);
+                                }
+                            });
+                            ui.add_space(2.0);
+                        }
+                    });
             });
-        });
-    } else if has_action {
-        if let Some(slot_idx) = selected_slot {
-            let item_name = game_content
-                .and_then(|gc| gc.db().items.get_item(items[slot_idx].item_id))
-                .map(|it| it.name.clone())
-                .unwrap_or_else(|| format!("Item #{}", items[slot_idx].item_id));
-
-            let char_inv_full = global_state
-                .0
-                .party
-                .members
-                .get(container_state.active_character_index)
-                .map(|ch| ch.inventory.is_full())
-                .unwrap_or(true);
-
-            let action_rect = egui::Rect::from_min_size(
-                panel_rect.min + egui::vec2(0.0, PANEL_HEADER_H + body_h),
-                egui::vec2(size.x, action_reserve),
-            );
-            // Use painter_at to get an independent painter (no borrow conflict
-            // with the following ui.new_child() call).
-            ui.painter_at(action_rect)
-                .rect_filled(action_rect, 0.0, HEADER_BG_COLOR);
-
-            let mut child = ui.new_child(
-                egui::UiBuilder::new()
-                    .max_rect(action_rect)
-                    .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            );
-            child.add_space(6.0);
-
-            child.push_id("container_actions", |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    // ── Take button ───────────────────────────────────────
-                    let take_focused = focused_action_index == Some(0);
-                    let take_label = egui::RichText::new("Take")
-                        .color(if take_focused {
-                            ACTION_FOCUSED_COLOR
-                        } else {
-                            TAKE_COLOR
-                        })
-                        .small();
-                    let mut take_btn = egui::Button::new(take_label);
-                    if take_focused {
-                        take_btn =
-                            take_btn.stroke(egui::Stroke::new(2.0_f32, ACTION_FOCUSED_COLOR));
-                    }
-                    let take_hover = if char_inv_full {
-                        "Character's inventory is full".to_string()
-                    } else {
-                        format!("Take {}", item_name)
-                    };
-                    if ui
-                        .add_enabled(!char_inv_full, take_btn)
-                        .on_hover_text(take_hover)
-                        .clicked()
-                    {
-                        result = ContainerPanelResult::Take {
-                            slot_index: slot_idx,
-                        };
-                    }
-
-                    ui.add_space(8.0);
-
-                    // ── Take All button ───────────────────────────────────
-                    let take_all_focused = focused_action_index == Some(1);
-                    let take_all_label = egui::RichText::new("Take All")
-                        .color(if take_all_focused {
-                            ACTION_FOCUSED_COLOR
-                        } else {
-                            TAKE_COLOR
-                        })
-                        .small();
-                    let mut take_all_btn = egui::Button::new(take_all_label);
-                    if take_all_focused {
-                        take_all_btn =
-                            take_all_btn.stroke(egui::Stroke::new(2.0_f32, ACTION_FOCUSED_COLOR));
-                    }
-                    let take_all_hover = if char_inv_full {
-                        "Character's inventory is full".to_string()
-                    } else {
-                        format!("Take all {} items", item_count)
-                    };
-                    if ui
-                        .add_enabled(!char_inv_full, take_all_btn)
-                        .on_hover_text(take_all_hover)
-                        .clicked()
-                    {
-                        result = ContainerPanelResult::TakeAll;
-                    }
-                });
-            });
-        }
-    } // end `else if has_action`
+    });
 
     result
 }
@@ -1551,10 +1460,11 @@ fn sync_container_to_map(global_state: &mut GlobalState) {
     write_container_items_back(&mut global_state.0, &id, items, gold, gems);
 }
 
-/// Reads `TakeItemAction`, `TakeAllAction`, `StashItemAction`,
-/// `SelectContainerSlotAction`, and `SelectContainerCharacterSlotAction`
-/// messages, mutates `GlobalState` (both party inventory and container item
-/// list), and resets keyboard navigation state after each action.
+/// Reads `SwitchContainerCharacterAction`, `TakeItemAction`, `TakeAllAction`,
+/// `TakeCurrencyAction`, `StashItemAction`, `SelectContainerSlotAction`, and
+/// `SelectContainerCharacterSlotAction` messages, mutates `GlobalState` (both
+/// party inventory and container item list), and resets keyboard navigation
+/// state after each action.
 #[allow(clippy::too_many_arguments)]
 fn container_inventory_action_system(
     mut take_reader: MessageReader<TakeItemAction>,
@@ -1563,9 +1473,28 @@ fn container_inventory_action_system(
     mut stash_reader: MessageReader<StashItemAction>,
     mut select_container_reader: MessageReader<SelectContainerSlotAction>,
     mut select_char_reader: MessageReader<SelectContainerCharacterSlotAction>,
+    mut switch_char_reader: MessageReader<SwitchContainerCharacterAction>,
     mut global_state: ResMut<GlobalState>,
     mut nav_state: ResMut<ContainerNavState>,
 ) {
+    let switch_char_events: Vec<usize> = switch_char_reader
+        .read()
+        .map(|e| e.character_index)
+        .collect();
+    for target_idx in switch_char_events {
+        let party_len = global_state.0.party.members.len();
+        if party_len > 0 {
+            if let GameMode::ContainerInventory(ref mut cs) = global_state.0.mode {
+                cs.switch_character(target_idx, party_len);
+                cs.character_selected_slot = None;
+                cs.container_selected_slot = None;
+            }
+            nav_state.selected_slot_index = None;
+            nav_state.focused_action_index = 0;
+            nav_state.phase = NavigationPhase::SlotNavigation;
+        }
+    }
+
     let take_events: Vec<(usize, usize)> = take_reader
         .read()
         .map(|e| (e.container_slot_index, e.character_index))
@@ -1919,6 +1848,7 @@ mod tests {
     #[test]
     fn test_container_inventory_plugin_builds() {
         let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
         app.add_plugins(ContainerInventoryPlugin);
         // Registers resources and messages without panic
     }
@@ -2878,5 +2808,87 @@ mod tests {
         let nav = app.world().resource::<ContainerNavState>();
         assert_eq!(nav.phase, NavigationPhase::SlotNavigation);
         assert_eq!(nav.selected_slot_index, None);
+    }
+
+    #[test]
+    fn test_switch_container_character_action_clamps_and_resets_selection() {
+        use crate::domain::character::{Alignment, Character, Sex};
+        let mut app = App::new();
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.add_plugins(ContainerInventoryPlugin);
+
+        let mut gs = GameState::new();
+        let c1 = Character::new(
+            "Aldric".to_string(),
+            "human".to_string(),
+            "knight".to_string(),
+            Sex::Male,
+            Alignment::Good,
+        );
+        let c2 = Character::new(
+            "Lyra".to_string(),
+            "elf".to_string(),
+            "sorcerer".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        gs.party.add_member(c1).unwrap();
+        gs.party.add_member(c2).unwrap();
+        let mut cs = ContainerInventoryState::new(
+            "chest_1".to_string(),
+            "Chest".to_string(),
+            vec![],
+            0,
+            GameMode::Exploration,
+        );
+        cs.character_selected_slot = Some(1);
+        gs.mode = GameMode::ContainerInventory(cs);
+        app.insert_resource(GlobalState(gs));
+        app.world_mut().resource_mut::<ContainerNavState>().phase =
+            NavigationPhase::ActionNavigation;
+
+        for (target_idx, expected_char) in [(42, 1), (0, 0), (1, 1)] {
+            if let GameMode::ContainerInventory(ref mut st) =
+                app.world_mut().resource_mut::<GlobalState>().0.mode
+            {
+                st.active_character_index = 0;
+                st.character_selected_slot = Some(1);
+            }
+            app.world_mut().resource_mut::<ContainerNavState>().phase =
+                NavigationPhase::ActionNavigation;
+
+            app.world_mut()
+                .write_message(SwitchContainerCharacterAction {
+                    character_index: target_idx,
+                });
+            app.update();
+            let GameMode::ContainerInventory(ref st) = app.world().resource::<GlobalState>().0.mode
+            else {
+                panic!("expected ContainerInventory mode");
+            };
+            assert_eq!(st.active_character_index, expected_char);
+            assert_eq!(st.character_selected_slot, None);
+            assert_eq!(
+                app.world().resource::<ContainerNavState>().phase,
+                NavigationPhase::SlotNavigation
+            );
+        }
+    }
+
+    #[test]
+    fn test_container_take_gates_return_expected() {
+        assert_eq!(container_take_gate(false), Ok(()));
+        assert_eq!(container_take_gate(true), Err("Backpack is full"));
+        assert_eq!(
+            container_take_all_gate(0, false, false),
+            Err("Container is empty")
+        );
+        assert_eq!(container_take_all_gate(0, true, true), Ok(()));
+        assert_eq!(
+            container_take_all_gate(2, false, true),
+            Err("Backpack is full")
+        );
+        assert_eq!(container_take_all_gate(2, true, true), Ok(()));
+        assert_eq!(container_take_all_gate(2, false, false), Ok(()));
     }
 }

@@ -4,9 +4,11 @@
 //! Shared UI helper functions and constants for Bevy UI text styling and image
 //! creation.
 //!
-//! These helpers reduce boilerplate across combat, HUD, menu, rest, and game
-//! log systems where identical [`TextFont`] / [`TextColor`] patterns are
-//! repeated many times.
+//! These helpers reduce boilerplate across combat, HUD, menu, and game log
+//! systems where identical [`TextFont`] / [`TextColor`] patterns are repeated
+//! many times, and also provide shared `egui` layout and interaction
+//! primitives (`gated_button`, `selectable_row`, `title_bar_with_hints`,
+//! `three_column`).
 //!
 //! # Text Style Helper
 //!
@@ -157,6 +159,30 @@ pub fn text_style_with_font(
         },
     };
     (text_font, TextColor(color))
+}
+
+/// Headless-safe Bevy run condition that returns `true` when `egui` is **not**
+/// currently requesting pointer input (or when `EguiPlugin` is absent).
+///
+/// Use this on Bevy UI click systems (such as HUD portrait clicks or the
+/// compact game-log filter buttons) so clicks on full-screen `egui` overlays
+/// never bleed through to Bevy UI widgets underneath, while remaining safe in
+/// `MinimalPlugins` tests that do not add `EguiPlugin`.
+///
+/// # Examples
+///
+/// ```
+/// use bevy::prelude::*;
+/// use antares::game::systems::ui_helpers::egui_not_using_pointer;
+///
+/// fn my_hud_click_system() {}
+///
+/// let mut app = App::new();
+/// app.add_systems(Update, my_hud_click_system.run_if(egui_not_using_pointer));
+/// app.update();
+/// ```
+pub fn egui_not_using_pointer(egui_wants: Option<Res<bevy_egui::input::EguiWantsInput>>) -> bool {
+    !egui_wants.is_some_and(|w| w.wants_any_pointer_input())
 }
 
 /// Builds the full-viewport root [`egui::Ui`] for the current frame.
@@ -587,6 +613,184 @@ pub fn format_gold(gold: u32) -> String {
     result.chars().rev().collect()
 }
 
+/// Visual highlight state for an interactive row in an `egui` list or panel.
+///
+/// Unites keyboard focus and mouse selection into one consistent colour scheme
+/// across inventory, merchant, container, town-service, and spellbook screens.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::ui_helpers::RowHighlight;
+///
+/// assert_ne!(RowHighlight::KeyboardFocused, RowHighlight::None);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowHighlight {
+    /// Default idle row.
+    None,
+    /// Active mouse or list selection (warm amber / yellow accent).
+    Selected,
+    /// Active keyboard focus (green accent).
+    KeyboardFocused,
+}
+
+/// Renders an `egui::Button` gated on a precondition `gate`.
+///
+/// When `gate` is `Ok(())`, draws an enabled button and returns `true` if
+/// clicked this frame. When `gate` is `Err(reason)`, draws a disabled button
+/// carrying `reason` as its disabled hover tooltip and always returns `false`.
+///
+/// # Arguments
+///
+/// * `ui` - The parent [`egui::Ui`].
+/// * `label` - Button text.
+/// * `gate` - `Ok(())` when the action is allowed, or `Err(reason)` explaining
+///   why it is currently disabled.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use bevy_egui::egui;
+/// # use antares::game::systems::ui_helpers::gated_button;
+/// # fn example(ui: &mut egui::Ui, can_afford: bool) {
+/// let gate = if can_afford { Ok(()) } else { Err("Not enough gold") };
+/// if gated_button(ui, "Buy", gate) {
+///     // execute purchase
+/// }
+/// # }
+/// ```
+pub fn gated_button(
+    ui: &mut egui::Ui,
+    label: impl Into<egui::WidgetText>,
+    gate: Result<(), &str>,
+) -> bool {
+    gated_button_selected(ui, label, false, gate)
+}
+
+/// Renders an `egui::Button` gated on a precondition `gate` with an optional
+/// keyboard-focus `.selected(selected)` highlight.
+///
+/// When `gate` is `Ok(())`, draws an enabled button (highlighted when
+/// `selected` is `true`) and returns `true` if clicked this frame. When `gate`
+/// is `Err(reason)`, draws a disabled button carrying `reason` as its disabled
+/// hover tooltip and returns `false`.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use bevy_egui::egui;
+/// # use antares::game::systems::ui_helpers::gated_button_selected;
+/// # fn example(ui: &mut egui::Ui, focused: bool) {
+/// if gated_button_selected(ui, "Pick Lock", focused, Ok(())) {
+///     // execute action
+/// }
+/// # }
+/// ```
+pub fn gated_button_selected(
+    ui: &mut egui::Ui,
+    label: impl Into<egui::WidgetText>,
+    selected: bool,
+    gate: Result<(), &str>,
+) -> bool {
+    match gate {
+        Ok(()) => ui
+            .add(egui::Button::new(label).selected(selected))
+            .clicked(),
+        Err(reason) => {
+            ui.add_enabled(false, egui::Button::new(label).selected(selected))
+                .on_disabled_hover_text(reason);
+            false
+        }
+    }
+}
+
+/// Renders a full-width clickable row with unified keyboard/mouse highlight
+/// styling, hover outline feedback, and optional scroll-into-view tracking.
+///
+/// Callers should wrap loop iterations in `ui.push_id(...)` and check
+/// `response.clicked()` only when an inner inline button did not already
+/// consume the click.
+///
+/// # Arguments
+///
+/// * `ui` - The parent [`egui::Ui`].
+/// * `highlight` - Current [`RowHighlight`] state for the row.
+/// * `scroll_into_view` - When `true`, scrolls the enclosing `ScrollArea` to
+///   keep this row visible.
+/// * `add_contents` - Closure populating the row contents.
+///
+/// # Examples
+///
+/// ```no_run
+/// # use bevy_egui::egui;
+/// # use antares::game::systems::ui_helpers::{selectable_row, RowHighlight};
+/// # fn example(ui: &mut egui::Ui) {
+/// let resp = selectable_row(ui, RowHighlight::Selected, false, |ui| {
+///     ui.label("Longsword");
+/// });
+/// if resp.clicked() {
+///     // select row
+/// }
+/// # }
+/// ```
+pub fn selectable_row(
+    ui: &mut egui::Ui,
+    highlight: RowHighlight,
+    scroll_into_view: bool,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let (fill, stroke) = match highlight {
+        RowHighlight::KeyboardFocused => (
+            egui::Color32::from_rgba_premultiplied(0, 80, 40, 120),
+            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(80, 220, 120)),
+        ),
+        RowHighlight::Selected => (
+            egui::Color32::from_rgba_premultiplied(100, 85, 0, 90),
+            egui::Stroke::new(1.5_f32, egui::Color32::YELLOW),
+        ),
+        RowHighlight::None => (
+            egui::Color32::from_rgba_premultiplied(26, 26, 30, 180),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_gray(52)),
+        ),
+    };
+
+    // IMPORTANT: Register the row's click sense BEFORE rendering child widgets
+    // via `scope_builder`, and disable `selectable_labels` inside the row so:
+    // 1) Inner buttons sit on top of the row and always receive clicks.
+    // 2) Labels do not steal row-body clicks when the user clicks item/member text.
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            egui::Frame::new()
+                .fill(fill)
+                .stroke(stroke)
+                .corner_radius(3.0)
+                .inner_margin(egui::Margin::symmetric(6, 4))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    add_contents(ui);
+                });
+        })
+        .response
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    if response.hovered() && highlight == RowHighlight::None {
+        ui.painter().rect_stroke(
+            response.rect,
+            3.0,
+            egui::Stroke::new(1.0_f32, egui::Color32::from_gray(140)),
+            egui::StrokeKind::Inside,
+        );
+    }
+
+    if scroll_into_view {
+        response.scroll_to_me(Some(egui::Align::Center));
+    }
+
+    response
+}
+
 /// Lays out three side-by-side columns following AGENTS.md Rule 6.
 ///
 /// This is the canonical multi-column scaffold: it reads
@@ -991,5 +1195,202 @@ mod tests {
         let data = img.data.as_ref().expect("image data should be present");
         assert_eq!(data.len(), 4);
         assert_eq!(data.as_slice(), &[0u8, 0, 0, 0]);
+    }
+
+    #[test]
+    fn test_egui_not_using_pointer_absent_or_idle_returns_true() {
+        let mut app = App::new();
+        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ran_clone = ran.clone();
+        app.add_systems(
+            Update,
+            (move || {
+                ran_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+            })
+            .run_if(egui_not_using_pointer),
+        );
+        // Without EguiWantsInput resource -> condition passes.
+        app.update();
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+
+        // With default (idle) EguiWantsInput -> condition still passes.
+        ran.store(false, std::sync::atomic::Ordering::SeqCst);
+        app.init_resource::<bevy_egui::input::EguiWantsInput>();
+        app.update();
+        assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn test_egui_not_using_pointer_blocks_when_pointer_over_egui_area() {
+        let mut app = App::new();
+        app.init_resource::<bevy_egui::input::EguiWantsInput>();
+
+        // Drive an egui context with a pointer over a full-screen CentralPanel
+        // so `is_pointer_over_egui()` becomes true, then sync `EguiWantsInput`.
+        let mut egui_ctx = bevy_egui::EguiContext::default();
+        let raw_input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0))],
+            ..Default::default()
+        };
+        let _ = egui_ctx.get_mut().run_ui(raw_input.clone(), |ctx| {
+            egui::Window::new("Blocking overlay")
+                .fixed_pos([0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.allocate_space(egui::vec2(300.0, 200.0));
+                });
+        });
+        let _ = egui_ctx.get_mut().run_ui(raw_input, |ctx| {
+            egui::Window::new("Blocking overlay")
+                .fixed_pos([0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.allocate_space(egui::vec2(300.0, 200.0));
+                });
+        });
+        assert!(
+            egui_ctx.get_mut().is_pointer_over_egui(),
+            "sanity check: pointer at (100, 100) must be over the egui window"
+        );
+        app.world_mut()
+            .spawn((egui_ctx, bevy_egui::PrimaryEguiContext));
+
+        let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ran_clone = ran.clone();
+        app.add_systems(
+            Update,
+            (
+                bevy_egui::input::write_egui_wants_input_system,
+                (move || {
+                    ran_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+                })
+                .run_if(egui_not_using_pointer),
+            )
+                .chain(),
+        );
+
+        app.update();
+        assert!(
+            !ran.load(std::sync::atomic::Ordering::SeqCst),
+            "egui_not_using_pointer must return false when pointer is over an egui area"
+        );
+    }
+
+    #[test]
+    fn test_selectable_row_inner_button_and_row_body_both_clickable() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 200.0));
+        let mut btn_rect = egui::Rect::NOTHING;
+        let mut row_rect = egui::Rect::NOTHING;
+
+        // Frame 1: measure layout rects.
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root = root_ui(ctx, "test_selectable_row_click");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    let row = selectable_row(ui, RowHighlight::None, false, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Iron Sword");
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let b = ui.button("Equip");
+                                    btn_rect = b.rect;
+                                },
+                            );
+                        });
+                    });
+                    row_rect = row.rect;
+                });
+            },
+        );
+        assert!(btn_rect.width() > 0.0 && row_rect.width() > btn_rect.width());
+
+        // Helper to simulate a full press + release click at `pos`.
+        let click_at = |pos: egui::Pos2| -> (bool, bool) {
+            let mut btn_clicked = false;
+            let mut row_clicked = false;
+            for pressed in [true, false] {
+                let raw = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                    ..Default::default()
+                };
+                let _ = ctx.run_ui(raw, |ctx| {
+                    let mut root = root_ui(ctx, "test_selectable_row_click");
+                    egui::CentralPanel::default().show(&mut root, |ui| {
+                        let row = selectable_row(ui, RowHighlight::None, false, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label("Iron Sword");
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.button("Equip").clicked() {
+                                            btn_clicked = true;
+                                        }
+                                    },
+                                );
+                            });
+                        });
+                        if row.clicked() {
+                            row_clicked = true;
+                        }
+                    });
+                });
+            }
+            (btn_clicked, row_clicked)
+        };
+
+        // Clicking on the inner "Equip" button MUST trigger the button, NOT get stolen by the row.
+        let (btn_hit, row_hit) = click_at(btn_rect.center());
+        assert!(btn_hit, "inner Equip button must receive click");
+        assert!(
+            !row_hit,
+            "selectable_row must not steal clicks from its inner button"
+        );
+
+        // Clicking on the row body (left side, away from button) MUST trigger the row.
+        let body_pos = egui::pos2(row_rect.left() + 12.0, row_rect.center().y);
+        let (btn_hit2, row_hit2) = click_at(body_pos);
+        assert!(!btn_hit2, "inner button must not fire on row-body click");
+        assert!(row_hit2, "selectable_row body must receive click");
+    }
+
+    #[test]
+    fn test_gated_button_enabled_and_disabled_behavior() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 120.0));
+        let mut enabled_clicked = false;
+        let mut disabled_clicked = false;
+
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root = root_ui(ctx, "test_gated_button");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    enabled_clicked = gated_button(ui, "Buy", Ok(()));
+                    disabled_clicked = gated_button(ui, "Sell", Err("Quest item"));
+                });
+            },
+        );
+        assert!(!enabled_clicked);
+        assert!(!disabled_clicked);
     }
 }

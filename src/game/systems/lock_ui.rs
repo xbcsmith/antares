@@ -24,8 +24,9 @@ use crate::domain::world::lock::{try_bash, try_lockpick, LockState, UnlockOutcom
 use crate::domain::world::MapEvent;
 use crate::game::resources::{GlobalState, LockInteractionPending};
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
+use crate::game::systems::ui_helpers::gated_button_selected;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Plugin
@@ -44,7 +45,12 @@ impl Plugin for LockUiPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<LockActionChosen>()
             .init_resource::<LockNavState>()
-            .add_systems(Update, (lock_prompt_ui_system, lock_action_system).chain());
+            .add_systems(Update, lock_prompt_input_system)
+            .add_systems(EguiPrimaryContextPass, lock_prompt_ui_system)
+            .add_systems(
+                PostUpdate,
+                lock_action_system.after(EguiPostUpdateSet::EndPass),
+            );
     }
 }
 
@@ -95,17 +101,14 @@ pub enum LockAction {
     Bash,
 }
 
-/// Keyboard navigation state for the lock prompt UI.
-///
-/// Initialised and registered as a Bevy resource by [`LockUiPlugin`].
+/// Which interactive region currently has keyboard focus in the lock prompt.
 ///
 /// # Examples
 ///
 /// ```
-/// use antares::game::systems::lock_ui::LockNavState;
+/// use antares::game::systems::lock_ui::LockPromptFocus;
 ///
-/// let nav = LockNavState::default();
-/// assert!(nav.selected_character.is_none());
+/// assert_eq!(LockPromptFocus::default(), LockPromptFocus::CharacterList);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LockPromptFocus {
@@ -120,6 +123,18 @@ pub enum LockPromptFocus {
     CancelButton,
 }
 
+/// Keyboard navigation state for the lock prompt UI.
+///
+/// Initialised and registered as a Bevy resource by [`LockUiPlugin`].
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::lock_ui::LockNavState;
+///
+/// let nav = LockNavState::default();
+/// assert!(nav.selected_character.is_none());
+/// ```
 #[derive(Resource, Default, Debug)]
 pub struct LockNavState {
     /// Currently selected party member index (0-based), or `None` when no
@@ -153,20 +168,199 @@ pub(crate) enum EventKind {
 // Systems
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Handles keyboard input for the lock choice prompt when
+/// [`LockInteractionPending`] is set.
+///
+/// Runs in [`Update`] so `just_pressed` events fire at most once per frame
+/// even when `egui` runs multiple layout passes in [`EguiPrimaryContextPass`].
+///
+/// # Examples
+///
+/// ```no_run
+/// use bevy::prelude::*;
+/// use antares::game::systems::lock_ui::lock_prompt_input_system;
+///
+/// let mut app = App::new();
+/// app.add_systems(Update, lock_prompt_input_system);
+/// ```
+pub fn lock_prompt_input_system(
+    mut lock_pending: ResMut<LockInteractionPending>,
+    keyboard: Option<Res<ButtonInput<KeyCode>>>,
+    global_state: Res<GlobalState>,
+    mut nav_state: ResMut<LockNavState>,
+    mut action_writer: MessageWriter<LockActionChosen>,
+) {
+    if !matches!(
+        global_state.0.mode,
+        crate::application::GameMode::Exploration
+    ) {
+        return;
+    }
+
+    let lock_id = match lock_pending.lock_id.clone() {
+        Some(id) => id,
+        None => return,
+    };
+    let position = match lock_pending.position {
+        Some(pos) => pos,
+        None => return,
+    };
+    let can_lockpick = lock_pending.can_lockpick;
+
+    let Some(ref kb) = keyboard else {
+        return;
+    };
+
+    // Esc cancels the prompt.
+    if kb.just_pressed(KeyCode::Escape) {
+        *lock_pending = LockInteractionPending::default();
+        nav_state.selected_character = None;
+        nav_state.focus = LockPromptFocus::CharacterList;
+        return;
+    }
+
+    // Digit keys 1-6 select a party member.
+    let digit_keys = [
+        KeyCode::Digit1,
+        KeyCode::Digit2,
+        KeyCode::Digit3,
+        KeyCode::Digit4,
+        KeyCode::Digit5,
+        KeyCode::Digit6,
+    ];
+    let member_count = global_state.0.party.members.len();
+    for (idx, key) in digit_keys.iter().enumerate() {
+        if kb.just_pressed(*key) && idx < member_count {
+            nav_state.selected_character = Some(idx);
+            nav_state.focus = LockPromptFocus::CharacterList;
+        }
+    }
+
+    // Tab cycles focus between character list and action buttons.
+    if kb.just_pressed(KeyCode::Tab) {
+        nav_state.focus = match nav_state.focus {
+            LockPromptFocus::CharacterList => LockPromptFocus::PickLockButton,
+            LockPromptFocus::PickLockButton => LockPromptFocus::BashButton,
+            LockPromptFocus::BashButton => LockPromptFocus::CancelButton,
+            LockPromptFocus::CancelButton => LockPromptFocus::CharacterList,
+        };
+    }
+
+    // Arrow keys cycle through party members when the character list has focus.
+    if nav_state.focus == LockPromptFocus::CharacterList {
+        if kb.just_pressed(KeyCode::ArrowUp) && member_count > 0 {
+            nav_state.selected_character = Some(match nav_state.selected_character {
+                Some(idx) if idx > 0 => idx - 1,
+                Some(_) | None => member_count - 1,
+            });
+        }
+        if kb.just_pressed(KeyCode::ArrowDown) && member_count > 0 {
+            nav_state.selected_character = Some(match nav_state.selected_character {
+                Some(idx) if idx + 1 < member_count => idx + 1,
+                Some(_) | None => 0,
+            });
+        }
+    }
+
+    let mut chosen_action: Option<(LockAction, usize)> = None;
+    let mut do_cancel = false;
+
+    if kb.just_pressed(KeyCode::Enter) || kb.just_pressed(KeyCode::Space) {
+        match nav_state.focus {
+            LockPromptFocus::PickLockButton => {
+                if can_lockpick {
+                    if let Some(party_index) = nav_state.selected_character {
+                        chosen_action = Some((LockAction::Lockpick, party_index));
+                    }
+                }
+            }
+            LockPromptFocus::BashButton => {
+                if let Some(party_index) = nav_state.selected_character {
+                    chosen_action = Some((LockAction::Bash, party_index));
+                }
+            }
+            LockPromptFocus::CancelButton => {
+                do_cancel = true;
+            }
+            LockPromptFocus::CharacterList => {}
+        }
+    }
+
+    if do_cancel {
+        *lock_pending = LockInteractionPending::default();
+        nav_state.selected_character = None;
+        nav_state.focus = LockPromptFocus::CharacterList;
+        return;
+    }
+
+    if let Some((action, party_index)) = chosen_action {
+        action_writer.write(LockActionChosen {
+            lock_id,
+            position,
+            action,
+            party_index,
+        });
+        *lock_pending = LockInteractionPending::default();
+        nav_state.selected_character = None;
+        nav_state.focus = LockPromptFocus::CharacterList;
+    }
+}
+
+/// Evaluates whether the Pick Lock button should be enabled.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::lock_ui::lock_pick_gate;
+///
+/// assert_eq!(lock_pick_gate(false, true), Err("No Robber in party"));
+/// assert_eq!(lock_pick_gate(true, false), Err("Select a character first"));
+/// assert_eq!(lock_pick_gate(true, true), Ok(()));
+/// ```
+pub fn lock_pick_gate(
+    can_lockpick: bool,
+    has_selected_character: bool,
+) -> Result<(), &'static str> {
+    if !can_lockpick {
+        Err("No Robber in party")
+    } else if !has_selected_character {
+        Err("Select a character first")
+    } else {
+        Ok(())
+    }
+}
+
+/// Evaluates whether the Bash button should be enabled.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::lock_ui::lock_bash_gate;
+///
+/// assert_eq!(lock_bash_gate(false), Err("Select a character first"));
+/// assert_eq!(lock_bash_gate(true), Ok(()));
+/// ```
+pub fn lock_bash_gate(has_selected_character: bool) -> Result<(), &'static str> {
+    if !has_selected_character {
+        Err("Select a character first")
+    } else {
+        Ok(())
+    }
+}
+
 /// Renders the lock choice prompt when [`LockInteractionPending`] is set.
 ///
 /// Shows a centred `egui::Window` with:
-/// - Character selection (keys `1`–`6` or mouse click).
-/// - **Pick Lock** button — disabled when `can_lockpick` is `false`.
-/// - **Bash** button — always available.
-/// - **Cancel** / `Esc` — clears the pending state with no side effect.
+/// - Character selection (mouse click; keys `1`-`6` handled by [`lock_prompt_input_system`]).
+/// - **Pick Lock** button — disabled when `can_lockpick` is `false` or no character is selected.
+/// - **Bash** button — disabled until a character is selected.
+/// - **Cancel** — clears the pending state with no side effect.
 ///
 /// When the player confirms an action with a character selected, emits
 /// [`LockActionChosen`] and clears [`LockInteractionPending`].
 fn lock_prompt_ui_system(
     mut contexts: EguiContexts,
     mut lock_pending: ResMut<LockInteractionPending>,
-    keyboard: Option<Res<ButtonInput<KeyCode>>>,
     global_state: Res<GlobalState>,
     mut nav_state: ResMut<LockNavState>,
     mut action_writer: MessageWriter<LockActionChosen>,
@@ -195,81 +389,6 @@ fn lock_prompt_ui_system(
 
     let mut chosen_action: Option<(LockAction, usize)> = None;
     let mut do_cancel = false;
-
-    // Handle keyboard shortcuts before rendering.
-    if let Some(ref kb) = keyboard {
-        // Esc cancels the prompt.
-        if kb.just_pressed(KeyCode::Escape) {
-            *lock_pending = LockInteractionPending::default();
-            nav_state.selected_character = None;
-            nav_state.focus = LockPromptFocus::CharacterList;
-            return;
-        }
-
-        // Digit keys 1–6 select a party member.
-        let digit_keys = [
-            KeyCode::Digit1,
-            KeyCode::Digit2,
-            KeyCode::Digit3,
-            KeyCode::Digit4,
-            KeyCode::Digit5,
-            KeyCode::Digit6,
-        ];
-        let member_count = global_state.0.party.members.len();
-        for (idx, key) in digit_keys.iter().enumerate() {
-            if kb.just_pressed(*key) && idx < member_count {
-                nav_state.selected_character = Some(idx);
-                nav_state.focus = LockPromptFocus::CharacterList;
-            }
-        }
-
-        // Tab cycles focus between character list and action buttons.
-        if kb.just_pressed(KeyCode::Tab) {
-            nav_state.focus = match nav_state.focus {
-                LockPromptFocus::CharacterList => LockPromptFocus::PickLockButton,
-                LockPromptFocus::PickLockButton => LockPromptFocus::BashButton,
-                LockPromptFocus::BashButton => LockPromptFocus::CancelButton,
-                LockPromptFocus::CancelButton => LockPromptFocus::CharacterList,
-            };
-        }
-
-        // Arrow keys cycle through party members when the character list has focus.
-        if nav_state.focus == LockPromptFocus::CharacterList {
-            if kb.just_pressed(KeyCode::ArrowUp) && member_count > 0 {
-                nav_state.selected_character = Some(match nav_state.selected_character {
-                    Some(idx) if idx > 0 => idx - 1,
-                    Some(_) | None => member_count - 1,
-                });
-            }
-            if kb.just_pressed(KeyCode::ArrowDown) && member_count > 0 {
-                nav_state.selected_character = Some(match nav_state.selected_character {
-                    Some(idx) if idx + 1 < member_count => idx + 1,
-                    Some(_) | None => 0,
-                });
-            }
-        }
-
-        if kb.just_pressed(KeyCode::Enter) || kb.just_pressed(KeyCode::Space) {
-            match nav_state.focus {
-                LockPromptFocus::PickLockButton => {
-                    if can_lockpick {
-                        if let Some(party_index) = nav_state.selected_character {
-                            chosen_action = Some((LockAction::Lockpick, party_index));
-                        }
-                    }
-                }
-                LockPromptFocus::BashButton => {
-                    if let Some(party_index) = nav_state.selected_character {
-                        chosen_action = Some((LockAction::Bash, party_index));
-                    }
-                }
-                LockPromptFocus::CancelButton => {
-                    do_cancel = true;
-                }
-                LockPromptFocus::CharacterList => {}
-            }
-        }
-    }
 
     let ctx = match contexts.ctx_mut() {
         Ok(ctx) => ctx,
@@ -307,25 +426,28 @@ fn lock_prompt_ui_system(
             ui.separator();
 
             ui.horizontal(|ui| {
-                // Pick Lock — disabled when no party member has the ability.
-                let pick_lock_response = ui.add_enabled(
-                    can_lockpick,
-                    egui::Button::new("Pick Lock  (Robber only)")
-                        .selected(nav_state.focus == LockPromptFocus::PickLockButton),
-                );
-                if pick_lock_response.clicked() {
+                let has_char = nav_state.selected_character.is_some();
+
+                // Pick Lock — disabled when no Robber in party or no character selected.
+                if gated_button_selected(
+                    ui,
+                    "Pick Lock  (Robber only)",
+                    nav_state.focus == LockPromptFocus::PickLockButton,
+                    lock_pick_gate(can_lockpick, has_char),
+                ) {
                     nav_state.focus = LockPromptFocus::PickLockButton;
                     if let Some(party_index) = nav_state.selected_character {
                         chosen_action = Some((LockAction::Lockpick, party_index));
                     }
                 }
 
-                // Bash — available to any character.
-                let bash_response = ui.add(
-                    egui::Button::new("Bash")
-                        .selected(nav_state.focus == LockPromptFocus::BashButton),
-                );
-                if bash_response.clicked() {
+                // Bash — available to any selected character.
+                if gated_button_selected(
+                    ui,
+                    "Bash",
+                    nav_state.focus == LockPromptFocus::BashButton,
+                    lock_bash_gate(has_char),
+                ) {
                     nav_state.focus = LockPromptFocus::BashButton;
                     if let Some(party_index) = nav_state.selected_character {
                         chosen_action = Some((LockAction::Bash, party_index));
@@ -1519,5 +1641,40 @@ mod tests {
             "apply_trap_effects must return a teleport message; got: {:?}",
             msgs
         );
+    }
+
+    #[test]
+    fn test_lock_prompt_input_system_tab_advances_once_per_frame() {
+        let mut app = App::new();
+        app.add_plugins(LockUiPlugin);
+
+        let mut gs = crate::application::GameState::new();
+        gs.party.add_member(make_character("robber", 1)).unwrap();
+        app.insert_resource(GlobalState(gs));
+        app.insert_resource(LockInteractionPending {
+            lock_id: Some("gate_1".to_string()),
+            position: Some(Position::new(1, 1)),
+            can_lockpick: true,
+        });
+        let mut kb = ButtonInput::<KeyCode>::default();
+        kb.press(KeyCode::Tab);
+        app.insert_resource(kb);
+
+        app.update();
+        assert_eq!(
+            app.world().resource::<LockNavState>().focus,
+            LockPromptFocus::PickLockButton
+        );
+    }
+
+    #[test]
+    fn test_lock_pick_and_bash_gates_return_expected() {
+        assert_eq!(lock_pick_gate(false, false), Err("No Robber in party"));
+        assert_eq!(lock_pick_gate(false, true), Err("No Robber in party"));
+        assert_eq!(lock_pick_gate(true, false), Err("Select a character first"));
+        assert_eq!(lock_pick_gate(true, true), Ok(()));
+
+        assert_eq!(lock_bash_gate(false), Err("Select a character first"));
+        assert_eq!(lock_bash_gate(true), Ok(()));
     }
 }

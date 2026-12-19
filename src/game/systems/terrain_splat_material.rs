@@ -697,7 +697,7 @@ mod tests {
 
         let layer_count = mapping.layer_count() as u8;
         let ctrl_bytes = control.data.as_ref().expect("control map bytes");
-        for chunk in ctrl_bytes.chunks_exact(4) {
+        for chunk in ctrl_bytes.as_chunks::<4>().0 {
             for &layer_idx in chunk {
                 assert!(
                     layer_idx < layer_count,
@@ -707,7 +707,7 @@ mod tests {
         }
 
         let weight_bytes = weight.data.as_ref().expect("weight map bytes");
-        for chunk in weight_bytes.chunks_exact(4) {
+        for chunk in weight_bytes.as_chunks::<4>().0 {
             let sum: u16 = u16::from(chunk[0])
                 + u16::from(chunk[1])
                 + u16::from(chunk[2])

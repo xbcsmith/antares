@@ -48,15 +48,15 @@ use crate::application::spell_book_state::SpellBookState;
 use crate::application::GameMode;
 use crate::domain::items::types::{ConsumableEffect, ItemType};
 use crate::domain::magic::learning::can_learn_spell;
-use crate::domain::magic::types::SpellContext;
+use crate::domain::magic::types::{Spell, SpellContext};
 use crate::domain::types::SpellId;
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui_helpers::{
-    three_column, title_bar_with_hints, BODY_FONT_SIZE, UI_HEADER_COLOR, UI_HINT_COLOR,
-    UI_TITLE_COLOR,
+    gated_button, selectable_row, three_column, RowHighlight, BODY_FONT_SIZE, UI_HEADER_COLOR,
+    UI_HINT_COLOR, UI_TITLE_COLOR,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -82,11 +82,8 @@ pub const SPELLBOOK_CHAR_TAB_INACTIVE_COLOR: egui::Color32 = egui::Color32::from
 
 /// Bevy plugin that provides the in-game Spell Book management screen.
 ///
-/// Registers the two-system chain
-/// `(spellbook_input_system, spellbook_ui_system)` — matching the pattern
-/// used by every other egui management screen (inn, inventory, temple, lock).
-/// Input runs first; the egui renderer follows so it sees the updated state
-/// in the same frame.
+/// Registers [`spellbook_input_system`] in `Update` and [`spellbook_ui_system`]
+/// in [`EguiPrimaryContextPass`].
 ///
 /// # Examples
 ///
@@ -101,18 +98,31 @@ pub const SPELLBOOK_CHAR_TAB_INACTIVE_COLOR: egui::Color32 = egui::Color32::from
 /// ```
 pub struct SpellBookPlugin;
 
+/// Resource flag set when keyboard navigation moves the spell cursor so only
+/// keyboard movement scrolls the list into view (never mouse clicks).
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::spellbook_ui::SpellBookScrollRequest;
+///
+/// assert!(!SpellBookScrollRequest::default().0);
+/// ```
+#[derive(Resource, Default, Debug)]
+pub struct SpellBookScrollRequest(pub bool);
+
 impl Plugin for SpellBookPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (spellbook_input_system, spellbook_ui_system).chain(),
-        );
+        app.init_resource::<SpellBookScrollRequest>()
+            .add_systems(Update, spellbook_input_system)
+            .add_systems(EguiPrimaryContextPass, spellbook_ui_system);
     }
 }
 
 // ── Systems ───────────────────────────────────────────────────────────────────
 
-/// Handles keyboard input while in `SpellBook` mode.
+/// Handles keyboard input while in `SpellBook` mode (`Esc` is handled by
+/// `handle_global_mode_toggles`).
 ///
 /// - **Tab** (no shift) — advance to next party member's book.
 /// - **Shift+Tab** — return to previous party member's book.
@@ -120,11 +130,11 @@ impl Plugin for SpellBookPlugin {
 /// - **↓ / S** — move spell cursor down.
 /// - **Enter / Space** — confirm selection (updates `selected_spell_id`).
 /// - **C** — exit SpellBook and enter spell-casting flow for current character.
-/// - **Esc** — exit SpellBook and restore previous mode.
 pub fn spellbook_input_system(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
     mut global_state: ResMut<GlobalState>,
     content: Option<Res<GameContent>>,
+    mut scroll_req: Option<ResMut<SpellBookScrollRequest>>,
 ) {
     if !matches!(global_state.0.mode, GameMode::SpellBook(_)) {
         return;
@@ -158,6 +168,13 @@ pub fn spellbook_input_system(
         } else if let GameMode::SpellBook(ref mut sb) = global_state.0.mode {
             sb.next_character(party_size);
         }
+        let next_ids = collect_spell_ids_from_state(&global_state.0, content.as_deref());
+        if let GameMode::SpellBook(ref mut sb) = global_state.0.mode {
+            sb.selected_spell_id = next_ids.first().copied();
+        }
+        if let Some(ref mut req) = scroll_req {
+            req.0 = true;
+        }
         return;
     }
 
@@ -175,6 +192,9 @@ pub fn spellbook_input_system(
             sb.cursor_up(item_count);
             sb.selected_spell_id = spell_ids.get(sb.selected_row).copied();
         }
+        if let Some(ref mut req) = scroll_req {
+            req.0 = true;
+        }
         return;
     }
 
@@ -182,6 +202,9 @@ pub fn spellbook_input_system(
         if let GameMode::SpellBook(ref mut sb) = global_state.0.mode {
             sb.cursor_down(item_count);
             sb.selected_spell_id = spell_ids.get(sb.selected_row).copied();
+        }
+        if let Some(ref mut req) = scroll_req {
+            req.0 = true;
         }
         return;
     }
@@ -194,28 +217,76 @@ pub fn spellbook_input_system(
     }
 }
 
-/// Renders the Spell Book management screen using egui while in `SpellBook` mode.
+/// Evaluates whether the selected spell can be cast from the Spell Book screen.
 ///
-/// Displays a three-column [`egui::CentralPanel`] with vertical lists in each
-/// column:
+/// Returns `Ok(())` when a non-combat spell is selected and the character has
+/// enough SP and gems, or `Err(reason)` suitable for [`gated_button`] hover
+/// text.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::spellbook_ui::spellbook_cast_gate;
+///
+/// assert_eq!(
+///     spellbook_cast_gate(None, 10, 5),
+///     Err("Select a spell first")
+/// );
+/// ```
+pub fn spellbook_cast_gate(
+    selected_spell: Option<&Spell>,
+    current_sp: u16,
+    caster_gems: u32,
+) -> Result<(), &'static str> {
+    let Some(spell) = selected_spell else {
+        return Err("Select a spell first");
+    };
+    if matches!(
+        spell.context,
+        SpellContext::CombatOnly | SpellContext::OutdoorCombat
+    ) {
+        return Err("Combat-only spell");
+    }
+    if u32::from(current_sp) < u32::from(spell.sp_cost) {
+        return Err("Not enough SP");
+    }
+    if caster_gems < u32::from(spell.gem_cost) {
+        return Err("Not enough gems");
+    }
+    Ok(())
+}
+
+/// Renders the three-column Spell Book overlay in [`EguiPrimaryContextPass`].
 ///
 /// - **Left column**: character-tab list via [`render_char_tabs`].
 /// - **Center column**: scrollable spell list via [`render_spell_list`].
 /// - **Right column**: scrollable spell detail panel via [`render_detail_panel`].
 ///
-/// The system is chained after [`spellbook_input_system`] so that input-state
-/// changes are visible to the renderer in the same frame.
-///
 /// Returns early without rendering if the game is not in `SpellBook` mode or
 /// if no egui context is available.
 fn spellbook_ui_system(
     mut contexts: EguiContexts,
-    global_state: Res<GlobalState>,
+    mut global_state: ResMut<GlobalState>,
     content: Option<Res<GameContent>>,
+    mut scroll_req: Option<ResMut<SpellBookScrollRequest>>,
 ) {
-    // Only render in SpellBook mode.  Clone the state so we are not holding a
-    // borrow into global_state.0.mode while also passing &global_state to the
-    // column render helpers.
+    // Only render in SpellBook mode.
+    if !matches!(global_state.0.mode, GameMode::SpellBook(_)) {
+        return;
+    }
+
+    let spell_ids = collect_spell_ids_from_state(&global_state.0, content.as_deref());
+    // Ensure initial open / tab switch auto-populates selected_spell_id for row 0
+    // so the detail panel and Cast Spell button stay in sync with the highlight.
+    if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
+        if sb_mut.selected_spell_id.is_none() && !spell_ids.is_empty() {
+            sb_mut.selected_spell_id = spell_ids
+                .get(sb_mut.selected_row)
+                .or_else(|| spell_ids.first())
+                .copied();
+        }
+    }
+
     let sb = match &global_state.0.mode {
         GameMode::SpellBook(sb) => sb.clone(),
         _ => return,
@@ -226,34 +297,52 @@ fn spellbook_ui_system(
         Err(_) => return,
     };
 
-    let spell_ids = collect_spell_ids_from_state(&global_state.0, content.as_deref());
+    let scroll_into_view = scroll_req
+        .as_mut()
+        .map(|req| std::mem::take(&mut req.0))
+        .unwrap_or(false);
+
+    let mut clicked_char: Option<usize> = None;
+    let mut clicked_spell: Option<(usize, SpellId)> = None;
+    let mut cast_clicked = false;
+    let mut close_clicked = false;
 
     let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "spellbook_ui");
     egui::CentralPanel::default().show(&mut root, |ui| {
-        // ── Title bar — hints included right-aligned so columns get the full
-        //   remaining height with no bottom reservation needed ───────────────────
-        title_bar_with_hints(
-            ui,
-            "\u{1F4DA} Spell Book", // 📚
-            &[
-                "[ESC] Close",
-                "[\u{2191}\u{2193}] Select Spell",
-                "[Tab] Switch Char",
-                "[C] Cast Spell",
-            ],
-        );
+        // ── Title bar — hints + clickable Close button right-aligned ──────────
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Spell Book")
+                    .color(UI_TITLE_COLOR)
+                    .size(16.0)
+                    .strong(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    close_clicked = true;
+                }
+                ui.separator();
+                ui.colored_label(UI_HINT_COLOR, "[ESC] Close");
+                ui.separator();
+                ui.colored_label(UI_HINT_COLOR, "[\u{2191}\u{2193}] Select Spell");
+                ui.separator();
+                ui.colored_label(UI_HINT_COLOR, "[Tab] Switch Char");
+                ui.separator();
+                ui.colored_label(UI_HINT_COLOR, "[C] Cast Spell");
+            });
+        });
+        ui.separator();
 
         // ── Three-column body — each column owns an explicit rect ─────────────
-        three_column(
+        let (char_hit, spell_hit, cast_hit) = three_column(
             ui,
             160.0,
             220.0,
             200.0,
-            // Left column — character tabs (fixed width, no scroll needed ≤6 chars)
+            // Left column — character tabs (fixed width, no scroll needed <=6 chars)
             |ui| {
-                ui.vertical(|ui| {
-                    render_char_tabs(ui, &sb, &global_state);
-                });
+                ui.vertical(|ui| render_char_tabs(ui, &sb, &global_state))
+                    .inner
             },
             // Center column — spell list (scrollable, fills window height)
             |ui| {
@@ -268,9 +357,12 @@ fn spellbook_ui_system(
                                 &global_state,
                                 content.as_deref(),
                                 &spell_ids,
-                            );
-                        });
-                    });
+                                scroll_into_view,
+                            )
+                        })
+                        .inner
+                    })
+                    .inner
             },
             // Right column — spell detail panel (scrollable, fills window height)
             |ui| {
@@ -279,12 +371,49 @@ fn spellbook_ui_system(
                     .auto_shrink([true, false])
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
-                            render_detail_panel(ui, &sb, content.as_deref());
-                        });
-                    });
+                            render_detail_panel(ui, &sb, Some(&global_state), content.as_deref())
+                        })
+                        .inner
+                    })
+                    .inner
             },
         );
+        clicked_char = char_hit;
+        clicked_spell = spell_hit;
+        cast_clicked = cast_hit;
     });
+
+    if close_clicked {
+        global_state.0.exit_spellbook();
+        return;
+    }
+
+    if let Some(new_char_idx) = clicked_char {
+        if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
+            sb_mut.character_index = new_char_idx;
+            sb_mut.selected_row = 0;
+            sb_mut.selected_spell_id = None;
+        }
+        let next_ids = collect_spell_ids_from_state(&global_state.0, content.as_deref());
+        if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
+            sb_mut.selected_spell_id = next_ids.first().copied();
+        }
+    } else if let Some((row_idx, spell_id)) = clicked_spell {
+        if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
+            sb_mut.selected_row = row_idx;
+            sb_mut.selected_spell_id = Some(spell_id);
+        }
+    }
+
+    if cast_clicked {
+        let char_index = if let GameMode::SpellBook(ref sb_cur) = global_state.0.mode {
+            sb_cur.character_index
+        } else {
+            return;
+        };
+        global_state.0.exit_spellbook();
+        global_state.0.enter_spell_casting(char_index);
+    }
 }
 
 // ── Public helper ─────────────────────────────────────────────────────────────
@@ -345,16 +474,21 @@ pub fn collect_spell_ids_from_state(
 /// * `ui`           — mutable reference to the current egui [`egui::Ui`].
 /// * `sb`           — current [`SpellBookState`] (character index, selected row).
 /// * `global_state` — read-only access to party members and their spell data.
-fn render_char_tabs(ui: &mut egui::Ui, sb: &SpellBookState, global_state: &GlobalState) {
+fn render_char_tabs(
+    ui: &mut egui::Ui,
+    sb: &SpellBookState,
+    global_state: &GlobalState,
+) -> Option<usize> {
     // Column header
     ui.label(egui::RichText::new("Characters").color(UI_TITLE_COLOR));
 
     let members = &global_state.0.party.members;
     if members.is_empty() {
         ui.label(egui::RichText::new("No party.").color(SPELLBOOK_DISABLED_SPELL_COLOR));
-        return;
+        return None;
     }
 
+    let mut clicked = None;
     for (i, member) in members.iter().enumerate() {
         let active = i == sb.character_index;
         let text_color = if active {
@@ -370,38 +504,34 @@ fn render_char_tabs(ui: &mut egui::Ui, sb: &SpellBookState, global_state: &Globa
         let cursor = if active { "[*]" } else { "[ ]" };
         let label = format!("{cursor} {}{}", member.name, check);
 
-        ui.push_id(i, |ui| {
-            let bg = if active {
-                SPELLBOOK_SELECTED_ROW_BG
-            } else {
-                egui::Color32::TRANSPARENT
-            };
-            egui::Frame::new().fill(bg).show(ui, |ui| {
+        let highlight = if active {
+            RowHighlight::Selected
+        } else {
+            RowHighlight::None
+        };
+        ui.push_id(("spellbook_char", i), |ui| {
+            let response = selectable_row(ui, highlight, false, |ui| {
                 ui.label(egui::RichText::new(label).color(text_color));
             });
+            if response.clicked() {
+                clicked = Some(i);
+            }
         });
     }
+    clicked
 }
 
 /// Renders the spell-list rows and learnable-scrolls section using egui.
 ///
 /// Called from [`spellbook_ui_system`].
-///
-/// # Arguments
-///
-/// * `ui`           — mutable reference to the current egui [`egui::Ui`].
-/// * `sb`           — current [`SpellBookState`] (character index, selected row).
-/// * `global_state` — read-only access to the party and per-character stats.
-/// * `content`      — optional loaded content database (spells, classes, items).
-/// * `spell_ids`    — flat ordered list of [`SpellId`]s known by the current
-///   character, pre-computed by [`collect_spell_ids_from_state`].
 fn render_spell_list(
     ui: &mut egui::Ui,
     sb: &SpellBookState,
     global_state: &GlobalState,
     content: Option<&GameContent>,
     spell_ids: &[SpellId],
-) {
+    scroll_selected_into_view: bool,
+) -> Option<(usize, SpellId)> {
     // Column header
     ui.label(egui::RichText::new("Known Spells").color(UI_TITLE_COLOR));
 
@@ -409,15 +539,17 @@ fn render_spell_list(
         ui.label(
             egui::RichText::new("No character selected.").color(SPELLBOOK_DISABLED_SPELL_COLOR),
         );
-        return;
+        return None;
     };
 
     let Some(content_ref) = content else {
         ui.label(
             egui::RichText::new("Content not available.").color(SPELLBOOK_DISABLED_SPELL_COLOR),
         );
-        return;
+        return None;
     };
+
+    let mut clicked: Option<(usize, SpellId)> = None;
 
     let class_db = &content_ref.db().classes;
     let spell_db = &content_ref.db().spells;
@@ -484,15 +616,23 @@ fn render_spell_list(
                     format!("Spell {spell_id:#06x}")
                 };
 
-                ui.push_id(spell_id, |ui| {
-                    if selected {
-                        egui::Frame::new()
-                            .fill(SPELLBOOK_SELECTED_ROW_BG)
-                            .show(ui, |ui| {
-                                ui.label(egui::RichText::new(label).color(text_color));
-                            });
-                    } else {
-                        ui.label(egui::RichText::new(label).color(text_color));
+                let current_row = row_idx;
+                let highlight = if selected {
+                    RowHighlight::KeyboardFocused
+                } else {
+                    RowHighlight::None
+                };
+                ui.push_id(("spellbook_spell", spell_id), |ui| {
+                    let response = selectable_row(
+                        ui,
+                        highlight,
+                        selected && scroll_selected_into_view,
+                        |ui| {
+                            ui.label(egui::RichText::new(label).color(text_color));
+                        },
+                    );
+                    if response.clicked() {
+                        clicked = Some((current_row, spell_id));
                     }
                 });
 
@@ -544,6 +684,7 @@ fn render_spell_list(
             );
         }
     }
+    clicked
 }
 
 /// Renders the spell-detail panel using egui.
@@ -554,21 +695,41 @@ fn render_spell_list(
 ///
 /// # Arguments
 ///
-/// * `ui`      — mutable reference to the current egui [`egui::Ui`].
-/// * `sb`      — current [`SpellBookState`] (provides `selected_spell_id`).
-/// * `content` — optional loaded content database (spell definitions).
-fn render_detail_panel(ui: &mut egui::Ui, sb: &SpellBookState, content: Option<&GameContent>) {
+/// * `ui`           — mutable reference to the current egui [`egui::Ui`].
+/// * `sb`           — current [`SpellBookState`] (provides `selected_spell_id`).
+/// * `global_state` — optional game state providing the caster's SP and gems.
+/// * `content`      — optional loaded content database (spell definitions).
+fn render_detail_panel(
+    ui: &mut egui::Ui,
+    sb: &SpellBookState,
+    global_state: Option<&GlobalState>,
+    content: Option<&GameContent>,
+) -> bool {
     // Column header
     ui.label(egui::RichText::new("Detail").color(UI_TITLE_COLOR));
 
+    let current_sp = global_state
+        .and_then(|gs| gs.0.party.members.get(sb.character_index))
+        .map(|c| c.sp.current)
+        .unwrap_or(0);
+    let caster_gems = global_state
+        .and_then(|gs| gs.0.party.members.get(sb.character_index))
+        .map(|c| c.gems)
+        .unwrap_or(0);
+
     let Some(spell_id) = sb.selected_spell_id else {
         ui.label(egui::RichText::new("Select a spell to view details.").color(UI_HINT_COLOR));
-        return;
+        ui.add_space(8.0);
+        return gated_button(
+            ui,
+            "Cast Spell",
+            spellbook_cast_gate(None, current_sp, caster_gems),
+        );
     };
 
     let Some(content_ref) = content else {
         ui.label(egui::RichText::new("Content not loaded.").color(SPELLBOOK_DISABLED_SPELL_COLOR));
-        return;
+        return false;
     };
 
     let Some(spell) = content_ref.db().spells.get_spell(spell_id) else {
@@ -576,7 +737,7 @@ fn render_detail_panel(ui: &mut egui::Ui, sb: &SpellBookState, content: Option<&
             egui::RichText::new(format!("Unknown spell\n{spell_id:#06x}"))
                 .color(SPELLBOOK_DISABLED_SPELL_COLOR),
         );
-        return;
+        return false;
     };
 
     // Spell name — displayed larger
@@ -588,8 +749,8 @@ fn render_detail_panel(ui: &mut egui::Ui, sb: &SpellBookState, content: Option<&
 
     let context_label = match spell.context {
         SpellContext::Anytime => "Any".to_string(),
-        SpellContext::CombatOnly => "Combat \u{2694}".to_string(),
-        SpellContext::NonCombatOnly => "Non-Combat \u{1F30D}".to_string(),
+        SpellContext::CombatOnly => "Combat".to_string(),
+        SpellContext::NonCombatOnly => "Non-Combat".to_string(),
         SpellContext::OutdoorOnly => "Outdoor".to_string(),
         SpellContext::IndoorOnly => "Indoor".to_string(),
         SpellContext::OutdoorCombat => "Outdoor Combat".to_string(),
@@ -619,6 +780,13 @@ fn render_detail_panel(ui: &mut egui::Ui, sb: &SpellBookState, content: Option<&
     if !spell.description.is_empty() {
         ui.label(egui::RichText::new(spell.description.clone()).color(UI_HINT_COLOR));
     }
+
+    ui.add_space(8.0);
+    gated_button(
+        ui,
+        "Cast Spell",
+        spellbook_cast_gate(Some(spell), current_sp, caster_gems),
+    )
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -844,7 +1012,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                render_spell_list(ui, &sb, &global_state, None, &[]);
+                render_spell_list(ui, &sb, &global_state, None, &[], false);
             });
         });
     }
@@ -862,8 +1030,57 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run_ui(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
-                render_detail_panel(ui, &sb, None);
+                render_detail_panel(ui, &sb, None, None);
             });
         });
+    }
+
+    #[test]
+    fn test_spellbook_cast_gate_various_conditions() {
+        use crate::domain::magic::types::{SpellSchool, SpellTarget};
+
+        let heal = Spell::new(
+            0x0101,
+            "First Aid",
+            SpellSchool::Cleric,
+            1,
+            4,
+            1,
+            SpellContext::Anytime,
+            SpellTarget::SingleCharacter,
+            "Heals a party member",
+            None,
+            0,
+            false,
+        );
+        let fireball = Spell::new(
+            0x0203,
+            "Fireball",
+            SpellSchool::Sorcerer,
+            3,
+            8,
+            0,
+            SpellContext::CombatOnly,
+            SpellTarget::MonsterGroup,
+            "Burns enemies",
+            None,
+            0,
+            false,
+        );
+
+        assert_eq!(
+            spellbook_cast_gate(None, 20, 5),
+            Err("Select a spell first")
+        );
+        assert_eq!(
+            spellbook_cast_gate(Some(&fireball), 20, 5),
+            Err("Combat-only spell")
+        );
+        assert_eq!(spellbook_cast_gate(Some(&heal), 3, 5), Err("Not enough SP"));
+        assert_eq!(
+            spellbook_cast_gate(Some(&heal), 10, 0),
+            Err("Not enough gems")
+        );
+        assert_eq!(spellbook_cast_gate(Some(&heal), 4, 1), Ok(()));
     }
 }

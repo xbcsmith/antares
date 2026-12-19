@@ -480,7 +480,12 @@ mod tests {
         let bytes = img.data.as_ref().expect("procedural normal bytes");
         assert_eq!(bytes.len(), 64 * 64 * 4);
 
-        let blue_sum: u64 = bytes.chunks_exact(4).map(|px| u64::from(px[2])).sum();
+        let blue_sum: u64 = bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|px| u64::from(px[2]))
+            .sum();
         let mean_blue = blue_sum as f64 / (64.0 * 64.0);
         assert!(
             mean_blue > 200.0,

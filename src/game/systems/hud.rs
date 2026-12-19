@@ -473,7 +473,11 @@ impl Plugin for HudPlugin {
                 Update,
                 update_hud.after(super::combat::sync_party_hp_during_combat),
             )
-            .add_systems(Update, handle_portrait_click_system)
+            .add_systems(
+                Update,
+                handle_portrait_click_system
+                    .run_if(crate::game::systems::ui_helpers::egui_not_using_pointer),
+            )
             .add_systems(Update, update_automap_visibility)
             .add_systems(Update, bind_mini_map_canvas_image)
             .add_systems(Update, bind_automap_canvas_image)
@@ -1229,7 +1233,7 @@ fn update_mini_map(
     // Diagnostic: paint the whole canvas solid magenta so any surface that
     // wrongly samples this image is unambiguously identifiable.
     if std::env::var("ANTARES_DIAG_SOLID").is_ok() {
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[255, 0, 255, 255]);
         }
         return;
@@ -1320,7 +1324,12 @@ fn update_mini_map(
         global_state.0.world.party_facing,
     );
 
-    let painted_pixels = data.chunks_exact(4).filter(|px| px[3] != 0).count();
+    let painted_pixels = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] != 0)
+        .count();
     debug!(
         "update_mini_map: painted_pixels={} viewport_diameter={} pixel_scale={}",
         painted_pixels, viewport_diameter, pixel_scale
@@ -1670,7 +1679,7 @@ fn update_automap_image(
     // Diagnostic: paint the whole canvas solid cyan so any surface that
     // wrongly samples this image is unambiguously identifiable.
     if std::env::var("ANTARES_DIAG_SOLID").is_ok() {
-        for px in data.chunks_exact_mut(4) {
+        for px in data.as_chunks_mut::<4>().0 {
             px.copy_from_slice(&[0, 255, 255, 255]);
         }
         return;
@@ -1719,7 +1728,12 @@ fn update_automap_image(
         );
     }
 
-    let painted_pixels = data.chunks_exact(4).filter(|px| px[3] != 0).count();
+    let painted_pixels = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|px| px[3] != 0)
+        .count();
     debug!(
         "update_automap_image: painted_pixels={} image={}x{}",
         painted_pixels, image_width, image_height

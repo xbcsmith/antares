@@ -9,12 +9,14 @@
 //! # Overview
 //!
 //! When the player presses the rest key (`R` by default) while in
-//! [`Exploration`](crate::application::GameMode::Exploration) mode, the input
-//! handler fires an [`InitiateRestEvent`].  The [`process_rest`] system reads
-//! that event and transitions the game to
+//! [`Exploration`](crate::application::GameMode::Exploration) mode, the global
+//! toggle handler opens [`GameMode::RestMenu`](crate::application::GameMode::RestMenu).
+//! Selecting a duration via keyboard (`1`/`2`/`3`) or clicking a button in
+//! [`rest_ui_system`] fires an [`InitiateRestEvent`]. The [`process_rest`]
+//! system reads that event in `PostUpdate` and transitions the game to
 //! [`GameMode::Resting`](crate::application::GameMode::Resting).
 //!
-//! Each Bevy frame while in `Resting` mode, `process_rest`:
+//! Each time [`RestTickTimer`] fires while in `Resting` mode, `process_rest`:
 //!
 //! 1. Calls [`rest_party_hour`](crate::domain::resources::rest_party_hour) to
 //!    heal the party by one hour's worth of HP/SP and consume food.
@@ -25,9 +27,9 @@
 //! 4. Either interrupts the rest (encounter found) or continues until all
 //!    requested hours are completed.
 //!
-//! While resting, [`update_rest_ui`] shows a centered [`RestProgressRoot`]
-//! overlay that displays the current hour count and flavour text.  The overlay
-//! is hidden automatically when the game returns to `Exploration` mode.
+//! While resting, [`rest_ui_system`] renders a centered egui overlay showing
+//! the current hour count, progress bar, and flavour text.  The overlay is
+//! automatically hidden when the game returns to `Exploration` mode.
 //!
 //! When the sequence ends — by completion or encounter interruption —
 //! [`RestCompleteEvent`] is written.  The [`handle_rest_complete`] system
@@ -41,8 +43,9 @@
 //!
 //! # Design Notes
 //!
-//! - **One hour per Bevy frame** — fast-forward model.  A 12-hour rest
-//!   completes in 12 frames (~0.2 s at 60 fps).
+//! - **One hour per [`RestTickTimer`] interval** — paced at
+//!   [`REST_HOUR_REAL_SECONDS`] per in-game hour (and run once per frame in
+//!   `PostUpdate` so keyboard and mouse triggers never double-tick the timer).
 //! - **No `GameContent` required during pure rest** — `advance_time` is called
 //!   with `None` for the stock-template parameter so the rest system does not
 //!   depend on campaign content being loaded.  If content is available, pass it
@@ -66,6 +69,7 @@
 //! ```
 
 use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 use crate::application::{GameMode, GameState};
 use crate::domain::resources::{
@@ -73,6 +77,8 @@ use crate::domain::resources::{
 };
 use crate::domain::world::random_encounter;
 use crate::game::resources::GlobalState;
+use crate::game::systems::input::GlobalInputSet;
+use crate::game::systems::ui_helpers::{gated_button, title_bar_with_hints, UI_HINT_COLOR};
 
 // ---------------------------------------------------------------------------
 // Events
@@ -187,86 +193,34 @@ pub struct RestCompleteEvent {
 }
 
 // ---------------------------------------------------------------------------
-// Plugin
+// Gate helpers
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// Marker components
-// ---------------------------------------------------------------------------
-
-/// Marker component for the rest-progress overlay root node.
-///
-/// Spawned at startup by [`setup_rest_ui`] as an absolutely-positioned,
-/// full-screen flex container that is hidden (`Display::None`) by default.
-/// [`update_rest_ui`] toggles it to `Display::Flex` while the game is in
-/// [`GameMode::Resting`](crate::application::GameMode::Resting).
+/// Evaluates whether the party has enough food rations to initiate a rest.
 ///
 /// # Examples
 ///
 /// ```
-/// use antares::game::systems::rest::RestProgressRoot;
-/// use bevy::prelude::*;
+/// use antares::game::systems::rest::rest_food_gate;
 ///
-/// // The component is a simple marker — no fields.
-/// let _marker: RestProgressRoot = RestProgressRoot;
+/// assert!(rest_food_gate(4, 4).is_ok());
+/// assert_eq!(rest_food_gate(2, 4), Err("Not enough food rations"));
 /// ```
-#[derive(Component)]
-pub struct RestProgressRoot;
-
-/// Marker component for the rest-duration selection menu root node.
-///
-/// Spawned at startup by [`setup_rest_ui`] and shown (`Display::Flex`) while
-/// the game is in [`GameMode::RestMenu`](crate::application::GameMode::RestMenu).
-/// Hidden at all other times.  The player selects 4 / 8 / 12 hours using
-/// keys `1` / `2` / `3`, or presses Escape to cancel back to Exploration.
-///
-/// # Examples
-///
-/// ```
-/// use antares::game::systems::rest::RestMenuRoot;
-///
-/// let _marker: RestMenuRoot = RestMenuRoot;
-/// ```
-#[derive(Component)]
-pub struct RestMenuRoot;
-
-/// Marker component for the "Hour X / Y" progress label inside the overlay.
-///
-/// Updated every frame by [`update_rest_ui`] to reflect the current rest
-/// progress stored in [`RestState`](crate::application::RestState).
-///
-/// # Examples
-///
-/// ```
-/// use antares::game::systems::rest::RestProgressLabel;
-///
-/// let _marker: RestProgressLabel = RestProgressLabel;
-/// ```
-#[derive(Component)]
-pub struct RestProgressLabel;
-
-/// Marker component for the hint / flavour text label inside the overlay.
-///
-/// Updated every frame by [`update_rest_ui`] with cycling flavour messages
-/// derived from the number of completed rest hours.
-///
-/// # Examples
-///
-/// ```
-/// use antares::game::systems::rest::RestHintLabel;
-///
-/// let _marker: RestHintLabel = RestHintLabel;
-/// ```
-#[derive(Component)]
-pub struct RestHintLabel;
+pub fn rest_food_gate(food_available: u32, food_needed: u32) -> Result<(), &'static str> {
+    if food_available >= food_needed {
+        Ok(())
+    } else {
+        Err("Not enough food rations")
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Flavour messages cycled in the overlay
 // ---------------------------------------------------------------------------
 
-/// Rest atmosphere messages displayed in the hint label.
+/// Rest atmosphere messages displayed in the resting overlay.
 ///
-/// The label cycles through these strings based on `hours_completed % len`.
+/// The overlay cycles through these strings based on `hours_completed % len`.
 pub const REST_FLAVOUR_MESSAGES: &[&str] = &[
     "The party settles in for the night.",
     "Distant sounds echo in the dark.",
@@ -312,16 +266,16 @@ impl Plugin for RestPlugin {
                 REST_HOUR_REAL_SECONDS,
                 TimerMode::Repeating,
             )))
-            .add_systems(Startup, setup_rest_ui)
             .add_systems(
                 Update,
-                (
-                    handle_rest_menu_input,
-                    process_rest,
-                    handle_rest_complete,
-                    update_rest_ui,
-                )
-                    .chain(),
+                handle_rest_menu_input.after(GlobalInputSet::GlobalToggles),
+            )
+            .add_systems(EguiPrimaryContextPass, rest_ui_system)
+            .add_systems(
+                PostUpdate,
+                (process_rest, handle_rest_complete)
+                    .chain()
+                    .after(EguiPostUpdateSet::EndPass),
             );
     }
 }
@@ -349,186 +303,10 @@ pub struct RestTickTimer(pub Timer);
 // Systems
 // ---------------------------------------------------------------------------
 
-/// Spawns all rest-related UI hierarchies (runs once at startup).
-///
-/// Spawns two hidden overlays:
-///
-/// 1. **Rest-duration menu** ([`RestMenuRoot`]) — shown in
-///    [`GameMode::RestMenu`](crate::application::GameMode::RestMenu).
-///    Displays three choices (4 / 8 / 12 hours) with their HP/SP restore
-///    percentages.  The player presses `1`, `2`, or `3` to choose, or
-///    `Escape` to cancel.
-///
-/// 2. **Rest-progress overlay** ([`RestProgressRoot`]) — shown while in
-///    [`GameMode::Resting`](crate::application::GameMode::Resting).
-///    Displays the current hour, a progress bar, and cycling flavour text.
-///
-/// # Node hierarchy (rest menu)
-///
-/// ```text
-/// RestMenuRoot  (full-screen dim overlay)
-///   └─ panel (column)
-///        ├─ "Rest — choose duration"  (title)
-///        ├─ "[1]  4 hours  — 50% HP/SP restored"
-///        ├─ "[2]  8 hours  — 75% HP/SP restored"
-///        ├─ "[3] 12 hours  — 100% HP/SP restored"
-///        └─ "[Esc] Cancel"
-/// ```
-///
-/// # Node hierarchy (rest progress)
-///
-/// ```text
-/// RestProgressRoot  (full-screen dim overlay)
-///   └─ panel (column)
-///        ├─ "Resting…"              (title)
-///        ├─ "Hour X / Y"            ← RestProgressLabel
-///        └─ flavour text            ← RestHintLabel
-/// ```
-pub fn setup_rest_ui(mut commands: Commands) {
-    // ── Rest-duration menu ────────────────────────────────────────────────
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                display: Display::None,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.80)),
-            ZIndex(100),
-            RestMenuRoot,
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(16.0),
-                    padding: UiRect::all(Val::Px(40.0)),
-                    ..default()
-                })
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new("Rest \u{2014} Choose Duration"),
-                        TextFont {
-                            font_size: FontSize::Px(28.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(1.0, 0.9, 0.6, 1.0)),
-                    ));
-                    panel.spawn((
-                        Text::new("[1]  4 hours  \u{2014}  50% HP/SP restored"),
-                        TextFont {
-                            font_size: FontSize::Px(20.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.8, 1.0, 0.8, 1.0)),
-                    ));
-                    panel.spawn((
-                        Text::new("[2]  8 hours  \u{2014}  75% HP/SP restored"),
-                        TextFont {
-                            font_size: FontSize::Px(20.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.8, 1.0, 0.8, 1.0)),
-                    ));
-                    panel.spawn((
-                        Text::new("[3] 12 hours  \u{2014} 100% HP/SP restored"),
-                        TextFont {
-                            font_size: FontSize::Px(20.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.8, 1.0, 0.8, 1.0)),
-                    ));
-                    panel.spawn((
-                        Text::new("[Esc]  Cancel"),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.6, 0.6, 0.6, 1.0)),
-                    ));
-                });
-        });
-
-    // ── Rest-progress overlay ─────────────────────────────────────────────
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                display: Display::None,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.75)),
-            ZIndex(100),
-            RestProgressRoot,
-        ))
-        .with_children(|parent| {
-            parent
-                .spawn(Node {
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Px(12.0),
-                    padding: UiRect::all(Val::Px(32.0)),
-                    ..default()
-                })
-                .with_children(|panel| {
-                    panel.spawn((
-                        Text::new("Resting\u{2026}"),
-                        TextFont {
-                            font_size: FontSize::Px(32.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(1.0, 0.9, 0.6, 1.0)),
-                    ));
-
-                    panel.spawn((
-                        Text::new("Hour 0 / 12"),
-                        TextFont {
-                            font_size: FontSize::Px(22.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.9, 0.9, 0.9, 1.0)),
-                        RestProgressLabel,
-                    ));
-
-                    panel.spawn((
-                        Text::new(REST_FLAVOUR_MESSAGES[0]),
-                        TextFont {
-                            font_size: FontSize::Px(16.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.6, 0.8, 0.6, 1.0)),
-                        RestHintLabel,
-                    ));
-
-                    panel.spawn((
-                        Text::new("(encounter may interrupt)"),
-                        TextFont {
-                            font_size: FontSize::Px(13.0),
-                            ..default()
-                        },
-                        TextColor(Color::srgba(0.7, 0.5, 0.5, 1.0)),
-                    ));
-                });
-        });
-}
-
 /// Handles keyboard input while the rest-duration menu is open.
 ///
-/// Runs every frame (before [`process_rest`]).  When the game is in
-/// [`GameMode::RestMenu`](crate::application::GameMode::RestMenu):
+/// Runs in `Update` (before [`process_rest`] in `PostUpdate`).  When the game
+/// is in [`GameMode::RestMenu`](crate::application::GameMode::RestMenu):
 ///
 /// - `1` → initiate a 4-hour (Short) rest
 /// - `2` → initiate an 8-hour (Long) rest
@@ -540,6 +318,7 @@ pub fn setup_rest_ui(mut commands: Commands) {
 pub fn handle_rest_menu_input(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
     mut global_state: Option<ResMut<GlobalState>>,
+    content: Option<Res<crate::application::resources::GameContent>>,
     mut rest_writer: MessageWriter<InitiateRestEvent>,
 ) {
     let Some(ref mut gs) = global_state else {
@@ -567,6 +346,21 @@ pub fn handle_rest_menu_input(
     };
 
     if let Some(duration) = chosen {
+        // Match mouse button gating: if food is insufficient, keep RestMenu open
+        // so the player sees the red food warning instead of silently closing.
+        if let Some(ref c) = content {
+            let needed = food_needed_to_rest(&gs.0.party);
+            let available = count_food_in_party(&gs.0.party, &c.db().items);
+            if rest_food_gate(available, needed).is_err() {
+                warn!(
+                    "Rest menu: refused {}h rest due to insufficient food ({}/{})",
+                    duration.hours(),
+                    available,
+                    needed
+                );
+                return;
+            }
+        }
         info!(
             "Rest menu: player chose {} hours ({:.0}% HP/SP)",
             duration.hours(),
@@ -584,59 +378,168 @@ pub fn handle_rest_menu_input(
     }
 }
 
-/// Shows or hides the rest-duration menu and rest-progress overlays.
+/// Renders the centered egui overlays for [`GameMode::RestMenu`] and
+/// [`GameMode::Resting`] in [`EguiPrimaryContextPass`].
 ///
-/// Runs every frame (after [`process_rest`]).  Toggles `Display` on both
-/// overlay roots based on the current [`GameMode`], and keeps the progress
-/// labels up-to-date while resting.
-pub fn update_rest_ui(
-    global_state: Option<Res<GlobalState>>,
-    mut menu_query: Query<&mut Node, (With<RestMenuRoot>, Without<RestProgressRoot>)>,
-    mut overlay_query: Query<&mut Node, (With<RestProgressRoot>, Without<RestMenuRoot>)>,
-    mut progress_query: Query<&mut Text, (With<RestProgressLabel>, Without<RestHintLabel>)>,
-    mut hint_query: Query<&mut Text, (With<RestHintLabel>, Without<RestProgressLabel>)>,
+/// Uses `Option<EguiContexts>` so headless tests without `EguiPlugin` no-op
+/// cleanly. Clicking a rest duration writes [`InitiateRestEvent`] so
+/// [`process_rest`] in `PostUpdate` starts resting on the exact same frame.
+pub fn rest_ui_system(
+    mut contexts: Option<EguiContexts>,
+    mut global_state: Option<ResMut<GlobalState>>,
+    content: Option<Res<crate::application::resources::GameContent>>,
+    mut rest_writer: MessageWriter<InitiateRestEvent>,
 ) {
-    let Some(global_state) = global_state else {
+    let Some(ref mut gs) = global_state else {
         return;
     };
+    let mode_snapshot = match &gs.0.mode {
+        GameMode::RestMenu => None,
+        GameMode::Resting(rs) => Some(rs.clone()),
+        _ => return,
+    };
 
-    let is_rest_menu = matches!(global_state.0.mode, GameMode::RestMenu);
-    let is_resting = matches!(global_state.0.mode, GameMode::Resting(_));
+    let Some(ref mut contexts) = contexts else {
+        return;
+    };
+    let ctx = match contexts.ctx_mut() {
+        Ok(ctx) => ctx,
+        Err(_) => return,
+    };
 
-    for mut node in &mut menu_query {
-        node.display = if is_rest_menu {
-            Display::Flex
+    if let Some(rs) = mode_snapshot {
+        let completed = rs.hours_completed;
+        let requested = rs.hours_requested;
+        let progress = if requested > 0 {
+            (completed as f32 / requested as f32).clamp(0.0, 1.0)
         } else {
-            Display::None
+            1.0
         };
-    }
+        let display_hour = (completed + 1).min(requested.max(1));
+        let flavour_idx = (completed as usize) % REST_FLAVOUR_MESSAGES.len();
+        let flavour = REST_FLAVOUR_MESSAGES[flavour_idx];
 
-    for mut node in &mut overlay_query {
-        node.display = if is_resting {
-            Display::Flex
-        } else {
-            Display::None
-        };
-    }
-
-    if !is_resting {
+        egui::Window::new("rest_progress_window")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .min_width(340.0)
+            .show(ctx, |ui| {
+                title_bar_with_hints(ui, "Resting...", &[]);
+                ui.add_space(6.0);
+                ui.add(egui::ProgressBar::new(progress).show_percentage());
+                ui.add_space(6.0);
+                ui.label(
+                    egui::RichText::new(format!("Hour {} / {}", display_hour, requested))
+                        .size(16.0)
+                        .strong(),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(flavour)
+                        .italics()
+                        .color(egui::Color32::from_rgb(160, 210, 160)),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("(encounter may interrupt)")
+                        .small()
+                        .color(egui::Color32::from_rgb(200, 140, 140)),
+                );
+            });
         return;
     }
 
-    if let GameMode::Resting(ref rs) = global_state.0.mode {
-        let completed = rs.hours_completed;
-        let requested = rs.hours_requested;
-        let progress_text = format!("Hour {} / {}", completed + 1, requested);
+    // ── GameMode::RestMenu ────────────────────────────────────────────────────
+    let food_needed = food_needed_to_rest(&gs.0.party);
+    let food_gate = if let Some(ref c) = content {
+        let available = count_food_in_party(&gs.0.party, &c.db().items);
+        (available, rest_food_gate(available, food_needed))
+    } else {
+        (food_needed, Ok(()))
+    };
 
-        for mut text in &mut progress_query {
-            **text = progress_text.clone();
-        }
+    let mut chosen_duration: Option<RestDuration> = None;
+    let mut cancelled = false;
 
-        let flavour_idx = (completed as usize) % REST_FLAVOUR_MESSAGES.len();
-        let flavour = REST_FLAVOUR_MESSAGES[flavour_idx];
-        for mut text in &mut hint_query {
-            **text = flavour.to_string();
-        }
+    egui::Window::new("rest_menu_window")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_width(380.0)
+        .show(ctx, |ui| {
+            title_bar_with_hints(ui, "Rest \u{2014} Choose Duration", &["[Esc] Cancel"]);
+            ui.add_space(6.0);
+
+            let food_color = if food_gate.1.is_ok() {
+                egui::Color32::from_rgb(150, 220, 150)
+            } else {
+                egui::Color32::RED
+            };
+            ui.label(
+                egui::RichText::new(format!(
+                    "Food rations: {} available / {} required",
+                    food_gate.0, food_needed
+                ))
+                .color(food_color),
+            );
+
+            if !gs.0.party.members.is_empty() {
+                ui.add_space(4.0);
+                for member in &gs.0.party.members {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}: HP {}/{}  SP {}/{}",
+                            member.name,
+                            member.hp.current,
+                            member.hp.base,
+                            member.sp.current,
+                            member.sp.base
+                        ))
+                        .small()
+                        .color(UI_HINT_COLOR),
+                    );
+                }
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(6.0);
+
+            if gated_button(ui, "[1] 4 hours \u{2014} 50% HP/SP", food_gate.1) {
+                chosen_duration = Some(RestDuration::Short);
+            }
+            ui.add_space(4.0);
+            if gated_button(ui, "[2] 8 hours \u{2014} 75% HP/SP", food_gate.1) {
+                chosen_duration = Some(RestDuration::Long);
+            }
+            ui.add_space(4.0);
+            if gated_button(ui, "[3] 12 hours \u{2014} 100% HP/SP", food_gate.1) {
+                chosen_duration = Some(RestDuration::Full);
+            }
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("Cancel [Esc]").clicked() {
+                    cancelled = true;
+                }
+            });
+        });
+
+    if let Some(duration) = chosen_duration {
+        info!(
+            "Rest menu: player clicked {} hours ({:.0}% HP/SP)",
+            duration.hours(),
+            duration.total_restore_fraction() * 100.0
+        );
+        gs.0.mode = GameMode::Exploration;
+        rest_writer.write(InitiateRestEvent::from_duration(duration));
+    } else if cancelled {
+        info!("Rest menu: cancelled via button");
+        gs.0.mode = GameMode::Exploration;
     }
 }
 
@@ -1169,30 +1072,26 @@ mod tests {
         );
     }
 
-    // ── RestProgressRoot marker tests ─────────────────────────────────────────
+    // ── Food gate helper tests ────────────────────────────────────────────────
 
-    /// `RestProgressRoot` is a plain marker component with no fields.
     #[test]
-    fn test_rest_progress_root_is_marker() {
-        let _marker = RestProgressRoot;
-    }
-
-    /// `RestProgressLabel` is a plain marker component with no fields.
-    #[test]
-    fn test_rest_progress_label_is_marker() {
-        let _marker = RestProgressLabel;
-    }
-
-    /// `RestHintLabel` is a plain marker component with no fields.
-    #[test]
-    fn test_rest_hint_label_is_marker() {
-        let _marker = RestHintLabel;
+    fn test_rest_food_gate_various_counts() {
+        let cases = [
+            (0, 0, Ok(())),
+            (4, 4, Ok(())),
+            (6, 4, Ok(())),
+            (3, 4, Err("Not enough food rations")),
+            (0, 1, Err("Not enough food rations")),
+        ];
+        for (available, needed, expected) in cases {
+            assert_eq!(rest_food_gate(available, needed), expected);
+        }
     }
 
     // ── Flavour message tests ─────────────────────────────────────────────────
 
     /// The `REST_FLAVOUR_MESSAGES` slice must be non-empty so that the modulo
-    /// index in `update_rest_ui` never panics.
+    /// index in `rest_ui_system` never panics.
     #[test]
     fn test_rest_flavour_messages_non_empty() {
         assert!(
@@ -1209,7 +1108,7 @@ mod tests {
         }
     }
 
-    /// The modulo index used in `update_rest_ui` must always be in-bounds.
+    /// The modulo index used in `rest_ui_system` must always be in-bounds.
     #[test]
     fn test_rest_flavour_index_never_out_of_bounds() {
         for hours_completed in 0u32..=100 {
@@ -1296,75 +1195,46 @@ mod tests {
         );
     }
 
-    // ── update_rest_ui overlay visibility tests ───────────────────────────────
+    // ── PostUpdate single-tick schedule verification ──────────────────────────
 
-    /// While in `Resting` mode the `RestProgressRoot` node must have
-    /// `Display::Flex`.
+    /// Verify `RestPlugin` processes `InitiateRestEvent` in `PostUpdate` on the
+    /// exact same frame and ticks `RestTickTimer` only once per frame.
     #[test]
-    fn test_rest_ui_shows_during_resting_mode() {
-        let mut app = build_rest_app();
-        add_character_with_hp_and_food(&mut app, 100, 50, 5);
-
-        // Startup systems run on the first update — let them run first.
-        app.update();
-
-        // Now enter resting mode.
-        {
-            let mut gs = app.world_mut().resource_mut::<GlobalState>();
-            gs.0.enter_rest(12);
-        }
-
-        app.update();
-
-        // The overlay must be visible.
-        let mut found = false;
-        let mut visible = false;
-        let mut query = app.world_mut().query::<(&Node, &RestProgressRoot)>();
-        for (node, _) in query.iter(app.world()) {
-            found = true;
-            visible = matches!(node.display, Display::Flex);
-        }
-        assert!(found, "RestProgressRoot entity must exist after startup");
-        assert!(
-            visible,
-            "RestProgressRoot must have Display::Flex while resting"
-        );
-    }
-
-    /// After the rest completes, the `RestProgressRoot` node must be hidden
-    /// (`Display::None`).
-    #[test]
-    fn test_rest_ui_hides_after_completion() {
+    fn test_rest_plugin_single_frame_initiation_and_single_tick_per_frame() {
         let mut app = build_rest_app();
         add_character_with_hp_and_food(&mut app, 120, 0, 5);
 
-        // Let startup systems run.
-        app.update();
+        app.world_mut()
+            .resource_mut::<Messages<InitiateRestEvent>>()
+            .write(InitiateRestEvent::from_duration(RestDuration::Short));
 
-        // Enter and complete a 1-hour rest.
+        // Frame 1: enters Resting(4) with 0 completed hours (initiation consumes no tick).
+        app.update();
         {
-            let mut gs = app.world_mut().resource_mut::<GlobalState>();
-            gs.0.enter_rest(1);
+            let gs = app.world().resource::<GlobalState>();
+            match &gs.0.mode {
+                GameMode::Resting(rs) => {
+                    assert_eq!(rs.hours_requested, 4);
+                    assert_eq!(rs.hours_completed, 0);
+                }
+                other => panic!("expected Resting on frame 1, got {other:?}"),
+            }
         }
-        // Frame 1: heals one hour.
-        app.update();
-        // Frame 2: rest completes, mode returns to Exploration.
-        app.update();
-        // Frame 3: update_rest_ui hides the overlay.
-        app.update();
 
-        let mut found = false;
-        let mut hidden = false;
-        let mut query = app.world_mut().query::<(&Node, &RestProgressRoot)>();
-        for (node, _) in query.iter(app.world()) {
-            found = true;
-            hidden = matches!(node.display, Display::None);
+        // Frame 2: exactly ONE hour tick fires (not two).
+        app.update();
+        {
+            let gs = app.world().resource::<GlobalState>();
+            match &gs.0.mode {
+                GameMode::Resting(rs) => {
+                    assert_eq!(
+                        rs.hours_completed, 1,
+                        "process_rest must tick exactly once per frame"
+                    );
+                }
+                other => panic!("expected Resting with 1 hour completed, got {other:?}"),
+            }
         }
-        assert!(found, "RestProgressRoot entity must exist");
-        assert!(
-            hidden,
-            "RestProgressRoot must have Display::None after rest completes"
-        );
     }
 
     // ── InitiateRestEvent tests ───────────────────────────────────────────────
@@ -1431,12 +1301,17 @@ mod tests {
         app.update();
 
         let gs = app.world().resource::<GlobalState>();
-        // Mode should have moved to Resting (process_rest consumed the event).
-        assert!(
-            matches!(gs.0.mode, GameMode::Resting(_)) || matches!(gs.0.mode, GameMode::Exploration),
-            "after pressing 1 in RestMenu mode should be Resting or Exploration; got {:?}",
-            gs.0.mode
-        );
+        // Mode must have moved to Resting(4) on the same frame via PostUpdate.
+        match &gs.0.mode {
+            GameMode::Resting(rs) => {
+                assert_eq!(rs.hours_requested, 4);
+                assert_eq!(rs.hours_completed, 0);
+            }
+            other => panic!(
+                "after pressing 1 in RestMenu mode should be Resting(4); got {:?}",
+                other
+            ),
+        }
     }
 
     /// Pressing Escape in RestMenu mode cancels back to Exploration.
@@ -1879,7 +1754,7 @@ mod tests {
         let gs = app.world().resource::<GlobalState>();
         // After one frame the rest advanced by one hour.
         if let GameMode::Resting(ref rs) = gs.0.mode {
-            // hours_requested must still be 12 — the 6-hour event was ignored.
+            // hours_requested must still be 12 — the 4-hour event was ignored.
             assert_eq!(
                 rs.hours_requested, 12,
                 "hours_requested must not change while already resting"
@@ -1891,7 +1766,7 @@ mod tests {
         }
     }
 
-    ///  must not clear the DEAD condition or alter HP
+    /// `handle_rest_complete` must not clear the DEAD condition or alter HP
     /// for a party member who is fatal (dead, stone, etc.).
     #[test]
     fn test_handle_rest_complete_skips_fatal_members() {
