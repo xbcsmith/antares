@@ -20,16 +20,11 @@
 //! │                                                             │
 //! │  Dead party members:                                        │
 //! │  ┌──────────────────────────────────────────────────────┐  │
-//! │  │  [►] Aldric the Knight — Cost: 500 gold, 1 gem       │  │
-//! │  │  [ ] Selwyn the Archer — Cost: 500 gold, 1 gem       │  │
-//! │  └──────────────────────────────────────────────────────┘  │
-//! │                                                             │
-//! │  Party gold: 1,200   Party gems: 3                          │
-//! │                                                             │
-//! │  [Resurrect Selected]          [Exit Temple]               │
-//! │                                                             │
-//! │  ── Status ─────────────────────────────────────────────── │
-//! │  Aldric has been restored to life!                          │
+//! │  │  [►] Aldric the Knight — Cost: 500 gold, 1 gem [Resurrect]│  │
+//! │  │  [ ] Selwyn the Archer — Cost: 500 gold, 1 gem [Resurrect]│  │
+//! │  └───────────────────────────────────────────────────────────┘  │
+//! │                                                                 │
+//! │  [Exit Temple]   Aldric has been restored to life!              │
 //! └─────────────────────────────────────────────────────────────┘
 //! ```
 //!
@@ -50,8 +45,11 @@ use crate::application::GameMode;
 use crate::domain::character::{Character, Party};
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
+use crate::game::systems::ui_helpers::{
+    gated_button, selectable_row, title_bar_with_hints, RowHighlight,
+};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
@@ -69,14 +67,14 @@ impl Plugin for TemplePlugin {
             .init_resource::<TempleNavState>()
             .add_systems(
                 Update,
-                (
-                    temple_input_system,
-                    temple_selection_system,
-                    temple_ui_system,
-                    temple_selection_system, // second pass: handle UI-generated selections
-                    temple_action_system,
-                )
-                    .chain(),
+                (temple_input_system, temple_selection_system).chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, temple_ui_system)
+            .add_systems(
+                PostUpdate,
+                (temple_selection_system, temple_action_system)
+                    .chain()
+                    .after(EguiPostUpdateSet::EndPass),
             );
     }
 }
@@ -178,18 +176,49 @@ pub fn visible_dead_members(party: &Party) -> Vec<(usize, &Character)> {
         .collect()
 }
 
+// ── Gate helpers ──────────────────────────────────────────────────────────────
+
+/// Evaluates whether the party can afford a temple resurrection service.
+///
+/// Returns `Ok(())` when the party has at least `gold_cost` gold and
+/// `gem_cost` gems, or `Err(reason)` suitable for [`gated_button`] hover text.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::temple_ui::temple_resurrect_gate;
+///
+/// assert!(temple_resurrect_gate(500, 1, 500, 1).is_ok());
+/// assert_eq!(
+///     temple_resurrect_gate(100, 0, 500, 1).unwrap_err(),
+///     "Need 500 gold and 1 gem(s)"
+/// );
+/// ```
+pub fn temple_resurrect_gate(
+    party_gold: u32,
+    party_gems: u32,
+    gold_cost: u32,
+    gem_cost: u32,
+) -> Result<(), String> {
+    if party_gold >= gold_cost && party_gems >= gem_cost {
+        Ok(())
+    } else {
+        Err(format!("Need {} gold and {} gem(s)", gold_cost, gem_cost))
+    }
+}
+
 // ── Private UI helpers (extracted from `temple_ui_system`) ────────────────────
 
 /// Action produced by a dead-member row click in the temple UI.
 enum TempleRowAction {
-    /// The user clicked "Select" for the member at the given list index.
+    /// The user clicked the row body for the member at the given list index.
     Select(usize),
     /// The user clicked "Resurrect" for the member at the given party index.
     Resurrect(usize),
 }
 
-/// Renders the temple header: title, NPC flavour quote, party resources, and
-/// resurrection cost.
+/// Renders the temple header: title bar with hints, NPC flavour quote, party
+/// resources, and resurrection cost.
 fn render_temple_header(
     ui: &mut egui::Ui,
     npc_name: &str,
@@ -197,8 +226,16 @@ fn render_temple_header(
     party_gems: u32,
     service_cost: (u32, u32),
 ) {
-    ui.heading(format!("Temple of Healing — Priest: {}", npc_name));
-    ui.add_space(6.0);
+    title_bar_with_hints(
+        ui,
+        format!("Temple of Healing \u{2014} Priest: {}", npc_name),
+        &[
+            "[ESC] Exit",
+            "[Enter] Resurrect",
+            "[\u{2191}\u{2193}] Navigate",
+        ],
+    );
+    ui.add_space(4.0);
     ui.label(
         egui::RichText::new(
             "\"The gods have mercy on the fallen. I can restore the breath of life.\"",
@@ -206,7 +243,7 @@ fn render_temple_header(
         .italics()
         .color(egui::Color32::from_rgb(180, 200, 255)),
     );
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     ui.separator();
     ui.add_space(6.0);
 
@@ -219,66 +256,60 @@ fn render_temple_header(
             egui::RichText::new(format!("Party gems: {}", party_gems))
                 .color(egui::Color32::from_rgb(100, 200, 255)),
         );
+        ui.add_space(20.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "Resurrection cost: {} gold, {} gem(s)",
+                service_cost.0, service_cost.1
+            ))
+            .color(egui::Color32::from_rgb(220, 180, 80)),
+        );
     });
-    ui.add_space(6.0);
-    ui.label(
-        egui::RichText::new(format!(
-            "Resurrection cost: {} gold, {} gem(s)",
-            service_cost.0, service_cost.1
-        ))
-        .color(egui::Color32::from_rgb(220, 180, 80)),
-    );
-    ui.add_space(10.0);
+    ui.add_space(8.0);
     ui.separator();
-    ui.add_space(10.0);
+    ui.add_space(8.0);
 }
 
 /// Renders a single dead-member row inside the temple scroll area.
 ///
-/// `highlight` carries the name-label colour when the row is active:
-/// `Some(green)` for keyboard focus, `Some(yellow)` for mouse selection,
-/// `None` when the row is idle.
-///
-/// Returns `Some(TempleRowAction)` when the user clicks a button in the row,
-/// or `None` if no interaction occurred this frame.
+/// The entire row is clickable via [`selectable_row`] to sync keyboard and
+/// mouse selection, and the inline `Resurrect` button uses [`gated_button`]
+/// so the player can resurrect in a single click whenever affordable.
+#[allow(clippy::too_many_arguments)]
 fn render_dead_member_row(
     ui: &mut egui::Ui,
     list_idx: usize,
     party_idx: usize,
     member: &Character,
-    highlight: Option<egui::Color32>,
-    can_afford: bool,
+    highlight: RowHighlight,
+    party_gold: u32,
+    party_gems: u32,
     service_cost: (u32, u32),
 ) -> Option<TempleRowAction> {
     let mut action = None;
-    let is_active = highlight.is_some();
+    let is_active = highlight != RowHighlight::None;
+    let name_color = match highlight {
+        RowHighlight::KeyboardFocused => egui::Color32::from_rgb(150, 220, 120),
+        RowHighlight::Selected => egui::Color32::YELLOW,
+        RowHighlight::None => egui::Color32::WHITE,
+    };
+    let gate = temple_resurrect_gate(party_gold, party_gems, service_cost.0, service_cost.1);
+    let gate_err = gate.as_ref().err().map(String::as_str);
 
     ui.push_id(format!("temple_member_{}", list_idx), |ui| {
-        let mut frame = egui::Frame::group(ui.style());
-        if is_active {
-            frame = frame
-                .fill(egui::Color32::from_rgba_premultiplied(80, 80, 0, 120))
-                .stroke(egui::Stroke::new(2.0_f32, egui::Color32::YELLOW));
-        } else {
-            frame = frame.fill(egui::Color32::from_gray(30));
-        }
-
-        frame.show(ui, |ui| {
+        let row_resp = selectable_row(ui, highlight, false, |ui| {
             ui.horizontal(|ui| {
                 if is_active {
-                    ui.label(egui::RichText::new("►").color(egui::Color32::YELLOW));
+                    ui.label(egui::RichText::new("\u{25ba}").color(name_color));
                 } else {
                     ui.label("  ");
                 }
 
                 ui.vertical(|ui| {
-                    let name_text = egui::RichText::new(&member.name)
-                        .strong()
-                        .color(highlight.unwrap_or(egui::Color32::WHITE));
-                    ui.label(name_text);
+                    ui.label(egui::RichText::new(&member.name).strong().color(name_color));
                     ui.label(
                         egui::RichText::new(format!(
-                            "{} — Level {}",
+                            "{} \u{2014} Level {}",
                             member.class_id, member.level
                         ))
                         .small()
@@ -295,36 +326,23 @@ fn render_dead_member_row(
                 });
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("Select").clicked() {
-                        action = Some(TempleRowAction::Select(list_idx));
-                    }
-
-                    let resurrect_enabled = can_afford && is_active;
-                    if ui
-                        .add_enabled(
-                            resurrect_enabled,
-                            egui::Button::new(egui::RichText::new("Resurrect").color(
-                                if resurrect_enabled {
-                                    egui::Color32::from_rgb(80, 220, 120)
-                                } else {
-                                    egui::Color32::GRAY
-                                },
-                            )),
-                        )
-                        .clicked()
-                    {
+                    if gated_button(ui, "Resurrect", gate_err.map(Err).unwrap_or(Ok(()))) {
                         action = Some(TempleRowAction::Resurrect(party_idx));
                     }
                 });
             });
         });
-        ui.add_space(4.0);
+
+        if action.is_none() && row_resp.clicked() {
+            action = Some(TempleRowAction::Select(list_idx));
+        }
     });
 
+    ui.add_space(4.0);
     action
 }
 
-/// Renders the temple footer: status message, exit button, and instructions.
+/// Renders the temple footer: status message and Exit Temple button.
 ///
 /// Returns `true` when the user clicks the "Exit Temple" button.
 fn render_temple_footer(
@@ -337,20 +355,6 @@ fn render_temple_footer(
     ui.add_space(10.0);
     ui.separator();
     ui.add_space(6.0);
-
-    if let Some(msg) = status_message {
-        let is_error = msg.contains("Insufficient")
-            || msg.contains("permadeath")
-            || msg.contains("not dead")
-            || msg.contains("not found");
-        let text = if is_error {
-            egui::RichText::new(msg).color(egui::Color32::RED)
-        } else {
-            egui::RichText::new(msg).color(egui::Color32::from_rgb(80, 220, 120))
-        };
-        ui.label(text);
-        ui.add_space(6.0);
-    }
 
     ui.horizontal(|ui| {
         let exit_text = if focus_on_exit {
@@ -367,31 +371,20 @@ fn render_temple_footer(
         {
             exit_clicked = true;
         }
-        ui.label(
-            egui::RichText::new("(or press ESC)")
-                .weak()
-                .color(egui::Color32::LIGHT_GREEN),
-        );
+        if let Some(msg) = status_message {
+            ui.add_space(12.0);
+            let is_error = msg.contains("Insufficient")
+                || msg.contains("permadeath")
+                || msg.contains("not dead")
+                || msg.contains("not found");
+            let text = if is_error {
+                egui::RichText::new(msg).color(egui::Color32::RED)
+            } else {
+                egui::RichText::new(msg).color(egui::Color32::from_rgb(80, 220, 120))
+            };
+            ui.label(text);
+        }
     });
-
-    ui.add_space(10.0);
-    ui.label(egui::RichText::new("Instructions:").weak());
-    ui.label(
-        egui::RichText::new("• Click Select or use Arrow Keys to highlight a dead party member")
-            .weak()
-            .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Click Resurrect or press Enter/Space to revive (costs gold & gems)")
-            .weak()
-            .small(),
-    );
-    ui.label(
-        egui::RichText::new("• Press ESC or click Exit Temple to leave")
-            .weak()
-            .small()
-            .color(egui::Color32::from_rgb(144, 238, 144)),
-    );
 
     exit_clicked
 }
@@ -454,21 +447,20 @@ fn temple_ui_system(
                     .weak(),
             );
         } else {
-            let can_afford = party_gold >= service_cost.0 && party_gems >= service_cost.1;
-
             egui::ScrollArea::vertical()
                 .id_salt("temple_dead_list")
-                .max_height(240.0)
+                .auto_shrink([true, false])
+                .max_height(260.0)
                 .show(ui, |ui| {
                     for (list_idx, (party_idx, member)) in dead_members.iter().enumerate() {
                         let is_keyboard = nav_state.focused_index == Some(list_idx);
                         let is_selected = temple_state.selected_member_index == Some(list_idx);
                         let highlight = if is_keyboard {
-                            Some(egui::Color32::from_rgb(150, 220, 120))
+                            RowHighlight::KeyboardFocused
                         } else if is_selected {
-                            Some(egui::Color32::YELLOW)
+                            RowHighlight::Selected
                         } else {
-                            None
+                            RowHighlight::None
                         };
                         let row_action = render_dead_member_row(
                             ui,
@@ -476,7 +468,8 @@ fn temple_ui_system(
                             *party_idx,
                             member,
                             highlight,
-                            can_afford,
+                            party_gold,
+                            party_gems,
                             service_cost,
                         );
                         match row_action {
@@ -484,6 +477,9 @@ fn temple_ui_system(
                                 select_events.write(SelectTempleMember { member_index: idx });
                             }
                             Some(TempleRowAction::Resurrect(idx)) => {
+                                select_events.write(SelectTempleMember {
+                                    member_index: list_idx,
+                                });
                                 resurrect_events.write(TempleResurrectCharacter {
                                     character_index: idx,
                                 });
@@ -506,18 +502,26 @@ fn temple_ui_system(
 
 // ── Selection system ──────────────────────────────────────────────────────────
 
-/// Updates `TempleServiceState::selected_member_index` from
-/// [`SelectTempleMember`] events.
+/// Updates `TempleServiceState::selected_member_index` and syncs
+/// [`TempleNavState`] from [`SelectTempleMember`] events.
 fn temple_selection_system(
-    mut select_events: MessageReader<SelectTempleMember>,
+    mut select_events: ResMut<Messages<SelectTempleMember>>,
     mut global_state: ResMut<GlobalState>,
+    mut nav_state: Option<ResMut<TempleNavState>>,
 ) {
-    for ev in select_events.read() {
+    for ev in select_events.drain() {
         if let GameMode::TempleService(ref mut ts) = global_state.0.mode {
             if ev.member_index == usize::MAX {
                 ts.selected_member_index = None;
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = None;
+                }
             } else {
                 ts.selected_member_index = Some(ev.member_index);
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = Some(ev.member_index);
+                    nav.focus_on_exit = false;
+                }
             }
         }
     }
@@ -532,6 +536,7 @@ fn temple_action_system(
     mut global_state: ResMut<GlobalState>,
     content: Res<GameContent>,
     mut game_log: Option<ResMut<GameLog>>,
+    mut nav_state: Option<ResMut<TempleNavState>>,
 ) {
     // Collect npc_id while in temple mode so we can call perform_resurrection_service
     let npc_id = match &global_state.0.mode {
@@ -563,6 +568,9 @@ fn temple_action_system(
                 if let GameMode::TempleService(ref mut ts) = global_state.0.mode {
                     ts.status_message = Some(msg);
                     ts.selected_member_index = None;
+                }
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_index = None;
                 }
             }
             Err(e) => {
@@ -933,5 +941,34 @@ mod tests {
         app.add_plugins(TemplePlugin);
         // Just verify plugin builds without errors.
         // Plugin registered successfully if we reach here.
+    }
+
+    #[test]
+    fn test_temple_resurrect_gate_various_resources() {
+        let cases = [
+            (500, 1, 500, 1, Ok(())),
+            (1000, 5, 500, 1, Ok(())),
+            (
+                499,
+                1,
+                500,
+                1,
+                Err("Need 500 gold and 1 gem(s)".to_string()),
+            ),
+            (
+                500,
+                0,
+                500,
+                1,
+                Err("Need 500 gold and 1 gem(s)".to_string()),
+            ),
+            (0, 0, 250, 2, Err("Need 250 gold and 2 gem(s)".to_string())),
+        ];
+        for (gold, gems, cost_g, cost_gems, expected) in cases {
+            assert_eq!(
+                temple_resurrect_gate(gold, gems, cost_g, cost_gems),
+                expected
+            );
+        }
     }
 }

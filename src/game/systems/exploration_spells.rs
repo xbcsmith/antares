@@ -3,7 +3,7 @@
 
 //! Exploration-mode spell casting Bevy plugin.
 //!
-//! This module implements the full UI overlay and input handling for casting
+//! This module implements the egui modal overlay and input handling for casting
 //! spells outside of combat.  When the player presses the cast key (`C` by
 //! default) during exploration, the game enters
 //! [`GameMode::SpellCasting`](crate::application::GameMode::SpellCasting) and
@@ -13,93 +13,152 @@
 //!
 //! 1. `C` key → `GameState::enter_spell_casting_with_caster_select()` (global
 //!    toggle handler in `input/global_toggles.rs`).
-//! 2. [`setup_spell_casting_ui`] detects the new mode and spawns the overlay.
-//! 3. [`handle_spell_casting_input`] drives the multi-step selection:
-//!    - **SelectCaster** — arrow keys + Enter picks the casting character.
-//!    - **SelectSpell**  — arrow keys + Enter picks a spell.
-//!    - **SelectTarget** — arrow keys + Enter picks a target party member
+//! 2. [`handle_spell_casting_input`] (in `Update`) drives keyboard selection:
+//!    - **SelectCaster**    — arrow keys + Enter picks the casting character.
+//!    - **SelectSpell**     — arrow keys + Enter picks a spell.
+//!    - **SelectMapTarget** — arrow keys move map target + Enter confirms Jump.
+//!    - **SelectTarget**    — arrow keys + Enter picks a target party member
 //!      (only for `SingleCharacter` spells; skipped otherwise).
-//!    - **ShowResult**   — Enter or Escape dismisses.
-//! 4. [`update_spell_casting_ui`] rebuilds the list panel every frame to
-//!    reflect cursor position and step changes.
-//! 5. [`cleanup_spell_casting_ui`] despawns the overlay when the mode leaves
-//!    `SpellCasting`.
-//!
-//! Casting outside combat is driven entirely through this plugin's UI overlay
-//! and multi-step selection flow; no combat turn structure is involved.
+//!    - **ShowResult**      — Enter or Escape dismisses.
+//! 3. [`spell_casting_ui_system`] (in `EguiPrimaryContextPass`) renders the
+//!    centered egui modal window with one-click mouse support on every step and
+//!    emits [`SpellCastingUiAction`].
+//! 4. [`spell_casting_action_system`] (in `PostUpdate` after
+//!    `EguiPostUpdateSet::EndPass`) applies mouse-emitted actions through the
+//!    same transition logic as keyboard input.
 
 use crate::application::resources::GameContent;
 use crate::application::spell_casting_state::{SpellCastingState, SpellCastingStep};
 use crate::application::GameMode;
+use crate::domain::character::Character;
 use crate::domain::items::ItemDatabase;
 use crate::domain::magic::exploration_casting::{
-    cast_exploration_spell, get_castable_exploration_spells, ExplorationTarget,
+    can_cast_exploration_spell, cast_exploration_spell, ExplorationTarget,
 };
-use crate::domain::magic::types::{SpellEffectType, SpellTarget, TeleportDestination, UtilityType};
-use crate::domain::types::Position;
+use crate::domain::magic::types::{
+    Spell, SpellEffectType, SpellError, SpellTarget, TeleportDestination, UtilityType,
+};
+use crate::domain::types::{Position, SpellId};
 use crate::game::resources::GlobalState;
+use crate::game::systems::input::GlobalInputSet;
 use crate::game::systems::ui::{GameLog, LogCategory};
-use crate::game::systems::ui_helpers::{BODY_FONT_SIZE, LABEL_FONT_SIZE};
+use crate::game::systems::ui_helpers::{
+    gated_button, selectable_row, title_bar_with_hints, RowHighlight, UI_HINT_COLOR,
+};
 use bevy::prelude::*;
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
-// ── Constants ────────────────────────────────────────────────────────────────
+// ── UI Action Message ─────────────────────────────────────────────────────────
 
-/// Background color of the spell-casting overlay.
-pub const OVERLAY_BG: Color = Color::srgba(0.0, 0.0, 0.1, 0.88);
-/// Background color of the centre panel.
-pub const PANEL_BG: Color = Color::srgba(0.06, 0.06, 0.18, 0.97);
-/// Text color for the currently selected row.
-pub const SELECTED_ROW_COLOR: Color = Color::srgb(1.0, 0.9, 0.2);
-/// Text color for unselected rows.
-pub const NORMAL_ROW_COLOR: Color = Color::WHITE;
-/// Text color for disabled/uncastable rows.
-pub const DISABLED_ROW_COLOR: Color = Color::srgb(0.45, 0.45, 0.45);
-/// Text color for the hint line at the bottom.
-pub const HINT_COLOR: Color = Color::srgb(0.55, 0.55, 0.65);
-/// Text color for the step title.
-pub const TITLE_COLOR: Color = Color::srgb(0.8, 0.85, 1.0);
-/// Background highlight color for the selected row.
-pub const SELECTED_ROW_BG: Color = Color::srgba(0.2, 0.2, 0.05, 0.9);
-
-// ── Components ────────────────────────────────────────────────────────────────
-
-/// Marker component for the root full-screen spell-casting overlay.
-///
-/// Spawned by [`setup_spell_casting_ui`] and despawned by
-/// [`cleanup_spell_casting_ui`].
+/// Mouse-driven action emitted by [`spell_casting_ui_system`] and applied by
+/// [`spell_casting_action_system`].
 ///
 /// # Examples
 ///
 /// ```
-/// use antares::game::systems::exploration_spells::SpellCastingOverlay;
+/// use antares::game::systems::exploration_spells::SpellCastingUiAction;
 ///
-/// let _: SpellCastingOverlay = SpellCastingOverlay;
+/// let action = SpellCastingUiAction::SelectCaster(0);
+/// assert_eq!(action, SpellCastingUiAction::SelectCaster(0));
 /// ```
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SpellCastingOverlay;
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpellCastingUiAction {
+    /// Select a party member as caster by party index.
+    SelectCaster(usize),
+    /// Select a spell by [`SpellId`].
+    SelectSpell(SpellId),
+    /// Select a living target party member by party index.
+    SelectTarget(usize),
+    /// Step the map target cursor by `(dx, dy)`.
+    MoveMapTarget(i32, i32),
+    /// Confirm the current map target coordinates for a Jump spell.
+    ConfirmMapTarget,
+    /// Return to the previous step in the spell-casting flow.
+    Back,
+    /// Cancel or dismiss the spell-casting modal.
+    Dismiss,
+}
 
-/// Marker component for the scrollable list content panel inside the overlay.
-///
-/// Despawned and respawned each frame by [`update_spell_casting_ui`] when the
-/// current step or cursor position has changed.
+// ── Gate helpers ──────────────────────────────────────────────────────────────
+
+/// Evaluates whether a party member can be chosen as caster in `SelectCaster`.
 ///
 /// # Examples
 ///
 /// ```
-/// use antares::game::systems::exploration_spells::SpellCastingContent;
+/// use antares::domain::character::{Alignment, Character, Condition, Sex};
+/// use antares::game::systems::exploration_spells::spell_caster_gate;
 ///
-/// let _: SpellCastingContent = SpellCastingContent;
+/// let mut hero = Character::new(
+///     "Aria".to_string(),
+///     "human".to_string(),
+///     "cleric".to_string(),
+///     Sex::Female,
+///     Alignment::Good,
+/// );
+/// assert!(spell_caster_gate(&hero, Some(true)).is_ok());
+/// assert_eq!(
+///     spell_caster_gate(&hero, Some(false)),
+///     Err("No castable exploration spells")
+/// );
+/// hero.conditions.add(Condition::DEAD);
+/// assert_eq!(
+///     spell_caster_gate(&hero, Some(true)),
+///     Err("Character is incapacitated")
+/// );
 /// ```
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SpellCastingContent;
+pub fn spell_caster_gate(
+    member: &Character,
+    has_castable_spells: Option<bool>,
+) -> Result<(), &'static str> {
+    if member.conditions.is_fatal() {
+        return Err("Character is incapacitated");
+    }
+    if has_castable_spells == Some(false) {
+        return Err("No castable exploration spells");
+    }
+    Ok(())
+}
 
-/// Marker component for the title text node inside the panel.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SpellCastingTitle;
-
-/// Marker component for the hint text at the bottom of the panel.
-#[derive(Component, Debug, Clone, Copy)]
-pub struct SpellCastingHint;
+/// Evaluates whether a caster can afford a spell's SP and gem costs.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::magic::types::{Spell, SpellContext, SpellSchool, SpellTarget};
+/// use antares::game::systems::exploration_spells::exploration_spell_cost_gate;
+///
+/// let spell = Spell::new(
+///     0x0101,
+///     "Light",
+///     SpellSchool::Cleric,
+///     1,
+///     3,
+///     1,
+///     SpellContext::Anytime,
+///     SpellTarget::AllCharacters,
+///     "Illuminates dark areas",
+///     None,
+///     0,
+///     false,
+/// );
+/// assert_eq!(exploration_spell_cost_gate(&spell, 2, 5), Err("Not enough SP"));
+/// assert_eq!(exploration_spell_cost_gate(&spell, 5, 0), Err("Not enough gems"));
+/// assert_eq!(exploration_spell_cost_gate(&spell, 3, 1), Ok(()));
+/// ```
+pub fn exploration_spell_cost_gate(
+    spell: &Spell,
+    current_sp: u16,
+    party_gems: u32,
+) -> Result<(), &'static str> {
+    if u32::from(current_sp) < u32::from(spell.sp_cost) {
+        return Err("Not enough SP");
+    }
+    if party_gems < u32::from(spell.gem_cost) {
+        return Err("Not enough gems");
+    }
+    Ok(())
+}
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
@@ -118,213 +177,181 @@ pub struct SpellCastingHint;
 /// ```
 pub struct ExplorationSpellPlugin;
 
+/// Resource flag set when keyboard navigation moves the spell cursor so only
+/// keyboard movement scrolls `SelectSpell` into view.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::exploration_spells::SpellCastingScrollRequest;
+///
+/// assert!(!SpellCastingScrollRequest::default().0);
+/// ```
+#[derive(Resource, Default, Debug)]
+pub struct SpellCastingScrollRequest(pub bool);
+
 impl Plugin for ExplorationSpellPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (
-                setup_spell_casting_ui,
-                update_spell_casting_ui,
-                handle_spell_casting_input,
-                cleanup_spell_casting_ui,
+        app.add_message::<SpellCastingUiAction>()
+            .init_resource::<SpellCastingScrollRequest>()
+            .add_systems(
+                Update,
+                handle_spell_casting_input.after(GlobalInputSet::GlobalToggles),
             )
-                .chain(),
-        );
+            .add_systems(EguiPrimaryContextPass, spell_casting_ui_system)
+            .add_systems(
+                PostUpdate,
+                spell_casting_action_system.after(EguiPostUpdateSet::EndPass),
+            );
     }
+}
+
+/// Lists all exploration-compatible spells known by `caster`, including spells
+/// that are currently unaffordable due to insufficient SP or gems so the UI
+/// can display them disabled via [`gated_button`].
+fn collect_visible_exploration_spells<'a>(
+    caster: &Character,
+    spell_db: &'a crate::sdk::database::SpellDatabase,
+) -> Vec<&'a Spell> {
+    let mut spells: Vec<&Spell> = spell_db
+        .all_spells()
+        .into_iter()
+        .filter_map(|id| spell_db.get_spell(id))
+        .filter(|s| {
+            matches!(
+                can_cast_exploration_spell(caster, s, false),
+                Ok(())
+                    | Err(SpellError::NotEnoughSP { .. })
+                    | Err(SpellError::NotEnoughGems { .. })
+            )
+        })
+        .collect();
+    spells.sort_by_key(|s| (s.level, s.id));
+    spells
 }
 
 // ── Systems ───────────────────────────────────────────────────────────────────
 
-/// Spawns the spell-casting overlay when the game enters `SpellCasting` mode.
+/// Renders the centered egui spell-casting modal when the game is in
+/// [`GameMode::SpellCasting`].
 ///
-/// Idempotent: if the overlay already exists the system returns immediately.
-/// If the mode is not `SpellCasting` the system also returns immediately.
-pub fn setup_spell_casting_ui(
-    mut commands: Commands,
-    global_state: Res<GlobalState>,
-    existing: Query<Entity, With<SpellCastingOverlay>>,
-) {
-    // Only active in SpellCasting mode.
-    if !matches!(global_state.0.mode, GameMode::SpellCasting(_)) {
-        return;
-    }
-
-    // Only spawn once.
-    if !existing.is_empty() {
-        return;
-    }
-
-    // ── Root full-screen dim overlay ─────────────────────────────────────────
-    commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                left: Val::Px(0.0),
-                top: Val::Px(0.0),
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                display: Display::Flex,
-                align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center,
-                ..default()
-            },
-            BackgroundColor(OVERLAY_BG),
-            SpellCastingOverlay,
-        ))
-        .with_children(|root| {
-            // ── Centre panel ─────────────────────────────────────────────────
-            root.spawn((
-                Node {
-                    flex_direction: FlexDirection::Column,
-                    min_width: Val::Px(380.0),
-                    max_width: Val::Px(480.0),
-                    min_height: Val::Px(200.0),
-                    max_height: Val::Percent(75.0),
-                    padding: UiRect::all(Val::Px(16.0)),
-                    row_gap: Val::Px(8.0),
-                    overflow: Overflow::scroll_y(),
-                    border_radius: BorderRadius::all(Val::Px(10.0)),
-                    ..default()
-                },
-                BackgroundColor(PANEL_BG),
-            ))
-            .with_children(|panel| {
-                // Title placeholder — updated each frame by update_spell_casting_ui.
-                panel.spawn((
-                    Text::new("Spell Casting"),
-                    TextFont {
-                        font_size: FontSize::Px(BODY_FONT_SIZE),
-                        ..default()
-                    },
-                    TextColor(TITLE_COLOR),
-                    SpellCastingTitle,
-                ));
-
-                // Content area — children rebuilt each frame.
-                panel.spawn((
-                    Node {
-                        flex_direction: FlexDirection::Column,
-                        row_gap: Val::Px(4.0),
-                        width: Val::Percent(100.0),
-                        ..default()
-                    },
-                    SpellCastingContent,
-                ));
-
-                // Hint line — static.
-                panel.spawn((
-                    Text::new("↑↓ Navigate   Enter Confirm   Esc Cancel"),
-                    TextFont {
-                        font_size: FontSize::Px(LABEL_FONT_SIZE),
-                        ..default()
-                    },
-                    TextColor(HINT_COLOR),
-                    SpellCastingHint,
-                ));
-            });
-        });
-}
-
-/// Despawns the spell-casting overlay when the game leaves `SpellCasting` mode.
-pub fn cleanup_spell_casting_ui(
-    mut commands: Commands,
-    global_state: Res<GlobalState>,
-    existing: Query<Entity, With<SpellCastingOverlay>>,
-) {
-    if matches!(global_state.0.mode, GameMode::SpellCasting(_)) {
-        return;
-    }
-    for entity in existing.iter() {
-        commands.entity(entity).despawn();
-    }
-}
-
-/// Updates the panel title and list content every frame while in SpellCasting mode.
-///
-/// Rebuilds the [`SpellCastingContent`] children on every frame to reflect the
-/// current cursor position and step.  This is intentionally simple: the list
-/// is short (≤6 party members or ≤40 spells) so per-frame rebuilds are cheap.
-#[allow(clippy::too_many_arguments)]
-pub fn update_spell_casting_ui(
-    mut commands: Commands,
+/// Uses `Option<EguiContexts>` so headless tests without `EguiPlugin` no-op
+/// cleanly. Emits [`SpellCastingUiAction`] messages for all mouse clicks.
+pub fn spell_casting_ui_system(
+    mut contexts: Option<EguiContexts>,
     global_state: Res<GlobalState>,
     content: Option<Res<GameContent>>,
-    mut title_query: Query<&mut Text, (With<SpellCastingTitle>, Without<SpellCastingHint>)>,
-    mut hint_query: Query<&mut Text, (With<SpellCastingHint>, Without<SpellCastingTitle>)>,
-    content_query: Query<Entity, With<SpellCastingContent>>,
-    children_query: Query<&Children>,
+    mut scroll_req: Option<ResMut<SpellCastingScrollRequest>>,
+    mut actions: MessageWriter<SpellCastingUiAction>,
 ) {
     let sc = match &global_state.0.mode {
-        GameMode::SpellCasting(sc) => sc,
+        GameMode::SpellCasting(sc) => sc.clone(),
         _ => return,
     };
 
-    // ── Update title ─────────────────────────────────────────────────────────
-    let title_str = match sc.step {
+    let Some(ref mut contexts) = contexts else {
+        return;
+    };
+    let ctx = match contexts.ctx_mut() {
+        Ok(ctx) => ctx,
+        Err(_) => return,
+    };
+
+    let scroll_into_view = scroll_req
+        .as_mut()
+        .map(|req| std::mem::take(&mut req.0))
+        .unwrap_or(false);
+
+    let title = match sc.step {
         SpellCastingStep::SelectCaster => "Select Caster",
         SpellCastingStep::SelectSpell => "Select Spell",
         SpellCastingStep::SelectMapTarget => "Jump Destination",
         SpellCastingStep::SelectTarget => "Select Target",
         SpellCastingStep::ShowResult => "Spell Cast",
     };
-    for mut text in title_query.iter_mut() {
-        if text.0 != title_str {
-            text.0 = title_str.to_string();
-        }
-    }
-
-    // ── Update hint ──────────────────────────────────────────────────────────
-    let hint_str = match sc.step {
-        SpellCastingStep::SelectMapTarget => {
-            "\u{2190}\u{2192} X  \u{2191}\u{2193} Y  Enter Confirm  Esc Back"
-        }
-        _ => "\u{2191}\u{2193} Navigate   Enter Confirm   Esc Cancel",
-    };
-    for mut text in hint_query.iter_mut() {
-        if text.0 != hint_str {
-            text.0 = hint_str.to_string();
-        }
-    }
-
-    // ── Rebuild content children ──────────────────────────────────────────────
-    let Ok(content_entity) = content_query.single() else {
-        return;
+    let hints: &[&str] = match sc.step {
+        SpellCastingStep::SelectMapTarget => &["[Esc] Cancel", "[Enter] Jump", "[Arrows] Move"],
+        SpellCastingStep::ShowResult => &["[Esc/Enter] Continue"],
+        _ => &[
+            "[Esc] Cancel",
+            "[Enter] Confirm",
+            "[\u{2191}\u{2193}] Navigate",
+        ],
     };
 
-    // Despawn existing children.
-    if let Ok(children) = children_query.get(content_entity) {
-        let child_entities: Vec<Entity> = children.iter().collect();
-        for child in child_entities {
-            commands.entity(child).despawn();
-        }
-    }
+    let mut emitted: Option<SpellCastingUiAction> = None;
 
-    // Spawn updated children based on current step.
-    commands
-        .entity(content_entity)
-        .with_children(|list| match sc.step {
-            SpellCastingStep::SelectCaster => {
-                build_caster_rows(list, sc, &global_state);
-            }
-            SpellCastingStep::SelectSpell => {
-                build_spell_rows(list, sc, &global_state, content.as_deref());
-            }
-            SpellCastingStep::SelectMapTarget => {
-                build_map_target_rows(list, sc, &global_state);
-            }
-            SpellCastingStep::SelectTarget => {
-                build_target_rows(list, sc, &global_state);
-            }
-            SpellCastingStep::ShowResult => {
-                build_result_rows(list, sc);
+    egui::Window::new("exploration_spell_casting_window")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .min_width(420.0)
+        .show(ctx, |ui| {
+            title_bar_with_hints(ui, title, hints);
+            ui.add_space(4.0);
+
+            match sc.step {
+                SpellCastingStep::SelectCaster => {
+                    emitted = render_caster_step(ui, &sc, &global_state, content.as_deref());
+                }
+                SpellCastingStep::SelectSpell => {
+                    emitted = render_spell_step(
+                        ui,
+                        &sc,
+                        &global_state,
+                        content.as_deref(),
+                        scroll_into_view,
+                    );
+                }
+                SpellCastingStep::SelectTarget => {
+                    emitted = render_target_step(ui, &sc, &global_state);
+                }
+                SpellCastingStep::SelectMapTarget => {
+                    emitted = render_map_target_step(ui, &sc, &global_state);
+                }
+                SpellCastingStep::ShowResult => {
+                    emitted = render_result_step(ui, &sc);
+                }
             }
         });
+
+    if let Some(action) = emitted {
+        actions.write(action);
+    }
+}
+
+/// Applies mouse-emitted [`SpellCastingUiAction`] messages in `PostUpdate`
+/// after the egui pass finishes.
+pub fn spell_casting_action_system(
+    mut action_reader: MessageReader<SpellCastingUiAction>,
+    mut global_state: ResMut<GlobalState>,
+    content: Option<Res<GameContent>>,
+    mut game_log: Option<ResMut<GameLog>>,
+    mut game_rng: Option<ResMut<crate::game::resources::GameRng>>,
+) {
+    let mut fallback_rng = crate::game::resources::GameRng::fallback_std_rng();
+    let rng: &mut rand::rngs::StdRng = match game_rng.as_deref_mut() {
+        Some(gr) => gr.rng(),
+        None => &mut fallback_rng,
+    };
+
+    for &action in action_reader.read() {
+        apply_spell_casting_action(
+            action,
+            &mut global_state,
+            content.as_deref(),
+            &mut game_log,
+            rng,
+        );
+    }
 }
 
 /// Handles keyboard input while in `SpellCasting` mode.
 ///
 /// Reads raw keyboard state (arrow keys, Enter, Escape) and drives the
-/// multi-step flow by mutating [`GlobalState`].
+/// multi-step flow by mutating [`GlobalState`] through
+/// [`apply_spell_casting_action`].
 #[allow(clippy::too_many_arguments)]
 pub fn handle_spell_casting_input(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
@@ -332,13 +359,12 @@ pub fn handle_spell_casting_input(
     content: Option<Res<GameContent>>,
     mut game_log: Option<ResMut<GameLog>>,
     mut game_rng: Option<ResMut<crate::game::resources::GameRng>>,
+    mut scroll_req: Option<ResMut<SpellCastingScrollRequest>>,
 ) {
     if !matches!(global_state.0.mode, GameMode::SpellCasting(_)) {
         return;
     }
 
-    // Resolve the deterministic gameplay RNG (falling back to a standalone
-    // generator only in minimal test apps where the resource is absent).
     let mut fallback_rng = crate::game::resources::GameRng::fallback_std_rng();
     let rng: &mut rand::rngs::StdRng = match game_rng.as_deref_mut() {
         Some(gr) => gr.rng(),
@@ -351,7 +377,72 @@ pub fn handle_spell_casting_input(
 
     // ── Escape: cancel ────────────────────────────────────────────────────────
     if kb.just_pressed(KeyCode::Escape) {
-        global_state.0.exit_spell_casting();
+        apply_spell_casting_action(
+            SpellCastingUiAction::Dismiss,
+            &mut global_state,
+            content.as_deref(),
+            &mut game_log,
+            rng,
+        );
+        return;
+    }
+
+    let step = match &global_state.0.mode {
+        GameMode::SpellCasting(sc) => sc.step,
+        _ => return,
+    };
+
+    // ── SelectMapTarget: directional stepping + Enter confirm ────────────────
+    if step == SpellCastingStep::SelectMapTarget {
+        if kb.just_pressed(KeyCode::ArrowUp) || kb.just_pressed(KeyCode::KeyW) {
+            apply_spell_casting_action(
+                SpellCastingUiAction::MoveMapTarget(0, -1),
+                &mut global_state,
+                content.as_deref(),
+                &mut game_log,
+                rng,
+            );
+            return;
+        }
+        if kb.just_pressed(KeyCode::ArrowDown) || kb.just_pressed(KeyCode::KeyS) {
+            apply_spell_casting_action(
+                SpellCastingUiAction::MoveMapTarget(0, 1),
+                &mut global_state,
+                content.as_deref(),
+                &mut game_log,
+                rng,
+            );
+            return;
+        }
+        if kb.just_pressed(KeyCode::ArrowLeft) || kb.just_pressed(KeyCode::KeyA) {
+            apply_spell_casting_action(
+                SpellCastingUiAction::MoveMapTarget(-1, 0),
+                &mut global_state,
+                content.as_deref(),
+                &mut game_log,
+                rng,
+            );
+            return;
+        }
+        if kb.just_pressed(KeyCode::ArrowRight) || kb.just_pressed(KeyCode::KeyD) {
+            apply_spell_casting_action(
+                SpellCastingUiAction::MoveMapTarget(1, 0),
+                &mut global_state,
+                content.as_deref(),
+                &mut game_log,
+                rng,
+            );
+            return;
+        }
+        if kb.just_pressed(KeyCode::Enter) || kb.just_pressed(KeyCode::Space) {
+            apply_spell_casting_action(
+                SpellCastingUiAction::ConfirmMapTarget,
+                &mut global_state,
+                content.as_deref(),
+                &mut game_log,
+                rng,
+            );
+        }
         return;
     }
 
@@ -370,141 +461,227 @@ pub fn handle_spell_casting_input(
 
     if up {
         sc.cursor_up(item_count);
+        if let Some(ref mut req) = scroll_req {
+            req.0 = true;
+        }
         return;
     }
     if down {
         sc.cursor_down(item_count);
+        if let Some(ref mut req) = scroll_req {
+            req.0 = true;
+        }
         return;
     }
     if !confirm {
         return;
     }
 
-    // ── Confirm action per step ───────────────────────────────────────────────
-    let step = sc.step;
     let selected_row = sc.selected_row;
 
-    match step {
-        SpellCastingStep::SelectCaster => {
-            // Find the `selected_row`-th party member.
-            let party_len = {
-                if let GameMode::SpellCasting(_) = &global_state.0.mode {
-                    global_state.0.party.members.len()
-                } else {
-                    return;
-                }
+    let action = match step {
+        SpellCastingStep::SelectCaster => Some(SpellCastingUiAction::SelectCaster(selected_row)),
+        SpellCastingStep::SelectSpell => {
+            let (_, spell_ids) = collect_castable_spell_ids(&global_state.0, content.as_deref());
+            spell_ids
+                .get(selected_row)
+                .copied()
+                .map(SpellCastingUiAction::SelectSpell)
+        }
+        SpellCastingStep::SelectTarget => global_state
+            .0
+            .party
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| !m.conditions.is_fatal())
+            .nth(selected_row)
+            .map(|(i, _)| SpellCastingUiAction::SelectTarget(i)),
+        SpellCastingStep::SelectMapTarget => None,
+        SpellCastingStep::ShowResult => Some(SpellCastingUiAction::Dismiss),
+    };
+
+    if let Some(action) = action {
+        apply_spell_casting_action(
+            action,
+            &mut global_state,
+            content.as_deref(),
+            &mut game_log,
+            rng,
+        );
+    }
+}
+
+/// Applies a [`SpellCastingUiAction`] to [`GlobalState`], executing casts and
+/// step transitions identically for both keyboard and mouse triggers.
+pub fn apply_spell_casting_action(
+    action: SpellCastingUiAction,
+    global_state: &mut GlobalState,
+    content: Option<&GameContent>,
+    game_log: &mut Option<ResMut<GameLog>>,
+    rng: &mut impl rand::Rng,
+) {
+    if !matches!(global_state.0.mode, GameMode::SpellCasting(_)) {
+        return;
+    }
+
+    match action {
+        SpellCastingUiAction::Dismiss => {
+            global_state.0.exit_spell_casting();
+        }
+        SpellCastingUiAction::Back => {
+            let step = match &global_state.0.mode {
+                GameMode::SpellCasting(sc) => sc.step,
+                _ => return,
             };
-            if selected_row < party_len {
+            match step {
+                SpellCastingStep::SelectSpell => {
+                    if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                        sc.step = SpellCastingStep::SelectCaster;
+                        sc.selected_row = sc.caster_index;
+                    }
+                }
+                SpellCastingStep::SelectTarget | SpellCastingStep::SelectMapTarget => {
+                    if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                        sc.step = SpellCastingStep::SelectSpell;
+                        sc.selected_row = 0;
+                    }
+                }
+                SpellCastingStep::SelectCaster | SpellCastingStep::ShowResult => {
+                    global_state.0.exit_spell_casting();
+                }
+            }
+        }
+        SpellCastingUiAction::SelectCaster(idx) => {
+            let can_pick = global_state
+                .0
+                .party
+                .members
+                .get(idx)
+                .map(|member| {
+                    let has_spells = content.map(|c| {
+                        !collect_visible_exploration_spells(member, &c.db().spells).is_empty()
+                    });
+                    spell_caster_gate(member, has_spells).is_ok()
+                })
+                .unwrap_or(false);
+            if can_pick {
                 if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
-                    sc.caster_index = selected_row;
+                    sc.caster_index = idx;
                     sc.step = SpellCastingStep::SelectSpell;
                     sc.selected_row = 0;
                 }
             }
         }
-
-        SpellCastingStep::SelectSpell => {
-            // Collect castable spell IDs for this caster.
-            let spell_id = {
-                let (caster_index, spell_ids) =
-                    collect_castable_spell_ids(&global_state.0, content.as_deref());
-                if let Some(&id) = spell_ids.get(selected_row) {
-                    Some((caster_index, id))
-                } else {
-                    None
-                }
-            };
-
-            if let Some((caster_index, spell_id)) = spell_id {
-                // Look up the target type and effect type for routing.
-                let spell_target = content
-                    .as_deref()
-                    .and_then(|c| c.db().spells.get_spell(spell_id))
-                    .map(|s| s.target);
-
-                let is_jump = content
-                    .as_deref()
-                    .and_then(|c| c.db().spells.get_spell(spell_id))
-                    .map(|s| {
-                        matches!(
-                            s.effective_effect_type(),
-                            SpellEffectType::Utility {
-                                utility_type: UtilityType::Teleport {
-                                    destination: TeleportDestination::Jump,
-                                },
-                            }
-                        )
-                    })
-                    .unwrap_or(false);
-
-                if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
-                    sc.select_spell(spell_id);
-                    sc.caster_index = caster_index;
-                }
-
-                if is_jump {
-                    // Jump requires a map-target selection step.
-                    // Initialise the cursor at the party's current position.
-                    let (start_x, start_y) = {
-                        let pos = global_state.0.world.party_position;
-                        (pos.x, pos.y)
-                    };
-                    if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
-                        sc.select_map_target(start_x, start_y);
-                        sc.step = SpellCastingStep::SelectMapTarget;
-                        sc.selected_row = 0;
+        SpellCastingUiAction::SelectSpell(spell_id) => {
+            // Enforce SP & gem cost gate consistently for both mouse and keyboard.
+            if let (GameMode::SpellCasting(sc), Some(c)) = (&global_state.0.mode, content) {
+                if let (Some(caster), Some(spell)) = (
+                    global_state.0.party.members.get(sc.caster_index),
+                    c.db().spells.get_spell(spell_id),
+                ) {
+                    if exploration_spell_cost_gate(spell, caster.sp.current, caster.gems).is_err() {
+                        return;
                     }
-                } else {
-                    match spell_target {
-                        Some(SpellTarget::SingleCharacter) => {
-                            // Need target selection step.
-                            if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
-                                sc.step = SpellCastingStep::SelectTarget;
-                                sc.selected_row = 0;
-                            }
+                }
+            }
+
+            let spell_target = content
+                .and_then(|c| c.db().spells.get_spell(spell_id))
+                .map(|s| s.target);
+
+            let is_jump = content
+                .and_then(|c| c.db().spells.get_spell(spell_id))
+                .map(|s| {
+                    matches!(
+                        s.effective_effect_type(),
+                        SpellEffectType::Utility {
+                            utility_type: UtilityType::Teleport {
+                                destination: TeleportDestination::Jump,
+                            },
                         }
-                        _ => {
-                            // Execute immediately.
-                            execute_exploration_cast(
-                                &mut global_state,
-                                content.as_deref(),
-                                &mut game_log,
-                                rng,
-                            );
+                    )
+                })
+                .unwrap_or(false);
+
+            if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                sc.select_spell(spell_id);
+            }
+
+            if is_jump {
+                let pos = global_state.0.world.party_position;
+                if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                    sc.select_map_target(pos.x, pos.y);
+                    sc.step = SpellCastingStep::SelectMapTarget;
+                    sc.selected_row = 0;
+                }
+            } else {
+                match spell_target {
+                    Some(SpellTarget::SingleCharacter) => {
+                        if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                            sc.step = SpellCastingStep::SelectTarget;
+                            sc.selected_row = 0;
                         }
+                    }
+                    _ => {
+                        let _ = execute_exploration_cast(global_state, content, game_log, rng);
                     }
                 }
             }
         }
-
-        SpellCastingStep::SelectTarget => {
-            // Select a living party member at `selected_row`.
-            let target_idx = {
-                let members = &global_state.0.party.members;
-                members
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, m)| !m.conditions.is_fatal())
-                    .nth(selected_row)
-                    .map(|(i, _)| i)
-            };
-
-            if let Some(target_idx) = target_idx {
+        SpellCastingUiAction::SelectTarget(target_idx) => {
+            if target_idx < global_state.0.party.members.len() {
                 if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
                     sc.select_target(target_idx);
                 }
-                execute_exploration_cast(&mut global_state, content.as_deref(), &mut game_log, rng);
+                let _ = execute_exploration_cast(global_state, content, game_log, rng);
             }
         }
-
-        SpellCastingStep::SelectMapTarget => {
-            // All input for this step is handled by the early-return block above.
-            // This arm exists solely to satisfy exhaustiveness.
+        SpellCastingUiAction::MoveMapTarget(dx, dy) => {
+            let map_bounds = global_state
+                .0
+                .world
+                .get_map(global_state.0.world.current_map)
+                .map(|m| (m.width as i32, m.height as i32));
+            if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                let mut nx = sc.map_target_x + dx;
+                let mut ny = sc.map_target_y + dy;
+                if let Some((w, h)) = map_bounds {
+                    if w > 0 && h > 0 {
+                        nx = nx.clamp(0, w - 1);
+                        ny = ny.clamp(0, h - 1);
+                    }
+                }
+                sc.select_map_target(nx, ny);
+            }
         }
+        SpellCastingUiAction::ConfirmMapTarget => {
+            let (tx, ty) = match &global_state.0.mode {
+                GameMode::SpellCasting(sc) => (sc.map_target_x, sc.map_target_y),
+                _ => return,
+            };
+            let target_pos = Position::new(tx, ty);
+            let map_id = global_state.0.world.current_map;
+            let is_valid = global_state
+                .0
+                .world
+                .get_map(map_id)
+                .and_then(|m| m.get_tile(target_pos))
+                .map(|t| !t.blocked)
+                .unwrap_or(false);
 
-        SpellCastingStep::ShowResult => {
-            // Dismiss — restore previous mode.
-            global_state.0.exit_spell_casting();
+            if !is_valid {
+                if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                    sc.show_result(format!(
+                        "Cannot jump to ({tx}, {ty}): tile is blocked or out of bounds."
+                    ));
+                }
+                return;
+            }
+
+            if execute_exploration_cast(global_state, content, game_log, rng) {
+                global_state.0.world.set_party_position(target_pos);
+            }
         }
     }
 }
@@ -566,28 +743,29 @@ fn collect_castable_spell_ids(
     let Some(content_ref) = content else {
         return (caster_index, Vec::new());
     };
-    let spells = get_castable_exploration_spells(caster, &content_ref.db().spells, false);
+    let spells = collect_visible_exploration_spells(caster, &content_ref.db().spells);
     let ids: Vec<_> = spells.iter().map(|s| s.id).collect();
     (caster_index, ids)
 }
 
 /// Executes the pending exploration spell cast, applies the result to game
-/// state, and advances the UI to the `ShowResult` step.
+/// state, advances the UI to `ShowResult`, and returns `true` if the cast
+/// succeeded (`Ok`).
 fn execute_exploration_cast(
     global_state: &mut GlobalState,
     content: Option<&GameContent>,
     game_log: &mut Option<ResMut<GameLog>>,
     rng: &mut impl rand::Rng,
-) {
+) -> bool {
     let (caster_index, spell_id, target) = {
         let sc = match &global_state.0.mode {
             GameMode::SpellCasting(sc) => sc,
-            _ => return,
+            _ => return false,
         };
 
         let spell_id = match sc.selected_spell_id {
             Some(id) => id,
-            None => return,
+            None => return false,
         };
 
         let spell_target_type = content
@@ -616,7 +794,7 @@ fn execute_exploration_cast(
             if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
                 sc.show_result("Spell not found.".to_string());
             }
-            return;
+            return false;
         }
     };
 
@@ -715,8 +893,7 @@ fn execute_exploration_cast(
                 }
                 TeleportDestination::Jump => {
                     // The world-state change (party position) is applied by
-                    // handle_spell_casting_input after target validation;
-                    // nothing to do here.
+                    // `apply_spell_casting_action` when this returns `true`.
                     tracing::debug!("Jump teleport: position will be applied by caller.");
                 }
             }
@@ -732,209 +909,351 @@ fn execute_exploration_cast(
     if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
         sc.show_result(message);
     }
+    result.is_ok()
 }
 
-// ── UI row builders ───────────────────────────────────────────────────────────
+// ── egui step renderers ───────────────────────────────────────────────────────
 
-/// Builds the party member rows for the `SelectCaster` step.
-fn build_caster_rows(
-    list: &mut ChildSpawnerCommands<'_>,
-    sc: &SpellCastingState,
-    global_state: &GlobalState,
-) {
-    let members = &global_state.0.party.members;
-    if members.is_empty() {
-        list.spawn((
-            Text::new("No party members."),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(DISABLED_ROW_COLOR),
-        ));
-        return;
-    }
-    for (i, member) in members.iter().enumerate() {
-        let selected = i == sc.selected_row;
-        let sp_text = format!(
-            "{} [SP {}/{}]",
-            member.name, member.sp.current, member.sp.base
-        );
-        spawn_row(list, &sp_text, selected, false);
-    }
-}
-
-/// Builds the spell list rows for the `SelectSpell` step.
-fn build_spell_rows(
-    list: &mut ChildSpawnerCommands<'_>,
+/// Renders the `SelectCaster` step with one-click party member rows.
+fn render_caster_step(
+    ui: &mut egui::Ui,
     sc: &SpellCastingState,
     global_state: &GlobalState,
     content: Option<&GameContent>,
-) {
-    let Some(caster) = global_state.0.party.members.get(sc.caster_index) else {
-        list.spawn((
-            Text::new("No caster selected."),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(DISABLED_ROW_COLOR),
-        ));
-        return;
-    };
+) -> Option<SpellCastingUiAction> {
+    let mut emitted = None;
+    let members = &global_state.0.party.members;
 
-    let Some(content_ref) = content else {
-        list.spawn((
-            Text::new("Content not available."),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(DISABLED_ROW_COLOR),
-        ));
-        return;
-    };
+    if members.is_empty() {
+        ui.colored_label(UI_HINT_COLOR, "No party members.");
+    } else {
+        for (i, member) in members.iter().enumerate() {
+            let has_spells = content
+                .map(|c| !collect_visible_exploration_spells(member, &c.db().spells).is_empty());
+            let gate = spell_caster_gate(member, has_spells);
+            let highlight = if i == sc.selected_row {
+                RowHighlight::KeyboardFocused
+            } else {
+                RowHighlight::None
+            };
 
-    let spells = get_castable_exploration_spells(caster, &content_ref.db().spells, false);
-
-    if spells.is_empty() {
-        list.spawn((
-            Text::new("No castable spells."),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(DISABLED_ROW_COLOR),
-        ));
-        return;
+            ui.push_id(("spell_caster_row", i), |ui| {
+                let label = format!(
+                    "{} ({})  SP {}/{}",
+                    member.name, member.class_id, member.sp.current, member.sp.base
+                );
+                if let Err(reason) = gate {
+                    let resp = selectable_row(ui, highlight, false, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(&label).color(egui::Color32::GRAY));
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let _ = gated_button(ui, "Select", Err(reason));
+                                },
+                            );
+                        });
+                    });
+                    resp.on_hover_text(reason);
+                } else {
+                    let resp = selectable_row(ui, highlight, false, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(&label)
+                                    .color(egui::Color32::WHITE)
+                                    .strong(),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if gated_button(ui, "Select", Ok(())) {
+                                        emitted = Some(SpellCastingUiAction::SelectCaster(i));
+                                    }
+                                },
+                            );
+                        });
+                    });
+                    if emitted.is_none() && resp.clicked() {
+                        emitted = Some(SpellCastingUiAction::SelectCaster(i));
+                    }
+                }
+            });
+            ui.add_space(2.0);
+        }
     }
 
-    for (i, spell) in spells.iter().enumerate() {
-        let selected = i == sc.selected_row;
-        let label = if spell.gem_cost > 0 {
-            format!(
-                "L{} {} — {} SP {} Gems",
-                spell.level, spell.name, spell.sp_cost, spell.gem_cost
-            )
-        } else {
-            format!("L{} {} — {} SP", spell.level, spell.name, spell.sp_cost)
-        };
-        spawn_row(list, &label, selected, false);
-    }
+    ui.add_space(6.0);
+    ui.separator();
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button("Cancel").clicked() {
+            emitted = Some(SpellCastingUiAction::Dismiss);
+        }
+    });
+
+    emitted
 }
 
-/// Builds the party member rows for the `SelectTarget` step.
-fn build_target_rows(
-    list: &mut ChildSpawnerCommands<'_>,
+/// Renders the `SelectSpell` step inside a scrollable list with one-click cast
+/// buttons gated on the caster's SP and gems.
+fn render_spell_step(
+    ui: &mut egui::Ui,
     sc: &SpellCastingState,
     global_state: &GlobalState,
-) {
-    let living: Vec<_> = global_state
+    content: Option<&GameContent>,
+    scroll_into_view: bool,
+) -> Option<SpellCastingUiAction> {
+    let mut emitted = None;
+
+    if let (Some(caster), Some(content_ref)) =
+        (global_state.0.party.members.get(sc.caster_index), content)
+    {
+        let caster_gems = caster.gems;
+        ui.label(
+            egui::RichText::new(format!(
+                "Caster: {}  |  SP: {}/{}  |  Gems: {}",
+                caster.name, caster.sp.current, caster.sp.base, caster_gems
+            ))
+            .color(egui::Color32::from_rgb(200, 220, 255)),
+        );
+        ui.add_space(4.0);
+
+        let spells = collect_visible_exploration_spells(caster, &content_ref.db().spells);
+        if spells.is_empty() {
+            ui.colored_label(UI_HINT_COLOR, "No castable spells.");
+        } else {
+            egui::ScrollArea::vertical()
+                .id_salt("exploration_spell_list")
+                .auto_shrink([true, false])
+                .max_height(280.0)
+                .show(ui, |ui| {
+                    for (i, spell) in spells.iter().enumerate() {
+                        let is_focused = i == sc.selected_row;
+                        let highlight = if is_focused {
+                            RowHighlight::KeyboardFocused
+                        } else {
+                            RowHighlight::None
+                        };
+                        let gate =
+                            exploration_spell_cost_gate(spell, caster.sp.current, caster_gems);
+                        let target_tag = match spell.target {
+                            SpellTarget::Self_ => "Self",
+                            SpellTarget::SingleCharacter => "Single",
+                            SpellTarget::AllCharacters => "Party",
+                            _ => "Map",
+                        };
+                        let cost_str = if spell.gem_cost > 0 {
+                            format!("{} SP, {} Gems", spell.sp_cost, spell.gem_cost)
+                        } else {
+                            format!("{} SP", spell.sp_cost)
+                        };
+
+                        ui.push_id(("exploration_spell_row", spell.id), |ui| {
+                            let resp = selectable_row(
+                                ui,
+                                highlight,
+                                is_focused && scroll_into_view,
+                                |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            let color = if gate.is_ok() {
+                                                egui::Color32::WHITE
+                                            } else {
+                                                egui::Color32::GRAY
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "L{} {}  [{}]",
+                                                    spell.level, spell.name, target_tag
+                                                ))
+                                                .strong()
+                                                .color(color),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(cost_str)
+                                                    .small()
+                                                    .color(UI_HINT_COLOR),
+                                            );
+                                        });
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                if gated_button(ui, "Cast", gate) {
+                                                    emitted = Some(
+                                                        SpellCastingUiAction::SelectSpell(spell.id),
+                                                    );
+                                                }
+                                            },
+                                        );
+                                    });
+                                },
+                            );
+                            if emitted.is_none() && gate.is_ok() && resp.clicked() {
+                                emitted = Some(SpellCastingUiAction::SelectSpell(spell.id));
+                            }
+                        });
+                        ui.add_space(2.0);
+                    }
+                });
+        }
+    } else {
+        ui.colored_label(UI_HINT_COLOR, "Spell data unavailable.");
+    }
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.button("Back").clicked() {
+            emitted = Some(SpellCastingUiAction::Back);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                emitted = Some(SpellCastingUiAction::Dismiss);
+            }
+        });
+    });
+
+    emitted
+}
+
+/// Renders the `SelectTarget` step with one-click living party member rows.
+fn render_target_step(
+    ui: &mut egui::Ui,
+    sc: &SpellCastingState,
+    global_state: &GlobalState,
+) -> Option<SpellCastingUiAction> {
+    let mut emitted = None;
+    let living: Vec<(usize, &Character)> = global_state
         .0
         .party
         .members
         .iter()
-        .filter(|m| !m.conditions.is_fatal())
+        .enumerate()
+        .filter(|(_, m)| !m.conditions.is_fatal())
         .collect();
 
     if living.is_empty() {
-        list.spawn((
-            Text::new("No valid targets."),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(DISABLED_ROW_COLOR),
-        ));
-        return;
+        ui.colored_label(UI_HINT_COLOR, "No valid targets.");
+    } else {
+        for (row_idx, (party_idx, member)) in living.iter().enumerate() {
+            let highlight = if row_idx == sc.selected_row {
+                RowHighlight::KeyboardFocused
+            } else {
+                RowHighlight::None
+            };
+            ui.push_id(("spell_target_row", party_idx), |ui| {
+                let resp = selectable_row(ui, highlight, false, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  [HP {}/{}]",
+                                member.name, member.hp.current, member.hp.base
+                            ))
+                            .color(egui::Color32::WHITE),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button("Target").clicked() {
+                                emitted = Some(SpellCastingUiAction::SelectTarget(*party_idx));
+                            }
+                        });
+                    });
+                });
+                if emitted.is_none() && resp.clicked() {
+                    emitted = Some(SpellCastingUiAction::SelectTarget(*party_idx));
+                }
+            });
+            ui.add_space(2.0);
+        }
     }
 
-    for (i, member) in living.iter().enumerate() {
-        let selected = i == sc.selected_row;
-        let hp_text = format!(
-            "{} [HP {}/{}]",
-            member.name, member.hp.current, member.hp.base
-        );
-        spawn_row(list, &hp_text, selected, false);
-    }
+    ui.add_space(6.0);
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.button("Back").clicked() {
+            emitted = Some(SpellCastingUiAction::Back);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                emitted = Some(SpellCastingUiAction::Dismiss);
+            }
+        });
+    });
+
+    emitted
 }
 
-/// Builds the coordinate display row for the `SelectMapTarget` step.
-///
-/// Shows the current map ID and the cursor's (x, y) tile position.  The player
-/// uses arrow keys to move the cursor before confirming with Enter.
-fn build_map_target_rows(
-    list: &mut ChildSpawnerCommands<'_>,
+/// Renders the `SelectMapTarget` step with directional `N`/`S`/`E`/`W` step
+/// buttons and a `Jump Here` confirmation button.
+fn render_map_target_step(
+    ui: &mut egui::Ui,
     sc: &SpellCastingState,
     global_state: &GlobalState,
-) {
+) -> Option<SpellCastingUiAction> {
+    let mut emitted = None;
     let map_id = global_state.0.world.current_map;
-    let coord_text = format!(
-        "Map: {}    X: {}    Y: {}",
-        map_id, sc.map_target_x, sc.map_target_y,
+
+    ui.label(
+        egui::RichText::new(format!(
+            "Map {}  —  Target ({}, {})",
+            map_id, sc.map_target_x, sc.map_target_y
+        ))
+        .strong()
+        .color(egui::Color32::YELLOW),
     );
-    spawn_row(list, &coord_text, true, false);
+    ui.add_space(6.0);
+
+    ui.horizontal(|ui| {
+        if ui.button("N (Y-1)").clicked() {
+            emitted = Some(SpellCastingUiAction::MoveMapTarget(0, -1));
+        }
+        if ui.button("S (Y+1)").clicked() {
+            emitted = Some(SpellCastingUiAction::MoveMapTarget(0, 1));
+        }
+        if ui.button("W (X-1)").clicked() {
+            emitted = Some(SpellCastingUiAction::MoveMapTarget(-1, 0));
+        }
+        if ui.button("E (X+1)").clicked() {
+            emitted = Some(SpellCastingUiAction::MoveMapTarget(1, 0));
+        }
+        ui.add_space(8.0);
+        if ui.button("Jump Here").clicked() {
+            emitted = Some(SpellCastingUiAction::ConfirmMapTarget);
+        }
+    });
+
+    ui.add_space(6.0);
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.button("Back").clicked() {
+            emitted = Some(SpellCastingUiAction::Back);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Cancel").clicked() {
+                emitted = Some(SpellCastingUiAction::Dismiss);
+            }
+        });
+    });
+
+    emitted
 }
 
-/// Builds the result display rows for the `ShowResult` step.
-fn build_result_rows(list: &mut ChildSpawnerCommands<'_>, sc: &SpellCastingState) {
+/// Renders the `ShowResult` step with a clickable `OK` button.
+fn render_result_step(ui: &mut egui::Ui, sc: &SpellCastingState) -> Option<SpellCastingUiAction> {
+    let mut emitted = None;
     let msg = sc
         .feedback_message
         .as_deref()
         .unwrap_or("The spell was cast.");
-    list.spawn((
-        Text::new(msg.to_string()),
-        TextFont {
-            font_size: FontSize::Px(BODY_FONT_SIZE),
-            ..default()
-        },
-        TextColor(Color::srgb(0.8, 1.0, 0.8)),
-    ));
-    list.spawn((
-        Text::new("Press Enter or Esc to continue."),
-        TextFont {
-            font_size: FontSize::Px(LABEL_FONT_SIZE),
-            ..default()
-        },
-        TextColor(HINT_COLOR),
-    ));
-}
 
-/// Spawns a single selectable row in the list.
-fn spawn_row(list: &mut ChildSpawnerCommands<'_>, label: &str, selected: bool, disabled: bool) {
-    let text_color = if disabled {
-        DISABLED_ROW_COLOR
-    } else if selected {
-        SELECTED_ROW_COLOR
-    } else {
-        NORMAL_ROW_COLOR
-    };
-
-    let bg = if selected {
-        SELECTED_ROW_BG
-    } else {
-        Color::NONE
-    };
-
-    list.spawn((
-        Node {
-            width: Val::Percent(100.0),
-            padding: UiRect::axes(Val::Px(6.0), Val::Px(3.0)),
-            border_radius: BorderRadius::all(Val::Px(4.0)),
-            ..default()
-        },
-        BackgroundColor(bg),
-    ))
-    .with_children(|row| {
-        row.spawn((
-            Text::new(label.to_string()),
-            TextFont {
-                font_size: FontSize::Px(BODY_FONT_SIZE),
-                ..default()
-            },
-            TextColor(text_color),
-        ));
+    ui.label(egui::RichText::new(msg).color(egui::Color32::from_rgb(180, 240, 180)));
+    ui.add_space(8.0);
+    ui.separator();
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button("OK").clicked() {
+            emitted = Some(SpellCastingUiAction::Dismiss);
+        }
     });
+
+    emitted
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -946,17 +1265,83 @@ mod tests {
     use crate::application::GameState;
 
     #[test]
-    fn test_spell_casting_overlay_is_marker_component() {
-        // SpellCastingOverlay is a zero-sized marker — just verify it compiles
-        // and is Clone + Copy.
-        let _a: SpellCastingOverlay = SpellCastingOverlay;
-        let _b = _a; // Copy
+    fn test_apply_spell_casting_action_select_caster_and_back_and_dismiss() {
+        use crate::domain::character::{Alignment, Character, Sex};
+
+        let mut app = App::new();
+        app.add_plugins(ExplorationSpellPlugin);
+        let mut state = GameState::new();
+        state.party.members.push(Character::new(
+            "Aria".to_string(),
+            "human".to_string(),
+            "cleric".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        ));
+        state.enter_spell_casting_with_caster_select();
+        app.insert_resource(GlobalState(state));
+
+        // Select caster 0 via mouse action message.
+        app.world_mut()
+            .resource_mut::<Messages<SpellCastingUiAction>>()
+            .write(SpellCastingUiAction::SelectCaster(0));
+        app.update();
+
+        {
+            let gs = app.world().resource::<GlobalState>();
+            match &gs.0.mode {
+                GameMode::SpellCasting(sc) => {
+                    assert_eq!(sc.step, SpellCastingStep::SelectSpell);
+                    assert_eq!(sc.caster_index, 0);
+                }
+                other => panic!("expected SpellCasting, got {other:?}"),
+            }
+        }
+
+        // Back returns to SelectCaster.
+        app.world_mut()
+            .resource_mut::<Messages<SpellCastingUiAction>>()
+            .write(SpellCastingUiAction::Back);
+        app.update();
+        {
+            let gs = app.world().resource::<GlobalState>();
+            match &gs.0.mode {
+                GameMode::SpellCasting(sc) => assert_eq!(sc.step, SpellCastingStep::SelectCaster),
+                other => panic!("expected SpellCasting, got {other:?}"),
+            }
+        }
+
+        // Dismiss returns to Exploration.
+        app.world_mut()
+            .resource_mut::<Messages<SpellCastingUiAction>>()
+            .write(SpellCastingUiAction::Dismiss);
+        app.update();
+        assert!(matches!(
+            app.world().resource::<GlobalState>().0.mode,
+            GameMode::Exploration
+        ));
     }
 
     #[test]
-    fn test_spell_casting_content_is_marker_component() {
-        let _a: SpellCastingContent = SpellCastingContent;
-        let _b = _a;
+    fn test_apply_spell_casting_action_move_map_target_updates_coordinates() {
+        let mut app = App::new();
+        app.add_plugins(ExplorationSpellPlugin);
+        let state = make_map_target_state(3, 5);
+        app.insert_resource(GlobalState(state));
+
+        app.world_mut()
+            .resource_mut::<Messages<SpellCastingUiAction>>()
+            .write(SpellCastingUiAction::MoveMapTarget(1, -2));
+        app.update();
+
+        let gs = app.world().resource::<GlobalState>();
+        match &gs.0.mode {
+            GameMode::SpellCasting(sc) => {
+                assert_eq!(sc.map_target_x, 4);
+                assert_eq!(sc.map_target_y, 3);
+            }
+            other => panic!("expected SpellCasting, got {other:?}"),
+        }
     }
 
     #[test]
@@ -1315,5 +1700,125 @@ mod tests {
         } else {
             panic!("expected SpellCasting mode");
         }
+    }
+
+    #[test]
+    fn test_spell_caster_and_cost_gates_return_expected() {
+        use crate::domain::character::{Alignment, Character, Condition, Sex};
+        use crate::domain::magic::types::{Spell, SpellContext, SpellSchool, SpellTarget};
+
+        let mut hero = Character::new(
+            "Cleric".to_string(),
+            "human".to_string(),
+            "cleric".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        assert_eq!(spell_caster_gate(&hero, Some(true)), Ok(()));
+        assert_eq!(
+            spell_caster_gate(&hero, Some(false)),
+            Err("No castable exploration spells")
+        );
+        hero.conditions.add(Condition::DEAD);
+        assert_eq!(
+            spell_caster_gate(&hero, Some(true)),
+            Err("Character is incapacitated")
+        );
+
+        let spell = Spell::new(
+            0x0101,
+            "Light",
+            SpellSchool::Cleric,
+            1,
+            3,
+            1,
+            SpellContext::Anytime,
+            SpellTarget::AllCharacters,
+            "Lights the dark",
+            None,
+            0,
+            false,
+        );
+        assert_eq!(
+            exploration_spell_cost_gate(&spell, 2, 5),
+            Err("Not enough SP")
+        );
+        assert_eq!(
+            exploration_spell_cost_gate(&spell, 5, 0),
+            Err("Not enough gems")
+        );
+        assert_eq!(exploration_spell_cost_gate(&spell, 3, 1), Ok(()));
+    }
+
+    #[test]
+    fn test_confirm_map_target_does_not_teleport_when_cast_fails() {
+        use crate::domain::character::{Alignment, Character, Sex};
+        use crate::domain::magic::types::{
+            Spell, SpellContext, SpellEffectType, SpellSchool, SpellTarget, TeleportDestination,
+            UtilityType,
+        };
+        use crate::domain::world::{Map, World};
+        use crate::sdk::database::ContentDatabase;
+
+        let mut db = ContentDatabase::new();
+        let mut jump = Spell::new(
+            0x0201,
+            "Jump",
+            SpellSchool::Sorcerer,
+            1,
+            5,
+            0,
+            SpellContext::Anytime,
+            SpellTarget::Self_,
+            "Teleports party",
+            None,
+            0,
+            false,
+        );
+        jump.effect_type = Some(SpellEffectType::Utility {
+            utility_type: UtilityType::Teleport {
+                destination: TeleportDestination::Jump,
+            },
+        });
+        db.spells.add_spell(jump).unwrap();
+
+        let mut state = GameState::new();
+        let mut world = World::new();
+        world.add_map(Map::new(1, "Test".to_string(), "Test".to_string(), 10, 10));
+        world.set_current_map(1);
+        world.set_party_position(Position::new(1, 1));
+        state.world = world;
+
+        let mut caster = Character::new(
+            "Mage".to_string(),
+            "human".to_string(),
+            "sorcerer".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        caster.sp.base = 10;
+        caster.sp.current = 0; // Insufficient SP — Jump cast must fail!
+        state.party.members.push(caster);
+        state.enter_spell_casting(0);
+        if let GameMode::SpellCasting(sc) = &mut state.mode {
+            sc.select_spell(0x0201);
+            sc.select_map_target(5, 5);
+            sc.step = SpellCastingStep::SelectMapTarget;
+        }
+
+        let mut app = App::new();
+        app.add_plugins(ExplorationSpellPlugin);
+        app.insert_resource(GlobalState(state));
+        app.insert_resource(GameContent::new(db));
+        app.world_mut()
+            .write_message(SpellCastingUiAction::ConfirmMapTarget);
+        app.update();
+
+        let gs = app.world().resource::<GlobalState>();
+        assert_eq!(
+            gs.0.world.party_position,
+            Position::new(1, 1),
+            "party must NOT teleport when Jump spell fails due to insufficient SP"
+        );
     }
 }

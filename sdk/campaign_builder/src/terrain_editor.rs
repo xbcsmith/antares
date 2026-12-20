@@ -25,6 +25,7 @@ use crate::ui_helpers::{
 use antares::domain::types::TerrainId;
 use antares::domain::world::terrain::{
     builtin_terrain_definitions, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+    DEFAULT_TERRAIN_UV_SCALE,
 };
 use eframe::egui;
 use std::collections::HashMap;
@@ -34,6 +35,12 @@ use std::collections::HashMap;
 /// IDs 13 000–13 099 are reserved for built-in and engine-defined terrain.
 /// Campaign authors must allocate IDs ≥ 13 100 for their custom terrain.
 const CAMPAIGN_TERRAIN_START: TerrainId = 13_100;
+
+/// Minimum allowed terrain UV scale in the editor UI.
+const MIN_TERRAIN_UV_SCALE: f32 = 0.0625;
+
+/// Maximum allowed terrain UV scale in the editor UI.
+const MAX_TERRAIN_UV_SCALE: f32 = 32.0;
 
 // ─── Editor mode ─────────────────────────────────────────────────────────────
 
@@ -524,6 +531,8 @@ impl TerrainEditorState {
             blocked: false,
             height: 0.0,
             color: [0.5, 0.5, 0.5],
+            normal_texture_path: None,
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         });
         self.mode = TerrainEditorMode::Edit;
     }
@@ -613,6 +622,46 @@ impl TerrainEditorState {
                                 }
                             }
                         });
+                        ui.end_row();
+
+                        ui.label("Normal Map Path:");
+                        ui.horizontal(|ui| {
+                            let mut normal_path_text =
+                                buf.normal_texture_path.clone().unwrap_or_default();
+                            let response = ui.add(
+                                egui::TextEdit::singleline(&mut normal_path_text)
+                                    .hint_text("(none)"),
+                            );
+                            if response.changed() {
+                                let trimmed = normal_path_text.trim();
+                                if trimmed.is_empty() {
+                                    buf.normal_texture_path = None;
+                                } else {
+                                    buf.normal_texture_path = Some(normal_path_text);
+                                }
+                            }
+                            if ui.small_button("Browse...").clicked() {
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
+                                    .pick_file()
+                                {
+                                    buf.normal_texture_path =
+                                        Some(make_relative(&path, campaign_dir_owned.as_ref()));
+                                }
+                            }
+                            if ui.small_button("Clear").clicked() {
+                                buf.normal_texture_path = None;
+                            }
+                        });
+                        ui.end_row();
+
+                        ui.label("UV Scale:");
+                        ui.add(
+                            egui::DragValue::new(&mut buf.uv_scale)
+                                .range(MIN_TERRAIN_UV_SCALE..=MAX_TERRAIN_UV_SCALE)
+                                .speed(0.05)
+                                .fixed_decimals(2),
+                        );
                         ui.end_row();
 
                         ui.label("Roughness:");
@@ -705,13 +754,17 @@ impl TerrainEditorState {
                 ui.ctx().request_repaint();
             }
             if ui.button("💾 Save").clicked() {
-                // Normalize the edit buffer's texture path before committing
+                // Normalize the edit buffer's texture paths before committing
                 // it to defs so that any absolute path (typed, pasted, or
                 // loaded from an older terrain.ron) is stripped to the
                 // campaign-relative form.
                 if let Some(b) = self.edit_buffer.as_mut() {
                     b.texture_path = make_relative(
                         std::path::Path::new(&b.texture_path),
+                        campaign_dir_owned.as_ref(),
+                    );
+                    b.normal_texture_path = normalize_optional_path(
+                        &b.normal_texture_path,
                         campaign_dir_owned.as_ref(),
                     );
                 }
@@ -724,6 +777,10 @@ impl TerrainEditorState {
                 for def in defs.iter_mut() {
                     def.texture_path = make_relative(
                         std::path::Path::new(&def.texture_path),
+                        campaign_dir_owned.as_ref(),
+                    );
+                    def.normal_texture_path = normalize_optional_path(
+                        &def.normal_texture_path,
                         campaign_dir_owned.as_ref(),
                     );
                 }
@@ -835,6 +892,26 @@ fn show_terrain_preview(
             );
             ui.end_row();
 
+            ui.label("Normal Map:");
+            match def.normal_texture_path.as_deref() {
+                Some(path) if !path.is_empty() => {
+                    ui.label(
+                        egui::RichText::new(path)
+                            .small()
+                            .monospace()
+                            .color(egui::Color32::GRAY),
+                    );
+                }
+                _ => {
+                    ui.label(egui::RichText::new("(none)").small().weak().italics());
+                }
+            }
+            ui.end_row();
+
+            ui.label("UV Scale:");
+            ui.label(format!("{:.2}", def.uv_scale));
+            ui.end_row();
+
             ui.label("Roughness:");
             ui.label(format!("{:.2}", def.roughness));
             ui.end_row();
@@ -935,6 +1012,19 @@ pub(crate) fn make_relative(
         .unwrap_or_else(|| abs_path.to_string_lossy().into_owned())
 }
 
+/// Normalizes an optional texture path to campaign-relative form via [`make_relative`].
+///
+/// Empty or whitespace-only paths are collapsed to `None`.
+pub(crate) fn normalize_optional_path(
+    path: &Option<String>,
+    base: Option<&std::path::PathBuf>,
+) -> Option<String> {
+    path.as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| make_relative(std::path::Path::new(s), base))
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -956,6 +1046,8 @@ mod tests {
             blocked: false,
             height: 0.0,
             color: [0.5, 0.5, 0.5],
+            normal_texture_path: None,
+            uv_scale: DEFAULT_TERRAIN_UV_SCALE,
         }
     }
 
@@ -1023,6 +1115,37 @@ mod tests {
         // apply_edit consumes the buffer.
         assert!(state.edit_buffer.is_none());
         assert!(state.edit_index.is_none());
+    }
+
+    #[test]
+    fn test_terrain_editor_preserves_normal_texture_path_and_uv_scale() {
+        let mut defs = vec![terrain_definition(13100, "Rocky Slope")];
+        let mut state = TerrainEditorState::new();
+        state.enter_edit(0, &defs);
+
+        let base = std::path::PathBuf::from("/home/user/campaigns/tutorial");
+        let abs_normal = Some(
+            "/home/user/campaigns/tutorial/assets/textures/terrain/rocky_slope_normal.png"
+                .to_string(),
+        );
+
+        let buf = state.edit_buffer.as_mut().unwrap();
+        buf.normal_texture_path = normalize_optional_path(&abs_normal, Some(&base));
+        buf.uv_scale = 0.5;
+
+        state.apply_edit(&mut defs);
+
+        assert_eq!(
+            defs[0].normal_texture_path.as_deref(),
+            Some("assets/textures/terrain/rocky_slope_normal.png")
+        );
+        assert!((defs[0].uv_scale - 0.5).abs() < f32::EPSILON);
+
+        // Whitespace-only optional paths normalize to None.
+        assert_eq!(
+            normalize_optional_path(&Some("   ".to_string()), Some(&base)),
+            None
+        );
     }
 
     #[test]
@@ -1135,6 +1258,8 @@ mod tests {
             blocked: true,
             height: 1.5,
             color: [0.8, 0.2, 0.1],
+            normal_texture_path: Some("assets/textures/terrain/custom_lava_normal.png".to_string()),
+            uv_scale: 0.75,
         };
 
         let ron_config = ron::ser::PrettyConfig::new()
@@ -1152,5 +1277,7 @@ mod tests {
         assert_eq!(parsed.blocked, def.blocked);
         assert!((parsed.height - def.height).abs() < f32::EPSILON);
         assert_eq!(parsed.color, def.color);
+        assert_eq!(parsed.normal_texture_path, def.normal_texture_path);
+        assert!((parsed.uv_scale - def.uv_scale).abs() < f32::EPSILON);
     }
 }

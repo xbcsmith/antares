@@ -6,6 +6,171 @@ history for the full record.
 
 ---
 
+## Fix: Inventory, Merchant, Container, and Multi-Column egui Panel Layouts
+
+Fixed broken panel layouts introduced during the egui modernization where
+`ui.allocate_ui(...)` calls nested inside `ui.horizontal(...)` inherited
+`Layout::left_to_right(Align::Center)`, causing panel headers, equipment strips,
+and scrollable item lists to render horizontally in the vertical center of each
+panel and causing right-aligned action buttons to overlap item names.
+
+- Replaced `ui.allocate_ui` with `ui.allocate_ui_with_layout(..., Layout::top_down(Align::LEFT), ...)`
+  in `inventory_ui.rs` (`render_character_panel`), `merchant_inventory_ui.rs`
+  (`render_character_sell_panel`, `render_merchant_stock_panel`),
+  `container_inventory_ui.rs` (`render_character_stash_panel`,
+  `render_container_items_panel`), `ui_helpers.rs` (`three_column`, fixing
+  `skill_training_ui.rs`), and `character_sheet_ui.rs` (`render_party_overview`).
+- Clamped outer panel `Frame` `max_size` and inner `ScrollArea::vertical`
+  `max_height` (with `ui.set_min_width(ui.available_width())`), and fixed
+  inter-row spacing in `inventory_ui::render_item_grid` so 2-row 6-character
+  Multi View panels never overflow vertically.
+- Added `inventory_ui_common::item_row_with_actions`, which lays out
+  right-aligned action buttons first and places a left-aligned, truncating
+  `LayoutJob` label in the remaining width so buttons never overlap item text.
+- Added headless `egui::Context` layout geometry regression tests in
+  `ui_helpers.rs`, `inventory_ui_common.rs`, `inventory_ui.rs`,
+  `merchant_inventory_ui.rs`, and `container_inventory_ui.rs`.
+
+---
+
+<<<<<<< Updated upstream
+## Egui Mouse Input Fix and Interactive UI Modernization
+
+Fixed dead mouse input across all `egui` screens in Antares (`bevy 0.19` +
+`bevy_egui 0.41` + `egui 0.35`) and modernized all 15 interactive management
+and overlay screens with Acrux-style mouse ergonomics while preserving
+Antares's separate vintage-RPG screens and full keyboard navigation.
+
+### Root cause and schedule migration
+
+- `EguiPlugin::default()` enables multi-pass (`EguiPrimaryContextPass`), so
+  `egui` systems registered in `Update` painted visuals while `begin_pass()` in
+  `PostUpdate` wiped widget hit-test rects before pointer hit-testing.
+- Migrated all 13 existing `egui` plugins (`inventory_ui`,
+  `merchant_inventory_ui`, `container_inventory_ui`, `inn_ui`, `temple_ui`,
+  `training_ui`, `skill_training_ui`, `character_sheet_ui`, `spellbook_ui`,
+  `lock_ui`, `trap_notification_ui`, `recruitment_dialog`, and fullscreen game
+  log in `ui`) so keyboard input runs in `Update`, `egui` rendering runs in
+  `EguiPrimaryContextPass`, and selection/action/cleanup systems run in
+  `PostUpdate.after(EguiPostUpdateSet::EndPass)`.
+- Enabled `EguiGlobalSettings::enable_absorb_bevy_input_system = true` in
+  `src/bin/antares.rs` and added headless-safe `ui_helpers::egui_not_using_pointer`
+  to guard Bevy UI click handlers (`hud.rs`, `ui.rs`) against pointer
+  bleed-through.
+- Fixed widget-level click defects: extracted `lock_prompt_input_system` into
+  `Update`, added `Sense::click()` on `skill_training_ui` rows, made
+  `spellbook_ui` tabs/rows/`Cast Spell` clickable, made `render_character_strip`
+  clickable for `merchant_inventory_ui` and `container_inventory_ui`, and
+  removed overlapping dummy full-card buttons in `inn_ui`.
+
+### Shared egui primitives and screen modernization
+
+- Added `RowHighlight`, `gated_button`, and `selectable_row` with `///` docs
+  and examples in `src/game/systems/ui_helpers.rs`.
+- Replaced manual `painter` + `ui.new_child(UiBuilder::new().max_rect(...))`
+  rect slicing in `inventory_ui.rs`, `merchant_inventory_ui.rs`, and
+  `container_inventory_ui.rs` with standard `egui::Frame`, `ScrollArea`,
+  `selectable_row`, and inline one-click action buttons (`Equip`, `Use`, `Give`
+  popover, `Drop`, `Buy`, `Sell`, `Take`, `Stash`, `Take All`/`Take Gold`/`Take
+  Gems`) gated with clear disabled hover tooltips.
+- Upgraded `temple_ui.rs`, `training_ui.rs`, `skill_training_ui.rs`,
+  `inn_ui.rs`, `spellbook_ui.rs`, `character_sheet_ui.rs`, `lock_ui.rs`,
+  `trap_notification_ui.rs`, `recruitment_dialog.rs`, and fullscreen game log
+  in `ui.rs` with one-click rows/cards, `gated_button` preconditions,
+  synchronized mouse+keyboard focus, `title_bar_with_hints`, and clickable
+  `Close`/`Exit` buttons.
+
+### Exploration Spell Casting and Rest overlays converted to egui
+
+- Converted `src/game/systems/exploration_spells.rs` from per-frame Bevy UI
+  entity despawn/respawn churn to `spell_casting_ui_system` in
+  `EguiPrimaryContextPass` emitting `SpellCastingUiAction` consumed by
+  `spell_casting_action_system` in `PostUpdate.after(EguiPostUpdateSet::EndPass)`
+  across all 5 steps (`SelectCaster`, `SelectSpell`, `SelectTarget`,
+  `SelectMapTarget`, `ShowResult`).
+- Converted `src/game/systems/rest.rs` from hidden Bevy UI overlays to
+  `rest_ui_system` in `EguiPrimaryContextPass` with food-gated 4h/8h/12h
+  duration buttons and an `egui::ProgressBar` resting overlay, scheduling
+  `(process_rest, handle_rest_complete).chain().after(EguiPostUpdateSet::EndPass)`
+  once per frame in `PostUpdate` so `RestTickTimer` ticks once per frame and
+  handles both keyboard and mouse triggers on the same frame.
+=======
+## Mountain Texture Fix and rock_variant Rendering
+
+Two related rendering bugs fixed in the terrain splat material pipeline.
+
+### Mountain Texture Bug (SDK-MOUNTAIN-01)
+
+`control_map` was created as `Rgba8Uint` and declared as `texture_2d<u32>` in
+the WGSL shader. Integer texture loads (`textureLoad` on `texture_2d<u32>`) are
+unreliable on some Metal/Vulkan drivers and silently return zero for all texels,
+causing every tile — including Mountain — to fall back to atlas layer 0 (Ground
+texture).
+
+Fix: change `control_map` to `Rgba8Unorm` / `texture_2d<f32>`. Layer indices
+(0–31) are stored as raw `u8` bytes in CPU memory; the GPU receives each as
+`layer / 255.0`. The shader converts back with `u32(round(val * 255.0))`.
+
+Files changed:
+
+- `src/game/systems/terrain_splat_material.rs` — `TextureFormat::Rgba8Uint` →
+  `TextureFormat::Rgba8Unorm`; `sample_type = "u_int"` → `sample_type = "float"`
+- `assets/shaders/terrain_splat.wgsl` — `texture_2d<u32>` → `texture_2d<f32>`;
+  load now uses `ids_raw` float intermediate and `round(... * 255.0)` conversion
+
+### rock_variant Rendering
+
+`RockVariant` (Smooth / Jagged / Layered / Crystal) was stored per-tile and
+serialised correctly, but was never read by the render pipeline. Mountain tiles
+always rendered identically regardless of which variant was set.
+
+Fix: add a `metadata_map` texture (binding 108) to `TerrainSplatExtension`.
+The R channel encodes rock_variant as a normalised byte for Mountain tiles;
+non-Mountain tiles store 0 (Smooth = no effect). The shader applies
+post-sampling effects per variant:
+
+- **Smooth (0)**: no change — standard mountain texture.
+- **Jagged (1)**: 20 % darker albedo, +0.12 roughness.
+- **Layered (2)**: horizontal sedimentary banding every ~1.5 world-units using
+  `fract(world_pos.y × 0.667)`.
+- **Crystal (3)**: subtle blue-grey tint (×0.85/0.92/1.08), −0.15 roughness
+  (more specular).
+
+Files changed:
+
+- `src/game/systems/terrain_splat_material.rs` — new `metadata_map` field on
+  `TerrainSplatExtension`; new `build_rock_variant_metadata_map(map, terrain_db)`
+  function
+- `assets/shaders/terrain_splat.wgsl` — `@binding(108) var metadata_map`;
+  rock_variant effect block inserted before final normal assignment
+- `src/game/systems/map.rs` — `build_rock_variant_metadata_map` called in
+  `spawn_map` and `metadata_map` wired into `TerrainSplatExtension`
+
+New tests: `test_mountain_terrain_maps_to_different_layer_than_ground`,
+`test_build_rock_variant_metadata_map_mountain_tiles_encoded`.
+>>>>>>> Stashed changes
+
+---
+
+## Tutorial Town Square Map Resize (20x20 to 25x25)
+
+`campaigns/tutorial/data/maps/map_1.ron` grew from 20x20 to 25x25 to relieve the
+cramped layout around the mountains.
+
+- Every building interior grew by one tile in each dimension: Inn 3x5 to 4x6,
+  General Store 3x5 to 4x6, Elder's house 3x6 to 4x7, Temple 4x7 to 5x8, and the
+  mountain chamber behind the Barred Passage 5x1 to 6x2.
+- Buildings now sit against the map edges (west column, north-east corner, south
+  edge), the fountain is centred at (12, 12), and the Dark Forest portal is
+  anchored in the south-east corner.
+- All events, NPC placements, and landscape placements were remapped to the new
+  layout. Furniture keeps its position relative to its room corners.
+- `map_2.ron` return portal destination changed from (19, 11) to (24, 14) and
+  `campaign.ron` `starting_position` from (9, 17) to (12, 18).
+- Verified with `antares-sdk campaign validate campaigns/tutorial`.
+
+---
+
 ## GLB On-Demand Loading — Startup Overload Fix
 
 Pre-loading all 89 campaign GLBs at startup overwhelmed the `IoTaskPool`.
@@ -793,11 +958,13 @@ available.
 **Migration procedure** — once GLB files are available for any registry entry:
 
 1. Convert embedded PNG/JPEG textures to KTX2:
+
    ```bash
    gltf-transform ktx2 input.glb output_ktx2.glb \
      --slots "baseColorTexture,normalTexture,metallicRoughnessTexture" \
      --codec uastc
    ```
+
 2. Open Campaign Builder → Importer → load KTX2 GLB → select **Raw GLB** export
    mode with the matching `ExportType` (Landscape / Furniture / Item / ObjectMesh).
 3. Export to tutorial campaign; the importer copies the `.glb` to

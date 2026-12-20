@@ -21,7 +21,7 @@
 use crate::application::GameMode;
 use crate::game::resources::GlobalState;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
@@ -33,10 +33,8 @@ pub struct TrapNotificationPlugin;
 
 impl Plugin for TrapNotificationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            Update,
-            (trap_notification_input_system, trap_notification_ui_system).chain(),
-        );
+        app.add_systems(Update, trap_notification_input_system)
+            .add_systems(EguiPrimaryContextPass, trap_notification_ui_system);
     }
 }
 
@@ -111,14 +109,16 @@ pub fn trap_notification_ui_system(
         .min_width(320.0)
         .show(ctx, |ui| {
             // ── Title ─────────────────────────────────────────────────────
-            if trap_state.avoided {
-                ui.heading(format!(
-                    "\u{1f6e1} Trap Avoided \u{2014} {}",
-                    trap_state.trap_name
-                ));
+            let title = if trap_state.avoided {
+                format!("Trap Avoided \u{2014} {}", trap_state.trap_name)
             } else {
-                ui.heading(format!("\u{26a0} Trap! \u{2014} {}", trap_state.trap_name));
-            }
+                format!("Trap! \u{2014} {}", trap_state.trap_name)
+            };
+            crate::game::systems::ui_helpers::title_bar_with_hints(
+                ui,
+                title,
+                &["[ESC/Enter] Continue"],
+            );
 
             if !trap_state.trap_description.is_empty() {
                 ui.add_space(2.0);
@@ -127,9 +127,8 @@ pub fn trap_notification_ui_system(
                         .italics()
                         .color(egui::Color32::LIGHT_GRAY),
                 );
+                ui.separator();
             }
-
-            ui.separator();
 
             // ── Body ──────────────────────────────────────────────────────
             if trap_state.avoided {
@@ -138,8 +137,8 @@ pub fn trap_notification_ui_system(
                 ui.label(egui::RichText::new("Party Damage Report:").strong());
                 ui.add_space(4.0);
 
-                for result in &trap_state.member_results {
-                    ui.push_id(&result.name, |ui| {
+                for (idx, result) in trap_state.member_results.iter().enumerate() {
+                    ui.push_id((idx, &result.name), |ui| {
                         ui.horizontal(|ui| {
                             ui.label(egui::RichText::new(format!("{:<16}", result.name)).strong());
                             ui.label(format!("took {} damage", result.damage_taken));

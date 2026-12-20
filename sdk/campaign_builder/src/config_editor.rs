@@ -25,7 +25,10 @@
 
 use crate::ui_helpers::{EditorToolbar, ToolbarAction};
 use antares::game::resources::grass_quality_settings::GrassPerformanceLevel;
-use antares::sdk::game_config::{CameraMode, FontConfig, GameConfig, ShadowQuality};
+use antares::sdk::game_config::{
+    CameraMode, FontConfig, GameConfig, ShadowQuality, MAX_TERRAIN_SUBDIVISIONS,
+    MIN_TERRAIN_SUBDIVISIONS,
+};
 
 #[cfg(test)]
 use antares::sdk::game_config::LevelingConfig;
@@ -497,6 +500,33 @@ impl ConfigEditorState {
             }
             show_minimap_response
                 .on_hover_text("Show or hide the exploration mini map in the top-right HUD");
+
+            // Terrain Subdivisions
+            ui.horizontal(|ui| {
+                ui.label("Terrain Subdivisions:");
+                let subdivisions_response = ui.add(egui::Slider::new(
+                    &mut self.game_config.graphics.terrain_subdivisions,
+                    MIN_TERRAIN_SUBDIVISIONS..=MAX_TERRAIN_SUBDIVISIONS,
+                ));
+                if subdivisions_response.changed() {
+                    *unsaved_changes = true;
+                }
+                subdivisions_response.on_hover_text(
+                    "Mesh subdivisions per tile axis for smooth terrain (1-8; higher values produce smoother slopes)",
+                );
+            });
+
+            // Terrain Splatting & Anti-Tiling
+            let terrain_splatting_response = ui.checkbox(
+                &mut self.game_config.graphics.terrain_splatting,
+                "Enable Terrain Splatting & Anti-Tiling",
+            );
+            if terrain_splatting_response.changed() {
+                *unsaved_changes = true;
+            }
+            terrain_splatting_response.on_hover_text(
+                "Enable multi-layer terrain texture splatting and anti-tiling shader effects",
+            );
 
             ui.add_space(5.0);
         });

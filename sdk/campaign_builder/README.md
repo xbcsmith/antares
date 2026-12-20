@@ -46,8 +46,9 @@ serialised to RON format.
 - **Races Editor** — race definitions and stat modifiers
 - **Conditions Editor** — status condition definitions
 - **Proficiencies Editor** — proficiency definitions with validation
-- **Landscape Editor** — reusable static environment definitions grouped by
-  category, with mesh availability and texture validation preview status
+- **Landscape Editor** — reusable static `.glb` environment definitions grouped by
+  category, with species tag editing (`oak`, `pine`, `birch`, `willow`, `dead`,
+  `shrub`, `palm`) and mesh registry validation status
 
 ### Map Editor
 
@@ -96,11 +97,11 @@ serialised to RON format.
 
 - **Import Formats**: Load `.obj`/MTL or `.glb` model files
 - **Export Targets**: Creature, Item, Furniture, and Landscape
-- **Landscape Output**: Writes mesh RON below `assets/meshes/landscape/` or
-  `assets/meshes/landscape/<category>/`, copies textures below
-  `assets/textures/landscape/<asset_stem>/`, upserts
-  `data/landscape_mesh_registry.ron`, and upserts `data/landscape.ron` or the
-  configured landscape file
+- **Landscape Output**: Writes `.glb` models and thin `.ron` wrappers below
+  `assets/meshes/landscape/` or `assets/meshes/landscape/<category>/` (and copies
+  external textures below `assets/textures/landscape/<asset_stem>/` for non-GLB
+  imports), upserts `data/landscape_mesh_registry.ron`, and upserts
+  `data/landscape.ron` or the configured landscape file
 - **Immediate Reload**: Landscape exports switch back to the Landscape tab and
   reload definitions without restarting the Campaign Builder
 
@@ -213,6 +214,16 @@ make sdk
 - Max party size should be 1–10
 - Data files should use `.ron` extension
 
+#### Landscape & Mesh Asset Validation
+
+- `.glb` landscape vegetation and prop assets are managed through the **Landscape**
+  editor and **Model Importer** / mesh editors using the 3-tier registry
+  (`data/landscape.ron` -> `data/landscape_mesh_registry.ron` -> thin `.ron` wrappers
+  referencing `.glb` files with embedded PBR textures).
+- Validation verifies campaign-relative `assets/` paths and mesh registry references;
+  legacy standalone tree/foliage PNG texture checks are retired and
+  not required for `.glb` campaigns.
+
 ### Campaign File Structure
 
 ```
@@ -232,9 +243,8 @@ my_campaign/
 │       ├── town.ron
 │       └── dungeon.ron
 └── assets/
-    ├── meshes/landscape/
-    ├── textures/landscape/
-    └── textures/trees/
+    ├── meshes/landscape/    # Landscape .glb models and thin .ron wrappers
+    └── textures/landscape/  # Optional textures for non-GLB landscape props
 ```
 
 Use **Tools → Refresh File Tree** to update the file browser after external changes.

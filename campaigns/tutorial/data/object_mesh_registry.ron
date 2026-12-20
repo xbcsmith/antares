@@ -39,4 +39,9 @@
         name: "Tall Iron Gate",
         filepath: "assets/meshes/objects/tall_iron_gate.ron",
     ),
+    (
+        id: 12010,
+        name: "Short Sword",
+        filepath: "assets/items/weapons/short_sword.ron",
+    ),
 ]

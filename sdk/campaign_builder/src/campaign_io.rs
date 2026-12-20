@@ -2066,6 +2066,10 @@ impl CampaignBuilderApp {
                             std::path::Path::new(&def.texture_path),
                             Some(campaign_dir),
                         ),
+                        normal_texture_path: terrain_editor::normalize_optional_path(
+                            &def.normal_texture_path,
+                            Some(campaign_dir),
+                        ),
                         ..def.clone()
                     })
                     .collect();
@@ -2726,11 +2730,8 @@ impl CampaignBuilderApp {
             .validation_errors
             .extend(self.generate_category_status_checks());
 
-        // Validate required runtime terrain tree and grass textures through existing SDK surfaces.
+        // Validate required runtime grass textures through existing SDK surfaces.
         if let Some(asset_manager) = self.asset_manager.as_ref() {
-            self.validation_state
-                .validation_errors
-                .extend(self.validate_tree_texture_assets(asset_manager));
             self.validation_state
                 .validation_errors
                 .extend(self.validate_grass_texture_assets(asset_manager));
@@ -3729,30 +3730,6 @@ impl CampaignBuilderApp {
         } else {
             std::process::exit(0);
         }
-    }
-
-    /// Converts asset-manager tree texture diagnostics into validation-panel results.
-    pub fn validate_tree_texture_assets(
-        &self,
-        asset_manager: &asset_manager::AssetManager,
-    ) -> Vec<validation::ValidationResult> {
-        asset_manager
-            .validate_tree_texture_assets()
-            .into_iter()
-            .map(|issue| {
-                let mut result = validation::ValidationResult::error(
-                    validation::ValidationCategory::Assets,
-                    issue.message,
-                )
-                .with_file_path(issue.expected_path.clone());
-
-                if let Some(actual_path) = issue.actual_path {
-                    result = result.with_file_path(actual_path);
-                }
-
-                result
-            })
-            .collect()
     }
 
     /// Converts asset-manager grass texture diagnostics into validation-panel results.

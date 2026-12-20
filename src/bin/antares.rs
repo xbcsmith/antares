@@ -45,7 +45,7 @@ use bevy::render::settings::{Backends, RenderCreation, WgpuSettings};
 use bevy::render::texture::{DefaultImageSampler, GpuImage};
 use bevy::render::{RenderApp, RenderPlugin, RenderStartup};
 use bevy::window::{MonitorSelection, PresentMode, WindowMode};
-use bevy_egui::EguiPlugin;
+use bevy_egui::{EguiGlobalSettings, EguiPlugin};
 use clap::Parser;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -228,24 +228,37 @@ fn main() {
     app.insert_resource(GraphicsConfigResource {
         msaa_samples: graphics_config.msaa_samples,
         shadow_quality: graphics_config.shadow_quality,
+        terrain_subdivisions: graphics_config.terrain_subdivisions,
+        terrain_splatting: graphics_config.terrain_splatting,
     })
-    .add_plugins(EguiPlugin::default())
-    .add_plugins(AntaresPlugin { campaign })
-    .add_plugins(MapRenderingPlugin)
-    .add_plugins(antares::game::systems::billboard::BillboardPlugin)
-    .add_plugins(CameraPlugin::new(camera_config))
-    .add_plugins(HudPlugin)
-    .add_plugins(antares::game::systems::input::InputPlugin::new(
-        controls_config,
-    ))
-    .add_plugins(antares::game::systems::events::EventPlugin)
-    .add_plugins(antares::game::systems::audio::AudioPlugin {
-        config: audio_config,
-        audio_dir,
-        audio_manifest,
-        audio_map,
-    })
-    .add_plugins(antares::game::systems::ui::UiPlugin);
+    .add_plugins(EguiPlugin::default());
+    // Absorb Bevy pointer/keyboard input when egui is actively using it so
+    // clicks on full-screen egui overlays do not bleed through to HUD or world.
+    app.world_mut()
+        .resource_mut::<EguiGlobalSettings>()
+        .enable_absorb_bevy_input_system = true;
+    app.add_plugins(bevy::pbr::MaterialPlugin::<
+        antares::game::systems::terrain_splat_material::TerrainSplatMaterial,
+    >::default())
+        .add_plugins(bevy::pbr::MaterialPlugin::<
+            antares::game::systems::water_material::WaterMaterial,
+        >::default())
+        .add_plugins(AntaresPlugin { campaign })
+        .add_plugins(MapRenderingPlugin)
+        .add_plugins(antares::game::systems::billboard::BillboardPlugin)
+        .add_plugins(CameraPlugin::new(camera_config))
+        .add_plugins(HudPlugin)
+        .add_plugins(antares::game::systems::input::InputPlugin::new(
+            controls_config,
+        ))
+        .add_plugins(antares::game::systems::events::EventPlugin)
+        .add_plugins(antares::game::systems::audio::AudioPlugin {
+            config: audio_config,
+            audio_dir,
+            audio_manifest,
+            audio_map,
+        })
+        .add_plugins(antares::game::systems::ui::UiPlugin);
 
     app.run();
 }
@@ -589,6 +602,10 @@ pub struct GraphicsConfigResource {
     pub msaa_samples: u32,
     /// Shadow rendering quality level
     pub shadow_quality: ShadowQuality,
+    /// Terrain mesh subdivisions per tile axis (`1..=8`)
+    pub terrain_subdivisions: u32,
+    /// Enable GPU terrain texture splatting and anti-tiling shader
+    pub terrain_splatting: bool,
 }
 
 #[cfg(test)]
@@ -634,15 +651,21 @@ mod tests {
             shadow_quality: ShadowQuality::Ultra,
             show_combat_monster_hp_bars: true,
             show_minimap: true,
+            terrain_subdivisions: 6,
+            terrain_splatting: false,
         };
 
         let resource = GraphicsConfigResource {
             msaa_samples: graphics.msaa_samples,
             shadow_quality: graphics.shadow_quality,
+            terrain_subdivisions: graphics.terrain_subdivisions,
+            terrain_splatting: graphics.terrain_splatting,
         };
 
         assert_eq!(resource.msaa_samples, 8);
         assert_eq!(resource.shadow_quality, ShadowQuality::Ultra);
+        assert_eq!(resource.terrain_subdivisions, 6);
+        assert!(!resource.terrain_splatting);
     }
 
     #[test]
@@ -656,6 +679,8 @@ mod tests {
             shadow_quality: ShadowQuality::Medium,
             show_combat_monster_hp_bars: true,
             show_minimap: true,
+            terrain_subdivisions: 4,
+            terrain_splatting: true,
         };
 
         let campaign = create_test_campaign(graphics.clone());
@@ -753,6 +778,11 @@ mod tests {
         assert!(default_graphics.vsync);
         assert_eq!(default_graphics.msaa_samples, 4);
         assert_eq!(default_graphics.shadow_quality, ShadowQuality::Medium);
+        assert_eq!(
+            default_graphics.terrain_subdivisions,
+            antares::sdk::game_config::DEFAULT_TERRAIN_SUBDIVISIONS
+        );
+        assert!(default_graphics.terrain_splatting);
     }
 
     #[test]
@@ -768,11 +798,15 @@ mod tests {
         let resource = GraphicsConfigResource {
             msaa_samples: 4,
             shadow_quality: ShadowQuality::High,
+            terrain_subdivisions: 4,
+            terrain_splatting: true,
         };
 
         let debug_output = format!("{:?}", resource);
         assert!(debug_output.contains("msaa_samples"));
         assert!(debug_output.contains("shadow_quality"));
+        assert!(debug_output.contains("terrain_subdivisions"));
+        assert!(debug_output.contains("terrain_splatting"));
     }
 
     #[test]

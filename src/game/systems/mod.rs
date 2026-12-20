@@ -3,7 +3,6 @@
 
 pub mod actor;
 pub mod advanced_grass;
-pub mod advanced_trees;
 pub mod animation;
 pub mod audio;
 pub mod billboard;
@@ -53,10 +52,14 @@ pub mod sky_bodies;
 pub mod spellbook_ui;
 pub mod sprite_uv_update;
 pub mod temple_ui;
+pub mod terrain_chunks;
+pub mod terrain_height;
 pub mod terrain_materials;
+pub mod terrain_splat_material;
 pub mod time;
 pub mod training_ui;
 pub mod trap_notification_ui;
 pub mod ui;
 pub mod ui_helpers;
 pub mod vegetation_placement;
+pub mod water_material;

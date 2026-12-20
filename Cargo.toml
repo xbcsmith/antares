@@ -52,10 +52,6 @@ name = "glb-migrate"
 path = "src/bin/glb_migrate.rs"
 
 [[bin]]
-name = "generate-foliage-textures"
-path = "src/bin/generate_foliage_textures.rs"
-
-[[bin]]
 name = "generate-normal-map"
 path = "src/bin/generate_normal_map.rs"
 

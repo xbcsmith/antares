@@ -4073,7 +4073,7 @@
                 conditions: [],
                 actions: [
                     OpenSkillTraining(
-                        npc_id: "npc_1",
+                        npc_id: "tutorial_ranger_training",
                     ),
                 ],
                 is_terminal: true,

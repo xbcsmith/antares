@@ -35,8 +35,12 @@ use crate::game::resources::WindConfig;
 use crate::game::resources::{
     GrassPerformanceLevel, GrassQualitySettings, VegetationQualityLevel, VegetationQualitySettings,
 };
-use crate::game::systems::grass_instancing::GrassRenderMode;
+use crate::game::systems::grass_instancing::{GrassRenderMode, GRASS_INSTANCE_NEUTRAL_TINT};
 use crate::game::systems::map::{MapEntity, TileCoord};
+use crate::game::systems::terrain_height::{
+    clamped_surface_normal, clamped_surface_tilt_quat, TerrainHeightField,
+    MAX_VEGETATION_TILT_RADIANS,
+};
 use crate::game::systems::vegetation_placement::VegetationExclusionZone;
 use bevy::asset::RenderAssetUsages;
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -49,7 +53,7 @@ use noise::{NoiseFn, Perlin};
 
 // ==================== Constants ====================
 
-const GRASS_BLADE_WIDTH: f32 = 0.15;
+const GRASS_BLADE_WIDTH: f32 = 0.07;
 const GRASS_BLADE_HEIGHT_BASE: f32 = 0.4;
 const GRASS_BLADE_Y_OFFSET: f32 = 0.0;
 const TILE_CENTER_OFFSET: f32 = 0.5;
@@ -64,10 +68,10 @@ const GRASS_BLADE_TEXTURE: &str = "assets/textures/grass/grass_blade.png";
 const GRASS_ALPHA_CUTOFF: f32 = 0.3;
 
 /// Minimum number of crossed blade cards in a grass clump.
-const MIN_CARDS_PER_CLUMP: u32 = 2;
+const MIN_CARDS_PER_CLUMP: u32 = 4;
 
 /// Maximum number of crossed blade cards in a grass clump.
-const MAX_CARDS_PER_CLUMP: u32 = 4;
+const MAX_CARDS_PER_CLUMP: u32 = 8;
 
 /// Average authored blades represented by one clump entity.
 const BLADES_PER_CLUMP: u32 = 8;
@@ -526,7 +530,11 @@ pub struct GrassBlade {
 /// use bevy::prelude::{Handle, Mesh};
 ///
 /// fn build_instance(mesh: Handle<Mesh>, material: Handle<GrassMaterial>) -> GrassBladeInstance {
-///     GrassBladeInstance { mesh, material }
+///     GrassBladeInstance {
+///         mesh,
+///         material,
+///         surface_normal: [0.0, 1.0, 0.0],
+///     }
 /// }
 /// ```
 #[derive(Component, Clone, Debug)]
@@ -535,6 +543,8 @@ pub struct GrassBladeInstance {
     pub mesh: Handle<Mesh>,
     /// Material handle for this blade (copied from spawn-time material)
     pub material: Handle<GrassMaterial>,
+    /// Clamped terrain surface normal sampled at this clump's world position
+    pub surface_normal: [f32; 3],
 }
 
 /// Resource configuring grass rendering performance settings
@@ -644,6 +654,7 @@ impl Default for GrassInstanceConfig {
 ///     mesh: Handle::<Mesh>::default(),
 ///     material: Handle::<GrassMaterial>::default(),
 ///     instances: vec![InstanceData::new([0.0, 0.0, 0.0])],
+///     tint: [1.0, 1.0, 1.0],
 /// };
 /// ```
 #[derive(Component, Clone, Debug)]
@@ -654,6 +665,10 @@ pub struct GrassInstanceBatch {
     pub material: Handle<GrassMaterial>,
     /// Per-instance transform data
     pub instances: Vec<world::InstanceData>,
+    /// Per-batch RGB tint multiplied into each blade's vertex colours during
+    /// GPU-instance buffer preparation. Defaults to neutral white `[1.0, 1.0,
+    /// 1.0]`; set to a custom value for environment-driven colour overrides.
+    pub tint: [f32; 3],
 }
 
 // ==================== Blade Configuration ====================
@@ -1307,6 +1322,9 @@ fn clump_count_for_blade_count(blade_count: u32) -> u32 {
 /// Bevy world-lifetime annotations).
 struct GrassClumpArgs<'a> {
     clump_center: Vec2,
+    ground_y: f32,
+    surface_tilt: Quat,
+    surface_normal: [f32; 3],
     blade_height: f32,
     blade_config: &'a BladeConfig,
     color_scheme: &'a GrassColorScheme,
@@ -1356,24 +1374,21 @@ fn spawn_grass_clump(
     } else {
         Quat::from_axis_angle(tilt_axis, tilt_amount)
     };
-    let final_rotation = Quat::from_rotation_y(rotation_y) * tilt_rotation;
+    let final_rotation = args.surface_tilt * Quat::from_rotation_y(rotation_y) * tilt_rotation;
 
     // In Instanced mode the per-clump entities carry only the transform and
     // component data used by the batch-building system; they do NOT have
     // Mesh3d/MeshMaterial3d so the standard material pipeline skips them.
     // In PerEntity mode the ExtendedMaterial path renders each clump
     // directly with Mesh3d + MeshMaterial3d.
-    let clump_transform = Transform::from_xyz(
-        args.clump_center.x,
-        GRASS_BLADE_Y_OFFSET + GRASS_GROUND_CLEARANCE,
-        args.clump_center.y,
-    )
-    .with_rotation(final_rotation)
-    .with_scale(Vec3::new(
-        width_variation,
-        height_variation,
-        width_variation,
-    ));
+    let clump_transform =
+        Transform::from_xyz(args.clump_center.x, args.ground_y, args.clump_center.y)
+            .with_rotation(final_rotation)
+            .with_scale(Vec3::new(
+                width_variation,
+                height_variation,
+                width_variation,
+            ));
 
     let clump = if args.render_mode == GrassRenderMode::PerEntity {
         commands
@@ -1396,11 +1411,12 @@ fn spawn_grass_clump(
                 GrassBladeInstance {
                     mesh: clump_mesh.clone(),
                     material: clump_material.clone(),
+                    surface_normal: args.surface_normal,
                 },
             ))
             .id()
     } else {
-        // GrassRenderMode::Instanced — no render components on per-clump entity
+        // GrassRenderMode::Instanced - no render components on per-clump entity
         commands
             .spawn((
                 clump_transform,
@@ -1415,6 +1431,7 @@ fn spawn_grass_clump(
                 GrassBladeInstance {
                     mesh: clump_mesh.clone(),
                     material: clump_material.clone(),
+                    surface_normal: args.surface_normal,
                 },
             ))
             .id()
@@ -1517,6 +1534,7 @@ pub fn spawn_grass_cached(
         tile_tint,
         quality_settings,
         render_mode,
+        None,
     )
 }
 
@@ -1541,14 +1559,56 @@ pub fn spawn_grass_cached(
 /// * `quality_settings` - Performance settings for grass density scaling
 /// * `render_mode` - Whether to spawn per-entity render components (PerEntity)
 ///   or headless clump entities only (Instanced, default).
+/// * `height_field` - Optional terrain heightfield used to snap clump elevation
+///   and clamp surface-normal tilt on sloped ground.
 ///
 /// # Returns
 ///
 /// Entity ID of the parent grass patch entity.
+///
+/// # Examples
+///
+/// ```rust
+/// use antares::domain::types::Position;
+/// use antares::game::resources::GrassQualitySettings;
+/// use antares::game::systems::advanced_grass::{
+///     spawn_grass_cached_with_exclusions, GrassAssetCache, GrassMaterial,
+/// };
+/// use antares::game::systems::grass_instancing::GrassRenderMode;
+/// use antares::game::systems::terrain_height::TerrainHeightField;
+/// use bevy::prelude::{AssetServer, Assets, Commands, Mesh, Res, ResMut};
+///
+/// fn spawn_example(
+///     mut commands: Commands,
+///     mut grass_materials: ResMut<Assets<GrassMaterial>>,
+///     mut meshes: ResMut<Assets<Mesh>>,
+///     asset_server: Res<AssetServer>,
+///     mut grass_cache: ResMut<GrassAssetCache>,
+///     settings: Res<GrassQualitySettings>,
+///     height_field: Res<TerrainHeightField>,
+/// ) {
+///     let height_field_ref: &TerrainHeightField = &height_field;
+///     let _entity = spawn_grass_cached_with_exclusions(
+///         &mut commands,
+///         &mut grass_materials,
+///         &mut meshes,
+///         &asset_server,
+///         grass_cache.as_mut(),
+///         &[],
+///         Position::new(1, 2),
+///         1u16,
+///         None,
+///         None,
+///         &settings,
+///         GrassRenderMode::Instanced,
+///         Some(height_field_ref),
+///     );
+/// }
+/// ```
 // Same rationale as `spawn_grass_cached`: five Bevy resource handles plus
 // per-tile arguments cannot be cleanly bundled without Bevy world-lifetime
-// complexity. The additional `grass_exclusion_zones` slice makes this
-// function one parameter wider than `spawn_grass_cached`.
+// complexity. The additional `grass_exclusion_zones` slice and optional
+// `height_field` make this function wider than `spawn_grass_cached`.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn_grass_cached_with_exclusions(
     commands: &mut Commands,
@@ -1563,6 +1623,7 @@ pub fn spawn_grass_cached_with_exclusions(
     tile_tint: Option<(f32, f32, f32)>,
     quality_settings: &GrassQualitySettings,
     render_mode: GrassRenderMode,
+    height_field: Option<&TerrainHeightField>,
 ) -> Entity {
     debug!(
         "spawn_grass called at tile ({}, {}) map {:?}",
@@ -1638,15 +1699,17 @@ pub fn spawn_grass_cached_with_exclusions(
         blade_count
     );
 
+    let parent_transform = Transform::from_xyz(
+        position.x as f32 + TILE_CENTER_OFFSET,
+        0.0,
+        position.y as f32 + TILE_CENTER_OFFSET,
+    );
+
     if blade_count == 0 {
         return commands
             .spawn((
-                Transform::from_xyz(
-                    position.x as f32 + TILE_CENTER_OFFSET,
-                    0.0,
-                    position.y as f32 + TILE_CENTER_OFFSET,
-                ),
-                GlobalTransform::default(),
+                parent_transform,
+                GlobalTransform::from(parent_transform),
                 Visibility::default(),
                 MapEntity(map_id),
                 TileCoord(position),
@@ -1656,12 +1719,8 @@ pub fn spawn_grass_cached_with_exclusions(
 
     let parent = commands
         .spawn((
-            Transform::from_xyz(
-                position.x as f32 + TILE_CENTER_OFFSET,
-                0.0,
-                position.y as f32 + TILE_CENTER_OFFSET,
-            ),
-            GlobalTransform::default(),
+            parent_transform,
+            GlobalTransform::from(parent_transform),
             Visibility::default(),
             MapEntity(map_id),
             TileCoord(position),
@@ -1693,6 +1752,22 @@ pub fn spawn_grass_cached_with_exclusions(
             continue;
         };
         let card_count = rng.random_range(MIN_CARDS_PER_CLUMP..=MAX_CARDS_PER_CLUMP);
+        let (ground_y, surface_tilt, surface_normal) = if let Some(hf) = height_field {
+            let wx = tile_world_center.x + clump_center.x;
+            let wz = tile_world_center.y + clump_center.y;
+            let raw_normal = hf.sample_normal(wx, wz);
+            (
+                hf.sample(wx, wz),
+                clamped_surface_tilt_quat(raw_normal, MAX_VEGETATION_TILT_RADIANS),
+                clamped_surface_normal(raw_normal, MAX_VEGETATION_TILT_RADIANS).to_array(),
+            )
+        } else {
+            (
+                GRASS_BLADE_Y_OFFSET + GRASS_GROUND_CLEARANCE,
+                Quat::IDENTITY,
+                [0.0, 1.0, 0.0],
+            )
+        };
 
         spawn_grass_clump(
             commands,
@@ -1702,6 +1777,9 @@ pub fn spawn_grass_cached_with_exclusions(
             grass_cache,
             &GrassClumpArgs {
                 clump_center,
+                ground_y,
+                surface_tilt,
+                surface_normal,
                 blade_height,
                 blade_config: &blade_config,
                 color_scheme: &color_scheme,
@@ -1941,6 +2019,7 @@ struct InstanceBatchEntry {
     mesh: Handle<Mesh>,
     material: Handle<GrassMaterial>,
     instances: Vec<world::InstanceData>,
+    tint: [f32; 3],
 }
 
 /// Build instance batches from existing grass clumps.
@@ -1965,6 +2044,8 @@ struct InstanceBatchEntry {
 ///        .add_systems(Update, build_grass_instance_batches_system);
 /// }
 /// ```
+// Bevy ECS systems receive each query and resource as a separate parameter.
+#[allow(clippy::too_many_arguments)]
 pub fn build_grass_instance_batches_system(
     mut commands: Commands,
     cluster_query: Query<
@@ -1978,6 +2059,8 @@ pub fn build_grass_instance_batches_system(
     render_world_available: Option<
         Res<crate::game::systems::grass_instancing::GrassRenderWorldAvailable>,
     >,
+    height_field: Option<Res<TerrainHeightField>>,
+    grass_materials: Res<Assets<GrassMaterial>>,
 ) {
     // Run when either the legacy enabled flag is set OR the instancing mode
     // is active (the default GPU-instanced path).
@@ -2028,10 +2111,23 @@ pub fn build_grass_instance_batches_system(
                 let (yaw, _, _) = rotation.to_euler(EulerRot::YXZ);
                 let uniform_scale = (scale.x + scale.y + scale.z) / 3.0;
 
+                let (pos_y, normal) = if let Some(hf) = height_field.as_deref() {
+                    let sampled_y = hf.sample(translation.x, translation.z);
+                    let sampled_normal = clamped_surface_normal(
+                        hf.sample_normal(translation.x, translation.z),
+                        MAX_VEGETATION_TILT_RADIANS,
+                    )
+                    .to_array();
+                    (sampled_y, sampled_normal)
+                } else {
+                    (translation.y, blade_inst.surface_normal)
+                };
+
                 let instance = world::InstanceData {
-                    position: [translation.x, translation.y, translation.z],
+                    position: [translation.x, pos_y, translation.z],
                     scale: uniform_scale,
                     rotation_y: yaw,
+                    normal,
                 };
 
                 let key = InstanceBatchKey {
@@ -2040,10 +2136,20 @@ pub fn build_grass_instance_batches_system(
                     map_id: map_entity.0,
                 };
 
-                let entry = buckets.entry(key).or_insert_with(|| InstanceBatchEntry {
-                    mesh: blade_inst.mesh.clone(),
-                    material: blade_inst.material.clone(),
-                    instances: Vec::new(),
+                let entry = buckets.entry(key).or_insert_with(|| {
+                    let tint = grass_materials
+                        .get(blade_inst.material.id())
+                        .map(|mat| {
+                            let c = mat.base.base_color.to_linear();
+                            [c.red, c.green, c.blue]
+                        })
+                        .unwrap_or(GRASS_INSTANCE_NEUTRAL_TINT);
+                    InstanceBatchEntry {
+                        mesh: blade_inst.mesh.clone(),
+                        material: blade_inst.material.clone(),
+                        instances: Vec::new(),
+                        tint,
+                    }
                 });
                 entry.instances.push(instance);
             }
@@ -2062,6 +2168,7 @@ pub fn build_grass_instance_batches_system(
                         mesh: entry.mesh.clone(),
                         material: entry.material.clone(),
                         instances: chunk.to_vec(),
+                        tint: entry.tint,
                     },
                     Mesh3d(entry.mesh.clone()),
                     Transform::default(),
@@ -2080,6 +2187,7 @@ pub fn build_grass_instance_batches_system(
                         mesh: entry.mesh.clone(),
                         material: entry.material.clone(),
                         instances: chunk.to_vec(),
+                        tint: entry.tint,
                     },
                     MapEntity(key.map_id),
                     Name::new(format!("GrassInstanceBatch_{}_{}", key.map_id, batch_index)),
@@ -2894,6 +3002,7 @@ mod tests {
                 GrassBladeInstance {
                     mesh: cube.clone(),
                     material: mat.clone(),
+                    surface_normal: [0.0, 1.0, 0.0],
                 },
             ))
             .id();
@@ -2908,6 +3017,7 @@ mod tests {
                 GrassBladeInstance {
                     mesh: cube.clone(),
                     material: mat.clone(),
+                    surface_normal: [0.0, 1.0, 0.0],
                 },
             ))
             .id();
@@ -3021,6 +3131,7 @@ mod tests {
                     GrassBladeInstance {
                         mesh: mesh.clone(),
                         material: material.clone(),
+                        surface_normal: [0.0, 1.0, 0.0],
                     },
                 ))
                 .id();
@@ -3113,6 +3224,7 @@ mod tests {
                     GrassBladeInstance {
                         mesh: mesh.clone(),
                         material: material.clone(),
+                        surface_normal: [0.0, 1.0, 0.0],
                     },
                 ))
                 .id();
@@ -3596,5 +3708,205 @@ mod tests {
             tinted_r >= default_r,
             "Tinted red ({tinted_r}) should be >= default red ({default_r})"
         );
+    }
+
+    #[test]
+    fn test_grass_blades_and_instances_snap_to_height_field_elevation() {
+        let db = crate::domain::world::terrain::builtin_terrain_db();
+        let mut map = world::Map::new(
+            11,
+            "Elevated Meadow".to_string(),
+            "Outdoor elevated slope test".to_string(),
+            8,
+            8,
+        );
+        map.is_outdoor = true;
+        if let Some(tile) = map.get_tile_mut(types::Position::new(3, 3)) {
+            tile.terrain = crate::domain::world::terrain::TERRAIN_GRASS;
+            tile.visual.y_offset = Some(0.6);
+        }
+        if let Some(tile) = map.get_tile_mut(types::Position::new(4, 3)) {
+            tile.terrain = crate::domain::world::terrain::TERRAIN_GRASS;
+            tile.visual.y_offset = Some(1.2);
+        }
+        let height_field = TerrainHeightField::from_map(&map, &db, 4);
+
+        // 1. PerEntity mode: every GrassBlade Transform.translation.y must equal height_field.sample(wx, wz).
+        {
+            fn spawn_per_entity_system(
+                mut commands: Commands,
+                mut grass_materials: ResMut<Assets<GrassMaterial>>,
+                mut meshes: ResMut<Assets<Mesh>>,
+                asset_server: Res<AssetServer>,
+                mut grass_cache: ResMut<GrassAssetCache>,
+                settings: Res<GrassQualitySettings>,
+                hf: Res<TerrainHeightField>,
+            ) {
+                let metadata = TileVisualMetadata {
+                    grass_density: Some(GrassDensity::Medium),
+                    ..Default::default()
+                };
+                let hf_ref: &TerrainHeightField = &hf;
+                spawn_grass_cached_with_exclusions(
+                    &mut commands,
+                    &mut grass_materials,
+                    &mut meshes,
+                    &asset_server,
+                    grass_cache.as_mut(),
+                    &[],
+                    types::Position::new(3, 3),
+                    11u16,
+                    Some(&metadata),
+                    None,
+                    &settings,
+                    GrassRenderMode::PerEntity,
+                    Some(hf_ref),
+                );
+            }
+
+            let mut app = App::new();
+            app.add_plugins(bevy::app::PluginGroup::set(
+                bevy::MinimalPlugins,
+                bevy::app::ScheduleRunnerPlugin::default(),
+            ))
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .add_plugins(bevy::transform::TransformPlugin)
+            .init_asset::<Image>()
+            .init_asset::<GrassMaterial>()
+            .init_asset::<Mesh>()
+            .init_resource::<GrassAssetCache>()
+            .insert_resource(height_field.clone())
+            .insert_resource(GrassQualitySettings {
+                performance_level: GrassPerformanceLevel::Medium,
+            })
+            .add_systems(Startup, spawn_per_entity_system);
+
+            app.update();
+
+            let mut checked = 0usize;
+            let world = app.world_mut();
+            let mut query =
+                world.query_filtered::<(&Transform, &GlobalTransform), With<GrassBlade>>();
+            for (transform, global_transform) in query.iter(world) {
+                let wx = global_transform.translation().x;
+                let wz = global_transform.translation().z;
+                let expected_y = height_field.sample(wx, wz);
+                assert!(
+                    (transform.translation.y - expected_y).abs() < 1e-5,
+                    "PerEntity GrassBlade Transform.translation.y ({}) != height_field.sample({wx}, {wz}) ({expected_y})",
+                    transform.translation.y
+                );
+                checked += 1;
+            }
+            assert!(checked > 0, "Expected at least one PerEntity GrassBlade");
+        }
+
+        // 2. Instanced mode: every InstanceData position[1] and normal must match TerrainHeightField.
+        {
+            fn spawn_instanced_system(
+                mut commands: Commands,
+                mut grass_materials: ResMut<Assets<GrassMaterial>>,
+                mut meshes: ResMut<Assets<Mesh>>,
+                asset_server: Res<AssetServer>,
+                mut grass_cache: ResMut<GrassAssetCache>,
+                settings: Res<GrassQualitySettings>,
+                hf: Res<TerrainHeightField>,
+            ) {
+                let metadata = TileVisualMetadata {
+                    grass_density: Some(GrassDensity::Medium),
+                    ..Default::default()
+                };
+                let hf_ref: &TerrainHeightField = &hf;
+                spawn_grass_cached_with_exclusions(
+                    &mut commands,
+                    &mut grass_materials,
+                    &mut meshes,
+                    &asset_server,
+                    grass_cache.as_mut(),
+                    &[],
+                    types::Position::new(3, 3),
+                    11u16,
+                    Some(&metadata),
+                    None,
+                    &settings,
+                    GrassRenderMode::Instanced,
+                    Some(hf_ref),
+                );
+            }
+
+            let mut app = App::new();
+            app.add_plugins(bevy::app::PluginGroup::set(
+                bevy::MinimalPlugins,
+                bevy::app::ScheduleRunnerPlugin::default(),
+            ))
+            .add_plugins(bevy::asset::AssetPlugin::default())
+            .add_plugins(bevy::transform::TransformPlugin)
+            .init_asset::<Image>()
+            .init_asset::<GrassMaterial>()
+            .init_asset::<Mesh>()
+            .init_resource::<GrassAssetCache>()
+            .insert_resource(height_field.clone())
+            .insert_resource(GrassRenderMode::Instanced)
+            .insert_resource(GrassInstanceConfig {
+                enabled: true,
+                max_instances_per_batch: 128,
+            })
+            .insert_resource(GrassQualitySettings {
+                performance_level: GrassPerformanceLevel::Medium,
+            })
+            .add_systems(Startup, spawn_instanced_system)
+            .add_systems(Update, build_grass_instance_batches_system);
+
+            app.update();
+            app.update();
+
+            let world = app.world_mut();
+            let mut query = world.query::<&GrassInstanceBatch>();
+            let instances: Vec<world::InstanceData> = query
+                .iter(world)
+                .flat_map(|batch| batch.instances.iter().cloned())
+                .collect();
+
+            assert!(
+                !instances.is_empty(),
+                "Expected at least one instanced grass entry"
+            );
+
+            let mut saw_tilted_normal = false;
+            let mut saw_elevated = false;
+            for inst in &instances {
+                let expected_y = height_field.sample(inst.position[0], inst.position[2]);
+                assert!(
+                    (inst.position[1] - expected_y).abs() < 1e-5,
+                    "InstanceData.position[1] ({}) != height_field.sample({}, {}) ({expected_y})",
+                    inst.position[1],
+                    inst.position[0],
+                    inst.position[2]
+                );
+                let expected_normal = clamped_surface_normal(
+                    height_field.sample_normal(inst.position[0], inst.position[2]),
+                    MAX_VEGETATION_TILT_RADIANS,
+                );
+                let actual_normal = Vec3::from_array(inst.normal);
+                assert!(
+                    (actual_normal - expected_normal).length() < 1e-4,
+                    "InstanceData.normal ({actual_normal:?}) != clamped_surface_normal ({expected_normal:?})"
+                );
+                if inst.position[1] > 0.1 {
+                    saw_elevated = true;
+                }
+                if (actual_normal - Vec3::Y).length() > 1e-3 {
+                    saw_tilted_normal = true;
+                }
+            }
+            assert!(
+                saw_elevated,
+                "Expected elevated tile grass instances above y = 0.1"
+            );
+            assert!(
+                saw_tilted_normal,
+                "Expected sloped tile grass instances to have non-vertical surface normals"
+            );
+        }
     }
 }

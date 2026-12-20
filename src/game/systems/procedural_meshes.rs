@@ -4,18 +4,14 @@
 //! Procedural mesh generation for environmental objects and static event markers
 //!
 //! This module provides pure Rust functions to spawn composite 3D meshes using
-//! Bevy primitives (Cylinder, Sphere, Cuboid). Tree trunk fallback materials use
-//! the campaign bark texture when available, while procedural foliage fallback
-//! uses generated silhouettes with species-specific material colours instead of
-//! the legacy round alpha-mask foliage textures.
+//! Bevy primitives (Cylinder, Sphere, Cuboid) for portals, signs, furniture,
+//! structures, and item world pickups.
 //!
 //! Character rendering (NPCs, Monsters, Recruitables) uses the sprite system.
 
-use super::advanced_trees::TreeType;
 use super::map::{MapEntity, TileCoord};
 use crate::domain::types::{self, CreatureId};
 use crate::domain::world;
-use crate::domain::world::TileVisualMetadata;
 use crate::game::components::furniture::{
     DoorState, FurnitureEntity, Interactable, InteractionType,
 };
@@ -29,7 +25,7 @@ use tracing;
 
 /// Cache for procedural mesh handles to avoid duplicate asset creation
 ///
-/// When spawning multiple trees, signs, or portals on a map, the same mesh
+/// When spawning multiple signs, portals, or furniture on a map, the same mesh
 /// geometry is reused many times. This cache stores mesh handles to avoid
 /// redundant allocations, improving performance and reducing garbage collection
 /// pressure.
@@ -51,13 +47,6 @@ use tracing;
 /// ```
 #[derive(Clone, Default)]
 pub struct ProceduralMeshCache {
-    /// Cached trunk mesh handle for trees
-    tree_trunk: Option<Handle<Mesh>>,
-
-    /// Cached branch mesh handles for advanced tree types by bounded tree mesh key
-    tree_branch_meshes: HashMap<super::advanced_trees::TreeMeshCacheKey, Handle<Mesh>>,
-    /// Cached leaf/frond mesh handles for advanced tree types by bounded tree mesh key
-    tree_leaf_meshes: HashMap<super::advanced_trees::TreeMeshCacheKey, Handle<Mesh>>,
     /// Cached horizontal bar mesh handle for portals (top/bottom)
     portal_frame_horizontal: Option<Handle<Mesh>>,
     /// Cached vertical bar mesh handle for portals (left/right)
@@ -66,8 +55,6 @@ pub struct ProceduralMeshCache {
     sign_post: Option<Handle<Mesh>>,
     /// Cached cuboid mesh handle for sign boards
     sign_board: Option<Handle<Mesh>>,
-    /// Cached mesh handle for shrub stems
-    shrub_stem: Option<Handle<Mesh>>,
     /// Cached mesh handle for grass blades
     grass_blade: Option<Handle<Mesh>>,
     /// Cached mesh handles for furniture components (legs, seats, etc.)
@@ -137,94 +124,9 @@ pub struct ProceduralMeshCache {
     item_ammo: Option<Handle<Mesh>>,
     /// Cached mesh handle for quest-item meshes
     item_quest: Option<Handle<Mesh>>,
-    /// Cached bark material handle (shared across all non-Dead tree types)
-    tree_bark_material: Option<Handle<StandardMaterial>>,
-    /// Cached foliage material handles keyed by TreeType variant
-    tree_foliage_materials: HashMap<TreeType, Handle<StandardMaterial>>,
-    /// Cached bark material variants keyed by species and quantized tint.
-    tree_bark_material_variants: HashMap<TreeMaterialCacheKey, Handle<StandardMaterial>>,
-    /// Cached foliage material variants keyed by species and quantized tint.
-    tree_foliage_material_variants: HashMap<TreeMaterialCacheKey, Handle<StandardMaterial>>,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-struct TreeMaterialCacheKey {
-    tree_type: TreeType,
-    tint_r: u8,
-    tint_g: u8,
-    tint_b: u8,
-}
-
-impl TreeMaterialCacheKey {
-    fn from_color(tree_type: TreeType, color: Color) -> Self {
-        let color = color.to_srgba();
-        Self {
-            tree_type,
-            tint_r: quantize_color_channel(color.red),
-            tint_g: quantize_color_channel(color.green),
-            tint_b: quantize_color_channel(color.blue),
-        }
-    }
-}
-
-fn quantize_color_channel(value: f32) -> u8 {
-    (value.clamp(0.0, 1.0) * 31.0).round() as u8
-}
-
-fn tree_material_variation_multiplier(variant_seed_bucket: u8) -> f32 {
-    let normalized = f32::from(variant_seed_bucket % 8) / 7.0;
-    1.0 + (normalized - 0.5) * 0.16
-}
-
-fn apply_tree_material_color_variation(color: Color, variant_seed_bucket: u8) -> Color {
-    let multiplier = tree_material_variation_multiplier(variant_seed_bucket);
-    let color = color.to_srgba();
-
-    Color::srgba(
-        (color.red * multiplier).clamp(0.0, 1.0),
-        (color.green * multiplier).clamp(0.0, 1.0),
-        (color.blue * multiplier).clamp(0.0, 1.0),
-        color.alpha,
-    )
 }
 
 impl ProceduralMeshCache {
-    /// Gets or creates branch and leaf mesh handles for a bounded tree variant.
-    ///
-    /// # Arguments
-    ///
-    /// * `tree_type` - The type of tree to get/create meshes for
-    /// * `cache_key` - Bounded cache key containing species, density, quality, and variant buckets
-    /// * `meshes` - Mesh asset storage
-    ///
-    /// # Returns
-    ///
-    /// Mesh handles for the tree branch mesh and optional leaf/frond mesh
-    pub fn get_or_create_tree_mesh_pair(
-        &mut self,
-        tree_type: TreeType,
-        cache_key: super::advanced_trees::TreeMeshCacheKey,
-        meshes: &mut Assets<Mesh>,
-    ) -> super::advanced_trees::TreeMeshPair {
-        if let Some(branches) = self.tree_branch_meshes.get(&cache_key) {
-            return super::advanced_trees::TreeMeshPair {
-                branches: branches.clone(),
-                leaves: self.tree_leaf_meshes.get(&cache_key).cloned(),
-            };
-        }
-
-        let generated = super::advanced_trees::generate_tree_meshes_for_key(tree_type, cache_key);
-        let branches = meshes.add(generated.branches);
-        let leaves = generated.leaves.map(|mesh| meshes.add(mesh));
-
-        self.tree_branch_meshes.insert(cache_key, branches.clone());
-        if let Some(leaf_handle) = &leaves {
-            self.tree_leaf_meshes.insert(cache_key, leaf_handle.clone());
-        }
-
-        super::advanced_trees::TreeMeshPair { branches, leaves }
-    }
-
     /// Gets or creates a mesh handle for a specific creature mesh part
     ///
     /// # Arguments
@@ -282,192 +184,6 @@ impl ProceduralMeshCache {
     /// ```
     pub fn clear_creature_cache(&mut self) {
         self.creature_meshes.clear();
-    }
-
-    /// Gets or creates the bark `StandardMaterial` handle.
-    ///
-    /// The bark material uses `assets/textures/trees/bark.png` loaded via the
-    /// asset server. Its base colour remains white so the texture stays the
-    /// primary colour source; species and tile tints are applied only by
-    /// texture-free variant material paths. The handle is cached so all tree
-    /// trunks on a map share the same material asset.
-    ///
-    /// # Arguments
-    ///
-    /// * `asset_server` - Asset server used to load the bark texture
-    /// * `materials` - Mutable reference to the material asset storage
-    ///
-    /// # Returns
-    ///
-    /// Cloned handle to the cached (or newly created) bark material
-    ///
-    /// # Examples
-    ///
-    /// ```text
-    /// let bark_handle = cache.get_or_create_bark_material(&asset_server, &mut materials);
-    /// ```
-    pub fn get_or_create_bark_material(
-        &mut self,
-        asset_server: &AssetServer,
-        materials: &mut Assets<StandardMaterial>,
-    ) -> Handle<StandardMaterial> {
-        if let Some(handle) = &self.tree_bark_material {
-            handle.clone()
-        } else {
-            tracing::debug!(
-                texture_path = TREE_BARK_TEXTURE,
-                "loading procedural tree bark material"
-            );
-            let normal_handle =
-                super::creature_meshes::load_texture(asset_server, TREE_BARK_NORMAL_TEXTURE);
-            let handle = materials.add(StandardMaterial {
-                base_color_texture: Some(asset_server.load(TREE_BARK_TEXTURE)),
-                // Keep the textured bark as the primary trunk colour source.
-                // Dark species/map tints are applied only to texture-free fallback paths.
-                base_color: Color::WHITE,
-                normal_map_texture: Some(normal_handle),
-                flip_normal_map_y: false,
-                perceptual_roughness: 0.9,
-                unlit: false,
-                ..default()
-            });
-            self.tree_bark_material = Some(handle.clone());
-            handle
-        }
-    }
-
-    /// Gets or creates the foliage `StandardMaterial` handle for `tree_type`.
-    ///
-    /// Each `TreeType` variant gets its own lit, detail-textured foliage material.
-    /// The texture is loaded via `asset_server` and the material uses
-    /// `AlphaMode::Mask` for cutout transparency. `double_sided` and
-    /// `cull_mode: None` ensure generated leaves and fronds are visible from
-    /// both sides.
-    ///
-    /// # Arguments
-    ///
-    /// * `tree_type` - Determines the species colour and detail texture path
-    /// * `asset_server` - Used to load the foliage detail texture
-    /// * `materials` - Mutable reference to the material asset storage
-    ///
-    /// # Returns
-    ///
-    /// Cloned handle to the cached (or newly created) foliage material
-    ///
-    /// # Examples
-    ///
-    /// ```text
-    /// let foliage_handle = cache.get_or_create_foliage_material(
-    ///     TreeType::Oak, &asset_server, &mut materials,
-    /// );
-    /// ```
-    pub fn get_or_create_foliage_material(
-        &mut self,
-        tree_type: TreeType,
-        asset_server: &AssetServer,
-        materials: &mut Assets<StandardMaterial>,
-    ) -> Handle<StandardMaterial> {
-        if let Some(handle) = self.tree_foliage_materials.get(&tree_type) {
-            handle.clone()
-        } else {
-            tracing::debug!(
-                tree_type = ?tree_type,
-                "creating lit detail-textured foliage material for {tree_type:?}"
-            );
-            let texture =
-                super::creature_meshes::load_texture(asset_server, foliage_texture_path(tree_type));
-            let handle = materials.add(StandardMaterial {
-                base_color_texture: Some(texture),
-                base_color: species_foliage_color_for_tree_type(tree_type),
-                alpha_mode: AlphaMode::Mask(TREE_FOLIAGE_ALPHA_CUTOFF),
-                double_sided: true,
-                cull_mode: None,
-                perceptual_roughness: 0.9,
-                unlit: false,
-                ..default()
-            });
-            self.tree_foliage_materials
-                .insert(tree_type, handle.clone());
-            handle
-        }
-    }
-
-    fn get_or_create_bark_material_variant(
-        &mut self,
-        asset_server: &AssetServer,
-        materials: &mut Assets<StandardMaterial>,
-        tree_type: TreeType,
-        color: Color,
-    ) -> Handle<StandardMaterial> {
-        let key = TreeMaterialCacheKey::from_color(tree_type, color);
-        if let Some(handle) = self.tree_bark_material_variants.get(&key) {
-            return handle.clone();
-        }
-
-        let base_handle = self.get_or_create_bark_material(asset_server, materials);
-        let mut material = materials.get(&base_handle).cloned().unwrap_or_else(|| {
-            let normal_handle =
-                super::creature_meshes::load_texture(asset_server, TREE_BARK_NORMAL_TEXTURE);
-            StandardMaterial {
-                base_color_texture: Some(asset_server.load(TREE_BARK_TEXTURE)),
-                base_color: Color::WHITE,
-                normal_map_texture: Some(normal_handle),
-                flip_normal_map_y: false,
-                perceptual_roughness: 0.9,
-                unlit: false,
-                ..default()
-            }
-        });
-
-        if material.base_color_texture.is_some() {
-            // Texture-bearing bark must not be multiplied by dark species/tile
-            // colours; doing so crushes the bark texture to black.
-            material.base_color = Color::WHITE;
-        } else {
-            material.base_color = color;
-        }
-
-        let handle = materials.add(material);
-        self.tree_bark_material_variants.insert(key, handle.clone());
-        handle
-    }
-
-    fn get_or_create_foliage_material_variant(
-        &mut self,
-        tree_type: TreeType,
-        asset_server: &AssetServer,
-        materials: &mut Assets<StandardMaterial>,
-        color: Color,
-    ) -> Handle<StandardMaterial> {
-        let key = TreeMaterialCacheKey::from_color(tree_type, color);
-        if let Some(handle) = self.tree_foliage_material_variants.get(&key) {
-            return handle.clone();
-        }
-
-        let base_handle = self.get_or_create_foliage_material(tree_type, asset_server, materials);
-        let mut material =
-            materials
-                .get(&base_handle)
-                .cloned()
-                .unwrap_or_else(|| StandardMaterial {
-                    base_color_texture: None,
-                    alpha_mode: AlphaMode::Opaque,
-                    double_sided: true,
-                    cull_mode: None,
-                    perceptual_roughness: 0.8,
-                    unlit: true,
-                    ..default()
-                });
-
-        // Variant inherits the detail texture and AlphaMode::Mask from the base material.
-        // Apply the variant colour as a multiply tint; the light-neutral detail texture
-        // preserves full species/tile colour fidelity.
-        material.base_color = color;
-
-        let handle = materials.add(material);
-        self.tree_foliage_material_variants
-            .insert(key, handle.clone());
-        handle
     }
 }
 
@@ -572,15 +288,10 @@ impl ProceduralMeshCache {
     /// Used when unloading maps or switching scenes. Note: Handle instances
     /// in existing entities are not affected; only new asset loads will be prevented.
     pub fn clear_all(&mut self) {
-        self.tree_trunk = None;
-
-        self.tree_branch_meshes.clear();
-        self.tree_leaf_meshes.clear();
         self.portal_frame_horizontal = None;
         self.portal_frame_vertical = None;
         self.sign_post = None;
         self.sign_board = None;
-        self.shrub_stem = None;
         self.grass_blade = None;
         self.furniture_bench_seat = None;
         self.furniture_bench_leg = None;
@@ -622,10 +333,6 @@ impl ProceduralMeshCache {
         self.item_ring = None;
         self.item_ammo = None;
         self.item_quest = None;
-        self.tree_bark_material = None;
-        self.tree_foliage_materials.clear();
-        self.tree_bark_material_variants.clear();
-        self.tree_foliage_material_variants.clear();
     }
 
     /// Gets or creates a cached mesh handle for an item category.
@@ -683,15 +390,6 @@ impl ProceduralMeshCache {
     /// Number of non-None mesh handles currently in the cache
     pub fn cached_count(&self) -> usize {
         let mut count = 0;
-        if self.tree_trunk.is_some() {
-            count += 1;
-        }
-
-        count += self.tree_branch_meshes.len();
-        count += self.tree_leaf_meshes.len();
-        count += self.tree_bark_material_variants.len();
-        count += self.tree_foliage_material_variants.len();
-
         if self.portal_frame_horizontal.is_some() {
             count += 1;
         }
@@ -702,9 +400,6 @@ impl ProceduralMeshCache {
             count += 1;
         }
         if self.sign_board.is_some() {
-            count += 1;
-        }
-        if self.shrub_stem.is_some() {
             count += 1;
         }
         if self.grass_blade.is_some() {
@@ -919,28 +614,6 @@ const DOOR_HANDLE_LENGTH: f32 = 0.12;
 const DOOR_DEFAULT_PLANK_COUNT: u8 = 5;
 
 // Color constants
-const TREE_TRUNK_COLOR: Color = Color::srgb(0.4, 0.25, 0.15); // Brown
-
-// Tree texture asset paths
-/// Asset path for the bark texture applied to all non-Dead procedural tree trunks.
-const TREE_BARK_TEXTURE: &str = "assets/textures/trees/bark.png";
-/// Asset path for the bark normal-map texture used to add surface groove detail to lit trunk materials.
-const TREE_BARK_NORMAL_TEXTURE: &str = "assets/textures/trees/bark_normal.png";
-/// Asset path for the Oak foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_OAK: &str = "assets/textures/trees/foliage_oak.png";
-/// Asset path for the Pine foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_PINE: &str = "assets/textures/trees/foliage_pine.png";
-/// Asset path for the Birch foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_BIRCH: &str = "assets/textures/trees/foliage_birch.png";
-/// Asset path for the Willow foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_WILLOW: &str = "assets/textures/trees/foliage_willow.png";
-/// Asset path for the Palm foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_PALM: &str = "assets/textures/trees/foliage_palm.png";
-/// Asset path for the Shrub foliage detail texture used by the lit foliage material.
-const TREE_FOLIAGE_TEXTURE_SHRUB: &str = "assets/textures/trees/foliage_shrub.png";
-/// Alpha cutoff used for foliage detail texture masking (`AlphaMode::Mask`).
-const TREE_FOLIAGE_ALPHA_CUTOFF: f32 = 0.35_f32;
-
 const PORTAL_COLOR: Color = Color::srgb(0.53, 0.29, 0.87); // Purple
 const SIGN_POST_COLOR: Color = Color::srgb(0.4, 0.3, 0.2); // Dark brown
 const SIGN_BOARD_COLOR: Color = Color::srgb(0.59, 0.44, 0.27); // Tan
@@ -1011,470 +684,7 @@ pub struct MeshSpawnContext<'a, 'w, 's> {
     pub cache: &'a mut ProceduralMeshCache,
 }
 
-// ==================== Private Helpers ====================
-
-/// Returns the base bark colour for the requested tree type.
-///
-/// The bark texture is still applied through [`TREE_BARK_TEXTURE`], but the
-/// per-type colour makes Dead, Birch, Palm, Pine, and leafy deciduous trunks
-/// visibly distinct even when the texture is subtle or viewed at distance.
-fn bark_color_for_tree_type(tree_type: TreeType) -> Color {
-    match tree_type {
-        TreeType::Dead => Color::srgb(0.25, 0.22, 0.18),
-        TreeType::Birch => Color::srgb(0.78, 0.72, 0.62),
-        TreeType::Palm => Color::srgb(0.50, 0.36, 0.20),
-        TreeType::Pine => Color::srgb(0.34, 0.22, 0.13),
-        TreeType::Willow => Color::srgb(0.36, 0.27, 0.16),
-        TreeType::Shrub => Color::srgb(0.24, 0.18, 0.10),
-        TreeType::Oak => TREE_TRUNK_COLOR,
-    }
-}
-
-/// Multiplies two colours in linear space while preserving the base alpha.
-fn multiply_color(base: Color, tint: Color) -> Color {
-    let base_rgba = base.to_srgba();
-    let tint_rgba = tint.to_srgba();
-
-    Color::srgba(
-        (base_rgba.red * tint_rgba.red).clamp(0.0, 1.0),
-        (base_rgba.green * tint_rgba.green).clamp(0.0, 1.0),
-        (base_rgba.blue * tint_rgba.blue).clamp(0.0, 1.0),
-        base_rgba.alpha,
-    )
-}
-
-fn species_foliage_color_for_tree_type(tree_type: TreeType) -> Color {
-    match tree_type {
-        TreeType::Oak => Color::srgb(0.34, 0.74, 0.26),
-        TreeType::Pine => Color::srgb(0.12, 0.48, 0.18),
-        TreeType::Birch => Color::srgb(0.58, 0.82, 0.34),
-        TreeType::Willow => Color::srgb(0.38, 0.72, 0.30),
-        TreeType::Palm => Color::srgb(0.42, 0.78, 0.24),
-        TreeType::Shrub => Color::srgb(0.24, 0.62, 0.22),
-        TreeType::Dead => Color::srgb(0.0, 0.0, 0.0),
-    }
-}
-
-fn brighten_tree_color_for_dim_scene(color: Color, minimum_channel: f32) -> Color {
-    let color = color.to_srgba();
-
-    Color::srgba(
-        color.red.max(minimum_channel).clamp(0.0, 1.0),
-        color.green.max(minimum_channel).clamp(0.0, 1.0),
-        color.blue.max(minimum_channel).clamp(0.0, 1.0),
-        color.alpha,
-    )
-}
-
-/// Returns the foliage detail texture path for the given tree type.
-///
-/// Used by `get_or_create_foliage_material` to load a per-species detail texture
-/// for the lit, `AlphaMode::Mask` foliage material. `Dead` trees have zero
-/// foliage density, so their path falls back to Oak.
-fn foliage_texture_path(tree_type: TreeType) -> &'static str {
-    match tree_type {
-        TreeType::Oak => TREE_FOLIAGE_TEXTURE_OAK,
-        TreeType::Pine => TREE_FOLIAGE_TEXTURE_PINE,
-        TreeType::Birch => TREE_FOLIAGE_TEXTURE_BIRCH,
-        TreeType::Willow => TREE_FOLIAGE_TEXTURE_WILLOW,
-        TreeType::Palm => TREE_FOLIAGE_TEXTURE_PALM,
-        TreeType::Dead => TREE_FOLIAGE_TEXTURE_OAK, // unused; Dead has density 0
-        TreeType::Shrub => TREE_FOLIAGE_TEXTURE_SHRUB,
-    }
-}
-
 // ==================== Public Functions ====================
-
-/// Spawns a procedural tree mesh with trunk and foliage
-///
-/// Creates two child entities:
-/// - Trunk: Brown cylinder (0.15 radius, 2.0 height)
-/// - Foliage: Green sphere (0.6 radius) positioned at trunk top
-///
-/// Reuses cached meshes when available to avoid duplicate allocations.
-/// This significantly improves performance when spawning multiple trees
-/// on large maps.
-///
-/// # Arguments
-///
-/// * `commands` - Bevy Commands for entity spawning
-/// * `materials` - Material asset storage
-/// * `meshes` - Mesh asset storage
-/// * `position` - Tile position in world coordinates
-/// * `map_id` - Map identifier for cleanup
-/// * `visual_metadata` - Optional per-tile visual customization (scale, height, color tint, rotation)
-/// * `tree_type` - Optional tree type for advanced generation (defaults to simple trunk/foliage if None)
-/// * `cache` - Mutable reference to mesh cache for reuse
-///
-/// # Returns
-///
-/// Entity ID of the parent tree entity
-///
-/// # Examples
-///
-/// ```text
-/// use antares::game::systems::procedural_meshes;
-/// use antares::domain::types::{MapId, Position};
-/// use antares::game::systems::advanced_trees::TreeType;
-///
-/// // Inside a Bevy system:
-/// let mut cache = ProceduralMeshCache::default();
-/// let tree_entity = procedural_meshes::spawn_tree(
-///     &mut commands,
-///     &mut materials,
-///     &mut meshes,
-///     Position { x: 5, y: 10 },
-///     MapId::new(1),
-///     None,  // No visual metadata
-///     Some(TreeType::Oak),  // Specific tree type
-///     &mut cache,
-/// );
-/// ```
-pub fn spawn_tree(
-    ctx: &mut MeshSpawnContext<'_, '_, '_>,
-    asset_server: &AssetServer,
-    position: types::Position,
-    map_id: types::MapId,
-    visual_metadata: Option<&TileVisualMetadata>,
-    tree_type: Option<super::advanced_trees::TreeType>,
-) -> Entity {
-    spawn_tree_with_quality(
-        ctx,
-        asset_server,
-        position,
-        map_id,
-        visual_metadata,
-        tree_type,
-        &crate::game::resources::VegetationQualitySettings::default(),
-    )
-}
-
-/// Spawns a procedural tree mesh with vegetation quality settings.
-///
-/// This quality-aware entry point lets map spawning pass the current runtime
-/// vegetation budget while the legacy [`spawn_tree`] wrapper preserves existing
-/// call sites with the default quality settings.
-///
-/// # Arguments
-///
-/// * `ctx` - Mutable mesh spawning context
-/// * `asset_server` - Asset server used to resolve bark textures; foliage uses generated materials
-/// * `position` - Tile position in world coordinates
-/// * `map_id` - Map identifier for cleanup
-/// * `visual_metadata` - Optional per-tile visual customization
-/// * `tree_type` - Optional render-layer tree type
-/// * `vegetation_quality` - Runtime vegetation quality, LOD, and cache budget settings
-///
-/// # Returns
-///
-/// Entity ID of the parent tree entity
-///
-/// # Examples
-///
-/// ```
-/// use antares::game::systems::procedural_meshes::spawn_tree_with_quality;
-///
-/// let _spawn_fn = spawn_tree_with_quality;
-/// ```
-pub fn spawn_tree_with_quality(
-    ctx: &mut MeshSpawnContext<'_, '_, '_>,
-    asset_server: &AssetServer,
-    position: types::Position,
-    map_id: types::MapId,
-    visual_metadata: Option<&TileVisualMetadata>,
-    tree_type: Option<super::advanced_trees::TreeType>,
-    vegetation_quality: &crate::game::resources::VegetationQualitySettings,
-) -> Entity {
-    spawn_tree_with_offset_with_quality(
-        ctx,
-        asset_server,
-        position,
-        map_id,
-        visual_metadata,
-        tree_type,
-        Vec2::ZERO,
-        vegetation_quality,
-    )
-}
-
-/// Spawns a procedural tree mesh at a deterministic offset inside its tile.
-///
-/// This variant is used by vegetation placement rules so trees and shrubs can
-/// share a tile without all occupying the exact tile center.
-///
-/// # Arguments
-///
-/// * `ctx` - Mutable mesh spawning context
-/// * `asset_server` - Asset server used to resolve bark textures; foliage uses generated materials
-/// * `position` - Tile position in world coordinates
-/// * `map_id` - Map identifier for cleanup
-/// * `visual_metadata` - Optional per-tile visual customization
-/// * `tree_type` - Optional render-layer tree type
-/// * `tile_offset` - Local X/Z offset from tile center
-///
-/// # Returns
-///
-/// Entity ID of the parent tree entity
-pub fn spawn_tree_with_offset(
-    ctx: &mut MeshSpawnContext<'_, '_, '_>,
-    asset_server: &AssetServer,
-    position: types::Position,
-    map_id: types::MapId,
-    visual_metadata: Option<&TileVisualMetadata>,
-    tree_type: Option<super::advanced_trees::TreeType>,
-    tile_offset: Vec2,
-) -> Entity {
-    spawn_tree_with_offset_with_quality(
-        ctx,
-        asset_server,
-        position,
-        map_id,
-        visual_metadata,
-        tree_type,
-        tile_offset,
-        &crate::game::resources::VegetationQualitySettings::default(),
-    )
-}
-
-/// Spawns a procedural tree mesh at a deterministic offset using explicit vegetation quality.
-///
-/// This is the quality-aware implementation used by map spawning. It keeps LOD
-/// distances and mesh/material cache budgets aligned with the current runtime
-/// vegetation setting without changing authored map data.
-///
-/// # Arguments
-///
-/// * `ctx` - Mutable mesh spawning context
-/// * `asset_server` - Asset server used to resolve bark textures; foliage uses generated materials
-/// * `position` - Tile position in world coordinates
-/// * `map_id` - Map identifier for cleanup
-/// * `visual_metadata` - Optional per-tile visual customization
-/// * `tree_type` - Optional render-layer tree type
-/// * `tile_offset` - Local X/Z offset from tile center
-/// * `vegetation_quality` - Runtime vegetation quality, LOD, and cache budget settings
-///
-/// # Returns
-///
-/// Entity ID of the parent tree entity
-///
-/// # Examples
-///
-/// ```
-/// use antares::game::systems::procedural_meshes::spawn_tree_with_offset_with_quality;
-///
-/// let _spawn_fn = spawn_tree_with_offset_with_quality;
-/// ```
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_tree_with_offset_with_quality(
-    ctx: &mut MeshSpawnContext<'_, '_, '_>,
-    asset_server: &AssetServer,
-    position: types::Position,
-    map_id: types::MapId,
-    visual_metadata: Option<&TileVisualMetadata>,
-    tree_type: Option<super::advanced_trees::TreeType>,
-    tile_offset: Vec2,
-    vegetation_quality: &crate::game::resources::VegetationQualitySettings,
-) -> Entity {
-    // Determine visual configuration from optional metadata
-    let visual_config = visual_metadata
-        .map(super::advanced_trees::TerrainVisualConfig::from)
-        .unwrap_or_default();
-
-    // Resolve the tree type for species-specific mesh generation.
-    let tree_type_resolved = tree_type.unwrap_or(super::advanced_trees::TreeType::Oak);
-
-    let foliage_multiplier = visual_metadata
-        .map(TileVisualMetadata::foliage_density)
-        .unwrap_or(1.0);
-    let resolved_foliage_density =
-        (tree_type_resolved.config().foliage_density * foliage_multiplier).clamp(0.0, 2.0);
-    let generation_seed = super::advanced_trees::TreeGenerationSeed::from_parts(
-        tree_type_resolved,
-        map_id,
-        position.x,
-        position.y,
-        0,
-    );
-    let material_variant_seed_bucket =
-        super::advanced_trees::TreeMeshCacheKey::new_with_variant_budget(
-            tree_type_resolved,
-            resolved_foliage_density,
-            super::advanced_trees::TreeLodLevel::Lod0.quality_level(),
-            generation_seed.0,
-            vegetation_quality.max_tree_mesh_variants_per_species as u64,
-        )
-        .variant_seed_bucket;
-    let tree_lod_meshes = [
-        super::advanced_trees::TreeLodLevel::Lod0,
-        super::advanced_trees::TreeLodLevel::Lod1,
-        super::advanced_trees::TreeLodLevel::Lod2,
-    ]
-    .map(|lod_level| {
-        let cache_key = super::advanced_trees::TreeMeshCacheKey::new_with_variant_budget(
-            tree_type_resolved,
-            resolved_foliage_density,
-            lod_level.quality_level(),
-            generation_seed.0,
-            vegetation_quality.max_tree_mesh_variants_per_species as u64,
-        );
-        (
-            lod_level,
-            ctx.cache
-                .get_or_create_tree_mesh_pair(tree_type_resolved, cache_key, ctx.meshes),
-        )
-    });
-
-    // Use the cached bark texture material as the source, then clone it for
-    // the resolved tree type and optional metadata tint.  This keeps the bark
-    // texture applied while making tree variants and SDK colour edits visibly
-    // affect trunk appearance without mutating the shared cached handle.
-    let base_bark_color = bark_color_for_tree_type(tree_type_resolved);
-    let tinted_bark_color = visual_config
-        .color_tint
-        .map(|tint| multiply_color(base_bark_color, tint))
-        .unwrap_or(base_bark_color);
-    let resolved_bark_color = brighten_tree_color_for_dim_scene(
-        apply_tree_material_color_variation(tinted_bark_color, material_variant_seed_bucket),
-        0.08,
-    );
-    let tree_material = ctx.cache.get_or_create_bark_material_variant(
-        asset_server,
-        ctx.materials,
-        tree_type_resolved,
-        resolved_bark_color,
-    );
-
-    // Apply color tint and bounded deterministic variant colour to species
-    // leaf/frond meshes. The variant material is cached by quantized tint so
-    // repeated map tiles reuse handles instead of creating one material per tile.
-    let base_foliage_color = species_foliage_color_for_tree_type(tree_type_resolved);
-    let tinted_foliage_color = visual_config
-        .color_tint
-        .map(|tint| multiply_color(base_foliage_color, tint))
-        .unwrap_or(base_foliage_color);
-    let foliage_color = brighten_tree_color_for_dim_scene(
-        apply_tree_material_color_variation(tinted_foliage_color, material_variant_seed_bucket),
-        0.12,
-    );
-
-    // Spawn parent tree entity with optional rotation
-    let parent = ctx
-        .commands
-        .spawn((
-            Transform::from_xyz(
-                position.x as f32 + TILE_CENTER_OFFSET + tile_offset.x,
-                visual_metadata
-                    .map(TileVisualMetadata::effective_y_offset)
-                    .unwrap_or(0.0),
-                position.y as f32 + TILE_CENTER_OFFSET + tile_offset.y,
-            )
-            .with_rotation(Quat::from_rotation_y(visual_config.rotation_y.to_radians())),
-            GlobalTransform::default(),
-            Visibility::default(),
-            MapEntity(map_id),
-            TileCoord(position),
-            super::advanced_trees::TreeLodGroup {
-                tree_lod_distance_1: vegetation_quality.tree_lod_distance_1,
-                tree_lod_distance_2: vegetation_quality.tree_lod_distance_2,
-                cull_distance: vegetation_quality.vegetation_cull_distance,
-            },
-        ))
-        .id();
-
-    // Spawn tree LOD mesh children at origin (branch graphs are based at 0,0,0).
-    for (lod_level, tree_meshes) in tree_lod_meshes {
-        let initial_visibility = if lod_level == super::advanced_trees::TreeLodLevel::Lod0 {
-            Visibility::default()
-        } else {
-            Visibility::Hidden
-        };
-
-        let tree_structure = ctx
-            .commands
-            .spawn((
-                Mesh3d(tree_meshes.branches.clone()),
-                MeshMaterial3d(tree_material.clone()),
-                Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(
-                    visual_config.scale,
-                    visual_config.height_multiplier,
-                    visual_config.scale,
-                )),
-                GlobalTransform::default(),
-                initial_visibility,
-                bevy::light::NotShadowCaster,
-                bevy::light::NotShadowReceiver,
-                super::advanced_trees::TreeLodVisibility { level: lod_level },
-            ))
-            .id();
-        ctx.commands.entity(parent).add_child(tree_structure);
-
-        // Spawn cached species leaf/frond mesh when available. Species without
-        // leaves, such as Dead trees and LOD2 impostors, intentionally render
-        // only branch/silhouette geometry.
-        if let Some(leaf_mesh) = tree_meshes.leaves.clone() {
-            let leaf_material = ctx.cache.get_or_create_foliage_material_variant(
-                tree_type_resolved,
-                asset_server,
-                ctx.materials,
-                foliage_color,
-            );
-
-            let leaf_entity = ctx
-                .commands
-                .spawn((
-                    Mesh3d(leaf_mesh),
-                    MeshMaterial3d(leaf_material),
-                    Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::new(
-                        visual_config.scale,
-                        visual_config.height_multiplier,
-                        visual_config.scale,
-                    )),
-                    GlobalTransform::default(),
-                    initial_visibility,
-                    bevy::light::NotShadowCaster,
-                    bevy::light::NotShadowReceiver,
-                    super::advanced_trees::TreeLodVisibility { level: lod_level },
-                ))
-                .id();
-            ctx.commands.entity(parent).add_child(leaf_entity);
-        }
-    }
-
-    parent
-}
-
-/// Spawns a procedurally generated shrub at a deterministic offset inside its tile.
-///
-/// # Arguments
-///
-/// * `ctx` - Mutable reference to [`MeshSpawnContext`] (commands, materials, meshes, cache)
-/// * `asset_server` - Asset server used to resolve shrub bark textures; foliage uses generated materials
-/// * `position` - Tile position in world coordinates
-/// * `map_id` - Map identifier for cleanup
-/// * `visual_metadata` - Optional per-tile customization
-/// * `tile_offset` - Local X/Z offset from tile center
-///
-/// # Returns
-///
-/// Entity ID of the shrub entity
-pub fn spawn_shrub_with_offset(
-    ctx: &mut MeshSpawnContext<'_, '_, '_>,
-    asset_server: &AssetServer,
-    position: types::Position,
-    map_id: types::MapId,
-    visual_metadata: Option<&TileVisualMetadata>,
-    tile_offset: Vec2,
-) -> Entity {
-    spawn_tree_with_offset(
-        ctx,
-        asset_server,
-        position,
-        map_id,
-        visual_metadata,
-        Some(TreeType::Shrub),
-        tile_offset,
-    )
-}
 
 // Grass rendering lives in `advanced_grass.rs` (spawn, mesh, culling, LOD).
 /// Spawns a procedural portal/teleport mesh
@@ -1493,6 +703,7 @@ pub fn spawn_shrub_with_offset(
 /// * `event_name` - Event name for entity label
 /// * `map_id` - Map identifier for cleanup
 /// * `rotation_y` - Optional rotation in degrees around Y-axis (default: 0.0)
+/// * `ground_y` - Sampled terrain elevation (world Y) beneath the portal
 ///
 /// # Returns
 ///
@@ -1503,6 +714,7 @@ pub fn spawn_portal(
     event_name: String,
     map_id: types::MapId,
     rotation_y: Option<f32>,
+    ground_y: f32,
 ) -> Entity {
     // Get or create horizontal bar mesh from cache (for top/bottom bars)
     let horizontal_bar_mesh = ctx
@@ -1551,7 +763,7 @@ pub fn spawn_portal(
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        PORTAL_Y_POSITION,
+        ground_y + PORTAL_Y_POSITION,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -1648,10 +860,12 @@ pub fn spawn_portal(
 ///   should face. When `Some`, this overrides `rotation_y` with the exact yaw from
 ///   [`Direction::direction_to_yaw_radians`](crate::domain::types::Direction::direction_to_yaw_radians).
 ///   When `None`, `rotation_y` is used unchanged.
+/// * `ground_y` - Sampled terrain elevation (world Y) beneath the sign
 ///
 /// # Returns
 ///
 /// Entity ID of the parent sign entity
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_sign(
     ctx: &mut MeshSpawnContext<'_, '_, '_>,
     position: types::Position,
@@ -1660,6 +874,7 @@ pub fn spawn_sign(
     map_id: types::MapId,
     rotation_y: Option<f32>,
     facing: Option<types::Direction>,
+    ground_y: f32,
 ) -> Entity {
     // Get or create post mesh from cache
     let post_mesh = ctx.cache.sign_post.clone().unwrap_or_else(|| {
@@ -1704,7 +919,7 @@ pub fn spawn_sign(
     };
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -1909,6 +1124,17 @@ pub fn spawn_bench(
     config: BenchConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_bench_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_bench_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: BenchConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(BENCH_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
@@ -1941,7 +1167,7 @@ pub fn spawn_bench(
     // Spawn parent
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -2052,6 +1278,17 @@ pub fn spawn_table(
     config: TableConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_table_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_table_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: TableConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(TABLE_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
@@ -2083,7 +1320,7 @@ pub fn spawn_table(
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -2161,6 +1398,17 @@ pub fn spawn_chair(
     config: ChairConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_chair_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_chair_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: ChairConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(CHAIR_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
@@ -2201,7 +1449,7 @@ pub fn spawn_chair(
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -2320,6 +1568,17 @@ pub fn spawn_throne(
     config: ThroneConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_throne_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_throne_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: ThroneConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(THRONE_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
     let ornamentation = config.ornamentation_level.clamp(0.0, 1.0);
@@ -2368,7 +1627,7 @@ pub fn spawn_throne(
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -2495,6 +1754,17 @@ pub fn spawn_chest(
     config: ChestConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_chest_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_chest_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: ChestConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(CHEST_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
     let _scaled_width = CHEST_WIDTH * config.size_multiplier;
@@ -2526,7 +1796,7 @@ pub fn spawn_chest(
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -2601,6 +1871,17 @@ pub fn spawn_torch(
     config: TorchConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_torch_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_torch_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: TorchConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
     let flame_color = config.flame_color.unwrap_or(TORCH_FLAME_COLOR);
 
@@ -2644,7 +1925,7 @@ pub fn spawn_torch(
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -3191,15 +2472,6 @@ mod tests {
 
     // ==================== Constant Validation Tests ====================
 
-    /// Validates tree constants are within reasonable bounds
-    #[test]
-    fn test_tree_constants_valid() {
-        // Tree render constants should compile with valid values.
-        let _ = TREE_TRUNK_COLOR;
-        let _ = species_foliage_color_for_tree_type(TreeType::Oak);
-        // Compile will verify constants exist with correct values
-    }
-
     /// Validates portal constants are within reasonable bounds
     #[test]
     fn test_portal_constants_valid() {
@@ -3246,9 +2518,6 @@ mod tests {
     #[test]
     fn test_cache_default_all_none() {
         let cache = ProceduralMeshCache::default();
-        assert!(cache.tree_trunk.is_none());
-        assert!(cache.tree_branch_meshes.is_empty());
-        assert!(cache.tree_leaf_meshes.is_empty());
         assert!(cache.portal_frame_horizontal.is_none());
         assert!(cache.portal_frame_vertical.is_none());
         assert!(cache.sign_post.is_none());
@@ -3261,26 +2530,6 @@ mod tests {
         let cache = ProceduralMeshCache::default();
         let _cloned = cache.clone();
         // If we can clone it, the test passes
-    }
-
-    /// Tests cache with tree_trunk set
-    #[test]
-    fn test_cache_with_tree_trunk_stored() {
-        let cache = ProceduralMeshCache::default();
-        assert!(cache.tree_trunk.is_none());
-
-        // After initialization, cache should remain empty until set
-        // This test documents the cache's purpose: to store handles
-    }
-
-    /// Tests that tree leaf mesh caches start empty.
-    #[test]
-    fn test_tree_leaf_mesh_cache_defaults_empty() {
-        let cache = ProceduralMeshCache::default();
-        assert!(
-            cache.tree_leaf_meshes.is_empty(),
-            "Generated leaf/frond mesh cache should start empty"
-        );
     }
 
     /// Tests that portal frame dimensions are suitable for caching
@@ -3330,35 +2579,10 @@ mod tests {
         // 2. Second spawn: cached mesh reused
         // 3. Nth spawn: cached mesh reused
         //
-        // With a large forest (100+ trees), caching provides significant
-        // memory and allocation overhead reduction.
-        //
-        // Example scenario: spawning 100 trees without caching:
-        //   - 100 trunk meshes allocated
-        //   - 100 foliage meshes allocated
-        //   - 200 mesh allocations total
-        //
-        // With caching:
-        //   - 1 trunk mesh allocated
-        //   - 1 foliage mesh allocated
-        //   - 2 mesh allocations total
-        //   - 99% reduction in mesh allocations
-        //
-        // This test passes by documenting the design intent.
+        // Reusing cached sign, portal, and furniture meshes avoids redundant
+        // GPU mesh allocations across a map.
         let cache = ProceduralMeshCache::default();
-        assert!(cache.tree_trunk.is_none(), "Cache should start empty");
-    }
-
-    // ==================== Shrub & Grass Tests ====================
-
-    /// Tests that cache properly stores shrub stem meshes
-    #[test]
-    fn test_cache_shrub_stem_default_none() {
-        let cache = ProceduralMeshCache::default();
-        assert!(
-            cache.shrub_stem.is_none(),
-            "Shrub stem should start as None"
-        );
+        assert!(cache.sign_post.is_none(), "Cache should start empty");
     }
 
     // ==================== Furniture Configuration Tests ====================
@@ -4247,13 +3471,11 @@ mod tests {
     fn test_cache_clear_all() {
         let mut cache = ProceduralMeshCache::default();
         // Verify all None initially
-        assert!(cache.tree_trunk.is_none());
+        assert!(cache.portal_frame_horizontal.is_none());
+        assert!(cache.sign_post.is_none());
         // After clearing, should still be None
         cache.clear_all();
-        assert!(cache.tree_trunk.is_none());
-
-        assert!(cache.tree_branch_meshes.is_empty());
-        assert!(cache.tree_leaf_meshes.is_empty());
+        assert!(cache.portal_frame_horizontal.is_none());
         assert!(cache.sign_post.is_none());
     }
 
@@ -4262,65 +3484,6 @@ mod tests {
     fn test_cache_cached_count_empty() {
         let cache = ProceduralMeshCache::default();
         assert_eq!(cache.cached_count(), 0);
-    }
-
-    /// Tests that tree material variant maps contribute to procedural cache totals.
-    #[test]
-    fn test_cache_cached_count_includes_tree_material_variants() {
-        let mut cache = ProceduralMeshCache::default();
-        let key = TreeMaterialCacheKey::from_color(TreeType::Oak, Color::srgb(0.2, 0.6, 0.2));
-
-        cache
-            .tree_bark_material_variants
-            .insert(key, Handle::default());
-        assert_eq!(cache.cached_count(), 1);
-
-        cache
-            .tree_foliage_material_variants
-            .insert(key, Handle::default());
-        assert_eq!(cache.cached_count(), 2);
-    }
-
-    /// Tests that tree material cache keys bucket similar tints while preserving species.
-    #[test]
-    fn test_tree_material_cache_key_quantizes_tint_channels_and_species() {
-        let oak_a = TreeMaterialCacheKey::from_color(TreeType::Oak, Color::srgb(0.50, 0.60, 0.70));
-        let oak_b = TreeMaterialCacheKey::from_color(TreeType::Oak, Color::srgb(0.51, 0.61, 0.71));
-        let pine_same_tint =
-            TreeMaterialCacheKey::from_color(TreeType::Pine, Color::srgb(0.50, 0.60, 0.70));
-
-        assert_eq!(
-            oak_a, oak_b,
-            "nearby tree material tints should share bounded cache buckets"
-        );
-        assert_ne!(
-            oak_a, pine_same_tint,
-            "tree material cache keys must keep species-specific materials distinct"
-        );
-    }
-
-    /// Tests deterministic tree material colour variation stays bounded by variant bucket.
-    #[test]
-    fn test_tree_material_color_variation_is_bounded_and_deterministic() {
-        let base = Color::srgb(0.50, 0.60, 0.70);
-        let first = apply_tree_material_color_variation(base, 3);
-        let second = apply_tree_material_color_variation(base, 3);
-        let darker = apply_tree_material_color_variation(base, 0);
-        let brighter = apply_tree_material_color_variation(base, 7);
-
-        assert_eq!(first.to_srgba(), second.to_srgba());
-        assert!(
-            darker.to_srgba().green < brighter.to_srgba().green,
-            "higher variant buckets should brighten within the bounded range"
-        );
-        assert!(
-            (0.92..=1.08).contains(&tree_material_variation_multiplier(0)),
-            "darkest material variation must stay within the bounded range"
-        );
-        assert!(
-            (0.92..=1.08).contains(&tree_material_variation_multiplier(7)),
-            "brightest material variation must stay within the bounded range"
-        );
     }
 
     /// Tests create_simplified_mesh with zero reduction
@@ -4389,396 +3552,21 @@ mod tests {
         // Test passes if Clone trait is implemented
     }
 
-    // ==================== Tree Material Cache Tests ====================
-
-    /// Tests that foliage_texture_path returns a non-empty .png path for all TreeType variants
+    /// Tests that `spawn_sign`, `spawn_portal`, and `spawn_furniture` (including
+    /// both `Door` and `DoorFrame` and `Barrel`) apply `ground_y` to their root
+    /// entity transforms.
     #[test]
-    fn test_foliage_texture_path_all_variants() {
-        let variants = [
-            TreeType::Oak,
-            TreeType::Pine,
-            TreeType::Birch,
-            TreeType::Willow,
-            TreeType::Palm,
-            TreeType::Dead,
-            TreeType::Shrub,
-        ];
-        for variant in variants {
-            let path = foliage_texture_path(variant);
-            assert!(
-                !path.is_empty(),
-                "foliage_texture_path({:?}) should not be empty",
-                variant
-            );
-            assert!(
-                path.ends_with(".png"),
-                "foliage_texture_path({:?}) should end with .png, got '{}'",
-                variant,
-                path
-            );
-        }
-    }
+    fn test_props_and_furniture_apply_ground_y() {
+        const TEST_GROUND_Y: f32 = 0.75;
 
-    /// Tests that TREE_FOLIAGE_ALPHA_CUTOFF is a valid mask threshold (0 < value < 1)
-    #[test]
-    fn test_tree_foliage_alpha_cutoff_valid() {
-        const { assert!(TREE_FOLIAGE_ALPHA_CUTOFF > 0.0) };
-        const { assert!(TREE_FOLIAGE_ALPHA_CUTOFF < 1.0) };
-    }
-
-    /// Tests that bark materials keep a base texture assigned, use a normal map, and are lit.
-    #[test]
-    fn test_bark_material_uses_texture_and_is_lit_with_normal_map() {
-        fn create_bark_material_system(
-            asset_server: Res<AssetServer>,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-        ) {
-            let mut cache = ProceduralMeshCache::default();
-            let handle = cache.get_or_create_bark_material(&asset_server, &mut materials);
-            let material = materials
-                .get(&handle)
-                .expect("bark material should be inserted into material assets");
-
-            assert!(
-                material.base_color_texture.is_some(),
-                "Bark material must use TREE_BARK_TEXTURE as its base_color_texture"
-            );
-            assert_eq!(
-                material.base_color,
-                Color::WHITE,
-                "Textured bark must use a white base color so the texture remains the primary trunk color"
-            );
-            assert!(
-                !material.unlit,
-                "Tree bark material must be lit to show normal-map groove shading"
-            );
-            assert!(
-                material.normal_map_texture.is_some(),
-                "Bark material must have a normal-map texture for groove shading"
-            );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>();
-        app.add_systems(Update, create_bark_material_system);
-
-        app.update();
-    }
-
-    /// Tests that foliage materials use species-specific base colours, load a detail texture, and are lit.
-    #[test]
-    fn test_foliage_material_uses_species_color_detail_texture_and_is_lit() {
-        fn create_foliage_material_system(
-            asset_server: Res<AssetServer>,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-        ) {
-            let mut cache = ProceduralMeshCache::default();
-            let oak_handle =
-                cache.get_or_create_foliage_material(TreeType::Oak, &asset_server, &mut materials);
-            let pine_handle =
-                cache.get_or_create_foliage_material(TreeType::Pine, &asset_server, &mut materials);
-
-            let oak_material = materials
-                .get(&oak_handle)
-                .expect("oak foliage material should be inserted into material assets");
-            let pine_material = materials
-                .get(&pine_handle)
-                .expect("pine foliage material should be inserted into material assets");
-
-            assert!(
-                oak_material.base_color_texture.is_some(),
-                "Oak foliage material must load the detail texture"
-            );
-            assert!(
-                pine_material.base_color_texture.is_some(),
-                "Pine foliage material must load the detail texture"
-            );
-            assert_eq!(
-                oak_material.base_color,
-                species_foliage_color_for_tree_type(TreeType::Oak)
-            );
-            assert_eq!(
-                pine_material.base_color,
-                species_foliage_color_for_tree_type(TreeType::Pine)
-            );
-            assert_ne!(
-                oak_material.base_color, pine_material.base_color,
-                "Oak and Pine foliage materials must have visibly distinct species colours"
-            );
-            assert!(
-                !oak_material.unlit && !pine_material.unlit,
-                "Foliage materials must be lit"
-            );
-            assert!(
-                matches!(oak_material.alpha_mode, AlphaMode::Mask(_)),
-                "Foliage material must use AlphaMode::Mask for detail texture cutout"
-            );
-            assert!(
-                oak_material.double_sided,
-                "Foliage cards must be double-sided"
-            );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>();
-        app.add_systems(Update, create_foliage_material_system);
-
-        app.update();
-    }
-
-    /// Tests that tinted bark material variants are cached, reused, and use lit shading with a normal map.
-    #[test]
-    fn test_bark_material_variant_cache_reuses_equivalent_tint_bucket_and_is_lit() {
-        fn create_bark_variants_system(
-            asset_server: Res<AssetServer>,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-        ) {
-            let mut cache = ProceduralMeshCache::default();
-            let first = cache.get_or_create_bark_material_variant(
-                &asset_server,
-                &mut materials,
-                TreeType::Oak,
-                Color::srgb(0.50, 0.60, 0.70),
-            );
-            let second = cache.get_or_create_bark_material_variant(
-                &asset_server,
-                &mut materials,
-                TreeType::Oak,
-                Color::srgb(0.51, 0.61, 0.71),
-            );
-
-            assert_eq!(
-                first.id(),
-                second.id(),
-                "similar tint buckets should reuse the same cached bark material variant"
-            );
-            assert_eq!(cache.tree_bark_material_variants.len(), 1);
-
-            let material = materials
-                .get(&first)
-                .expect("bark material variant should be inserted into material assets");
-            assert!(
-                !material.unlit,
-                "Cached bark material variants must be lit to show normal-map groove shading"
-            );
-            assert!(
-                material.normal_map_texture.is_some(),
-                "Cached bark material variants must carry the normal-map texture"
-            );
-            assert!(
-                material.base_color_texture.is_some(),
-                "Cached bark material variants must preserve the bark texture"
-            );
-            assert_eq!(
-                material.base_color,
-                Color::WHITE,
-                "Cached bark material variants must not multiply textured bark into black"
-            );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>();
-        app.add_systems(Update, create_bark_variants_system);
-
-        app.update();
-    }
-
-    /// Tests that tinted foliage material variants are cached, species-specific, and lit.
-    #[test]
-    fn test_foliage_material_variant_cache_reuses_species_tint_bucket_and_is_lit() {
-        fn create_foliage_variants_system(
-            asset_server: Res<AssetServer>,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-        ) {
-            let mut cache = ProceduralMeshCache::default();
-            let first = cache.get_or_create_foliage_material_variant(
-                TreeType::Oak,
-                &asset_server,
-                &mut materials,
-                Color::srgb(0.42, 0.70, 0.28),
-            );
-            let second = cache.get_or_create_foliage_material_variant(
-                TreeType::Oak,
-                &asset_server,
-                &mut materials,
-                Color::srgb(0.43, 0.71, 0.29),
-            );
-            let pine = cache.get_or_create_foliage_material_variant(
-                TreeType::Pine,
-                &asset_server,
-                &mut materials,
-                Color::srgb(0.42, 0.70, 0.28),
-            );
-
-            assert_eq!(
-                first.id(),
-                second.id(),
-                "similar Oak foliage tint buckets should reuse the same cached material variant"
-            );
-            assert_ne!(
-                first.id(),
-                pine.id(),
-                "different species must not share foliage material variants even with similar tints"
-            );
-
-            let material = materials
-                .get(&first)
-                .expect("foliage material variant should be inserted into material assets");
-            assert!(
-                !material.unlit,
-                "Cached foliage material variants must be lit"
-            );
-            assert!(
-                material.base_color_texture.is_some(),
-                "Cached foliage material variants must preserve the detail texture"
-            );
-            assert!(
-                matches!(material.alpha_mode, AlphaMode::Mask(_)),
-                "Cached foliage material variants must use AlphaMode::Mask for detail texture cutout"
-            );
-            assert!(
-                material.double_sided,
-                "Cached foliage material variants must preserve double-sided rendering"
-            );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>();
-        app.add_systems(Update, create_foliage_variants_system);
-
-        app.update();
-    }
-
-    /// Tests that bark base colours vary by species before metadata tinting.
-    #[test]
-    fn test_bark_color_for_tree_type_is_species_specific() {
-        let oak = bark_color_for_tree_type(TreeType::Oak);
-        let dead = bark_color_for_tree_type(TreeType::Dead);
-        let birch = bark_color_for_tree_type(TreeType::Birch);
-        let palm = bark_color_for_tree_type(TreeType::Palm);
-        let pine = bark_color_for_tree_type(TreeType::Pine);
-
-        assert_eq!(oak, TREE_TRUNK_COLOR);
-        assert_ne!(dead, oak, "Dead trees need a distinct grey-brown bark tint");
-        assert_ne!(birch, oak, "Birch trees need a distinct pale bark tint");
-        assert_ne!(palm, oak, "Palm trees need a distinct warm bark tint");
-        assert_ne!(pine, oak, "Pine trees need a distinct dark bark tint");
-        assert_ne!(
-            dead, birch,
-            "Dead and Birch bark colours must remain visually distinct"
-        );
-    }
-
-    /// Tests that ProceduralMeshCache::default() initialises tree_foliage_materials as empty
-    #[test]
-    fn test_cache_tree_foliage_materials_default_empty() {
-        let cache = ProceduralMeshCache::default();
-        assert!(
-            cache.tree_foliage_materials.is_empty(),
-            "tree_foliage_materials should be empty on default construction"
-        );
-    }
-
-    /// Tests that tree mesh pair cache reuses branch and leaf handles for equivalent keys.
-    #[test]
-    fn test_get_or_create_tree_mesh_pair_reuses_cached_handles() {
-        let mut cache = ProceduralMeshCache::default();
-        let mut meshes = Assets::<Mesh>::default();
-        let key =
-            crate::game::systems::advanced_trees::TreeMeshCacheKey::new(TreeType::Oak, 1.0, 0, 42);
-
-        let first = cache.get_or_create_tree_mesh_pair(TreeType::Oak, key, &mut meshes);
-        let second = cache.get_or_create_tree_mesh_pair(TreeType::Oak, key, &mut meshes);
-
-        assert_eq!(
-            first.branches.id(),
-            second.branches.id(),
-            "Equivalent tree mesh cache keys must reuse branch mesh handles"
-        );
-        assert_eq!(
-            first.leaves.as_ref().map(Handle::id),
-            second.leaves.as_ref().map(Handle::id),
-            "Equivalent tree mesh cache keys must reuse leaf mesh handles"
-        );
-        assert_eq!(cache.tree_branch_meshes.len(), 1);
-        assert_eq!(cache.tree_leaf_meshes.len(), 1);
-    }
-
-    /// Tests that repeated variant seeds remain bounded by the tree mesh cache budget.
-    #[test]
-    fn test_tree_mesh_cache_remains_bounded_for_repeated_variant_seeds() {
-        let mut cache = ProceduralMeshCache::default();
-        let mut meshes = Assets::<Mesh>::default();
-        let quality_level =
-            crate::game::systems::advanced_trees::TreeLodLevel::Lod0.quality_level();
-        let max_variants_per_species = 2_u64;
-
-        for variant_seed in 0..128 {
-            let key =
-                crate::game::systems::advanced_trees::TreeMeshCacheKey::new_with_variant_budget(
-                    TreeType::Oak,
-                    1.0,
-                    quality_level,
-                    variant_seed,
-                    max_variants_per_species,
-                );
-
-            cache.get_or_create_tree_mesh_pair(TreeType::Oak, key, &mut meshes);
-        }
-
-        assert!(
-            cache.tree_branch_meshes.len() <= max_variants_per_species as usize,
-            "branch mesh cache should stay within the per-species variant budget"
-        );
-        assert!(
-            cache.tree_leaf_meshes.len() <= max_variants_per_species as usize,
-            "leaf mesh cache should stay within the per-species variant budget"
-        );
-    }
-
-    /// Tests that ProceduralMeshCache::default() initialises tree_bark_material as None
-    #[test]
-    fn test_cache_tree_bark_material_default_none() {
-        let cache = ProceduralMeshCache::default();
-        assert!(
-            cache.tree_bark_material.is_none(),
-            "tree_bark_material should be None on default construction"
-        );
-    }
-
-    #[test]
-    fn test_spawn_tree_dead_tree_spawns_no_foliage_children() {
-        fn spawn_dead_tree_system(
+        fn spawn_props_system(
             mut commands: Commands,
             mut materials: ResMut<Assets<StandardMaterial>>,
             mut meshes: ResMut<Assets<Mesh>>,
-            asset_server: Res<AssetServer>,
         ) {
             let mut cache = ProceduralMeshCache::default();
+            let pos = crate::domain::types::Position::new(3, 4);
+            let map_id: crate::domain::types::MapId = 1;
             let mut ctx = MeshSpawnContext {
                 commands: &mut commands,
                 materials: &mut materials,
@@ -4786,133 +3574,43 @@ mod tests {
                 cache: &mut cache,
             };
 
-            spawn_tree(
+            spawn_sign(
                 &mut ctx,
-                &asset_server,
-                crate::domain::types::Position::new(2, 3),
-                1,
+                pos,
+                "TestSign".to_string(),
+                "Hello",
+                map_id,
                 None,
-                Some(TreeType::Dead),
+                None,
+                TEST_GROUND_Y,
             );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>()
-        .init_asset::<Mesh>();
-        app.add_systems(Update, spawn_dead_tree_system);
-        app.update();
-
-        let child_counts: Vec<usize> = {
-            let world = app.world_mut();
-            world
-                .query::<(&TileCoord, &Children)>()
-                .iter(world)
-                .filter(|(coord, _)| coord.0 == crate::domain::types::Position::new(2, 3))
-                .map(|(_, children)| children.len())
-                .collect()
-        };
-
-        assert_eq!(
-            child_counts,
-            vec![3],
-            "Dead tree should spawn branch/impostor children for LOD0, LOD1, and LOD2 with no foliage children"
-        );
-    }
-
-    #[test]
-    fn test_spawn_tree_foliage_density_zero_suppresses_foliage_children() {
-        fn spawn_zero_foliage_tree_system(
-            mut commands: Commands,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-            mut meshes: ResMut<Assets<Mesh>>,
-            asset_server: Res<AssetServer>,
-        ) {
-            let metadata = TileVisualMetadata {
-                foliage_density: Some(0.0),
-                ..Default::default()
-            };
-            let mut cache = ProceduralMeshCache::default();
-            let mut ctx = MeshSpawnContext {
-                commands: &mut commands,
-                materials: &mut materials,
-                meshes: &mut meshes,
-                cache: &mut cache,
-            };
-
-            spawn_tree(
+            spawn_portal(
                 &mut ctx,
-                &asset_server,
-                crate::domain::types::Position::new(4, 5),
-                1,
-                Some(&metadata),
-                Some(TreeType::Oak),
+                pos,
+                "TestPortal".to_string(),
+                map_id,
+                None,
+                TEST_GROUND_Y,
             );
-        }
-
-        let mut app = bevy::app::App::new();
-        app.add_plugins(bevy::app::PluginGroup::set(
-            bevy::MinimalPlugins,
-            bevy::app::ScheduleRunnerPlugin::default(),
-        ))
-        .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
-        .init_asset::<StandardMaterial>()
-        .init_asset::<Mesh>();
-        app.add_systems(Update, spawn_zero_foliage_tree_system);
-        app.update();
-
-        let child_counts: Vec<usize> = {
-            let world = app.world_mut();
-            world
-                .query::<(&TileCoord, &Children)>()
-                .iter(world)
-                .filter(|(coord, _)| coord.0 == crate::domain::types::Position::new(4, 5))
-                .map(|(_, children)| children.len())
-                .collect()
-        };
-
-        assert_eq!(
-            child_counts,
-            vec![3],
-            "foliage_density = 0.0 should leave only branch/impostor children for LOD0, LOD1, and LOD2"
-        );
-    }
-
-    #[test]
-    fn test_spawn_tree_height_and_scale_metadata_affect_tree_and_foliage_transforms() {
-        fn spawn_scaled_tree_system(
-            mut commands: Commands,
-            mut materials: ResMut<Assets<StandardMaterial>>,
-            mut meshes: ResMut<Assets<Mesh>>,
-            asset_server: Res<AssetServer>,
-        ) {
-            let metadata = TileVisualMetadata {
-                height: Some(4.0),
-                scale: Some(1.5),
-                foliage_density: Some(1.0),
-                ..Default::default()
-            };
-            let mut cache = ProceduralMeshCache::default();
-            let mut ctx = MeshSpawnContext {
-                commands: &mut commands,
-                materials: &mut materials,
-                meshes: &mut meshes,
-                cache: &mut cache,
-            };
-
-            spawn_tree(
+            spawn_furniture(
                 &mut ctx,
-                &asset_server,
-                crate::domain::types::Position::new(6, 7),
-                1,
-                Some(&metadata),
-                Some(TreeType::Oak),
+                pos,
+                map_id,
+                &FurnitureSpawnParams {
+                    furniture_type: crate::domain::world::FurnitureType::Door,
+                    ground_y: TEST_GROUND_Y,
+                    ..FurnitureSpawnParams::default()
+                },
+            );
+            spawn_furniture(
+                &mut ctx,
+                pos,
+                map_id,
+                &FurnitureSpawnParams {
+                    furniture_type: crate::domain::world::FurnitureType::Barrel,
+                    ground_y: TEST_GROUND_Y,
+                    ..FurnitureSpawnParams::default()
+                },
             );
         }
 
@@ -4922,114 +3620,53 @@ mod tests {
             bevy::app::ScheduleRunnerPlugin::default(),
         ))
         .add_plugins(bevy::asset::AssetPlugin::default())
-        .init_asset::<Image>()
         .init_asset::<StandardMaterial>()
         .init_asset::<Mesh>();
-        app.add_systems(Update, spawn_scaled_tree_system);
+        app.add_systems(bevy::app::Update, spawn_props_system);
         app.update();
 
-        let (branch_scale, leaf_scale) = {
-            let world = app.world_mut();
-            let parent_children = world
-                .query::<(&TileCoord, &Children)>()
-                .iter(world)
-                .find(|(coord, _)| coord.0 == crate::domain::types::Position::new(6, 7))
-                .map(|(_, children)| children.iter().collect::<Vec<_>>())
-                .expect("scaled tree parent should have children");
+        let world = app.world_mut();
+        let mut found_sign = false;
+        let mut found_portal = false;
+        let mut found_door = false;
+        let mut found_frame = false;
+        let mut found_barrel = false;
 
-            assert!(
-                parent_children.len() > 1,
-                "scaled leafy oak should spawn branch mesh plus leaf mesh child"
-            );
-
-            let branch_transform = world
-                .get::<Transform>(parent_children[0])
-                .expect("branch child should have a Transform")
-                .scale;
-
-            let leaf_transform = world
-                .get::<Transform>(parent_children[1])
-                .expect("leaf child should have a Transform")
-                .scale;
-
-            (branch_transform, leaf_transform)
-        };
-
-        assert_eq!(branch_scale, Vec3::new(1.5, 2.0, 1.5));
-        assert_eq!(
-            leaf_scale,
-            Vec3::new(1.5, 2.0, 1.5),
-            "species leaf mesh should receive the same metadata scaling as branch geometry"
-        );
-    }
-
-    /// Tests that clear_all() clears tree_foliage_materials
-    #[test]
-    fn test_cache_clear_all_clears_foliage_materials() {
-        let mut cache = ProceduralMeshCache::default();
-        // Simulate a cached entry by verifying the map starts empty and remains
-        // empty after clear_all — a proper insertion test would require a live
-        // Assets<StandardMaterial> from a Bevy App, which is not available in
-        // unit tests.  We verify the clear path does not panic and resets state.
-        assert!(cache.tree_foliage_materials.is_empty());
-        assert!(cache.tree_bark_material_variants.is_empty());
-        assert!(cache.tree_foliage_material_variants.is_empty());
-        cache.clear_all();
-        assert!(
-            cache.tree_foliage_materials.is_empty(),
-            "tree_foliage_materials should be empty after clear_all()"
-        );
-        assert!(
-            cache.tree_bark_material_variants.is_empty(),
-            "tree_bark_material_variants should be empty after clear_all()"
-        );
-        assert!(
-            cache.tree_foliage_material_variants.is_empty(),
-            "tree_foliage_material_variants should be empty after clear_all()"
-        );
-        assert!(
-            cache.tree_bark_material.is_none(),
-            "tree_bark_material should be None after clear_all()"
-        );
-    }
-
-    /// Tests that foliage_texture_path returns distinct paths for distinct tree types
-    #[test]
-    fn test_foliage_texture_path_distinct_for_leaf_types() {
-        // Oak, Pine, Birch, Willow, Palm, and Shrub should each have unique paths.
-        // Dead falls back to Oak intentionally, so it is excluded from this check.
-        let leaf_types = [
-            TreeType::Oak,
-            TreeType::Pine,
-            TreeType::Birch,
-            TreeType::Willow,
-            TreeType::Palm,
-            TreeType::Shrub,
-        ];
-        let paths: Vec<&str> = leaf_types
-            .iter()
-            .map(|&t| foliage_texture_path(t))
-            .collect();
-        for i in 0..paths.len() {
-            for j in (i + 1)..paths.len() {
-                assert_ne!(
-                    paths[i], paths[j],
-                    "foliage_texture_path should be unique for {:?} and {:?}",
-                    leaf_types[i], leaf_types[j]
-                );
+        for (name, transform) in world.query::<(&Name, &Transform)>().iter(world) {
+            match name.as_str() {
+                "SignMarker_TestSign" => {
+                    found_sign = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                "PortalMarker_TestPortal" => {
+                    found_portal = true;
+                    assert!(
+                        (transform.translation.y - (TEST_GROUND_Y + PORTAL_Y_POSITION)).abs()
+                            < 1e-4
+                    );
+                }
+                "Door" => {
+                    found_door = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                "DoorFrame" => {
+                    found_frame = true;
+                    assert!((transform.translation.y - TEST_GROUND_Y).abs() < 1e-4);
+                }
+                "Barrel" => {
+                    found_barrel = true;
+                    // Default BarrelConfig height is 1.0 -> center offset is 0.5
+                    assert!((transform.translation.y - (TEST_GROUND_Y + 0.5)).abs() < 1e-4);
+                }
+                _ => {}
             }
         }
-    }
 
-    /// Tests that Palm foliage texture path points to the palm texture
-    #[test]
-    fn test_foliage_texture_path_palm_uses_palm_texture() {
-        let path = foliage_texture_path(TreeType::Palm);
-        assert!(
-            path.contains("palm"),
-            "Palm foliage texture path should contain 'palm', got '{}'",
-            path
-        );
+        assert!(found_sign, "SignMarker_TestSign must be spawned");
+        assert!(found_portal, "PortalMarker_TestPortal must be spawned");
+        assert!(found_door, "Door must be spawned");
+        assert!(found_frame, "DoorFrame must be spawned");
+        assert!(found_barrel, "Barrel must be spawned");
     }
 }
 
@@ -5037,7 +3674,7 @@ mod tests {
 /// would otherwise push `spawn_furniture` over clippy's 7-argument threshold.
 #[derive(Clone, Debug)]
 pub struct FurnitureSpawnParams {
-    /// Type of furniture to spawn (Bench, Table, Chair, …)
+    /// Type of furniture to spawn (Bench, Table, Chair, ...)
     pub furniture_type: world::FurnitureType,
     /// Optional Y-axis rotation in degrees
     pub rotation_y: Option<f32>,
@@ -5051,13 +3688,32 @@ pub struct FurnitureSpawnParams {
     pub color_tint: Option<[f32; 3]>,
     /// Optional item ID required to unlock a `Door`; `None` means no key
     pub key_item_id: Option<types::ItemId>,
+    /// Sampled terrain elevation (world Y) beneath the furniture root
+    pub ground_y: f32,
+}
+
+impl Default for FurnitureSpawnParams {
+    fn default() -> Self {
+        Self {
+            furniture_type: world::FurnitureType::Table,
+            rotation_y: None,
+            scale: 1.0,
+            material_type: world::FurnitureMaterial::default(),
+            flags: world::FurnitureFlags::default(),
+            color_tint: None,
+            key_item_id: None,
+            ground_y: 0.0,
+        }
+    }
 }
 
 /// Spawns a furniture item based on type with custom properties
 ///
 /// The `key_item_id` field on [`FurnitureSpawnParams`] sets the required key
 /// item on [`DoorState`] for `FurnitureType::Door` entities; `None` means the
-/// door has no key requirement.
+/// door has no key requirement. The `ground_y` field lifts every spawned root
+/// entity (including both door and frame for `FurnitureType::Door`) to sit on
+/// the sampled terrain heightfield.
 pub fn spawn_furniture(
     ctx: &mut MeshSpawnContext<'_, '_, '_>,
     position: types::Position,
@@ -5071,6 +3727,7 @@ pub fn spawn_furniture(
     let flags = &params.flags;
     let color_tint = params.color_tint;
     let key_item_id = params.key_item_id;
+    let ground_y = params.ground_y;
     use crate::domain::world::FurnitureType;
 
     // Apply material properties based on material_type from domain model
@@ -5095,7 +3752,7 @@ pub fn spawn_furniture(
                 ..Default::default()
             };
             config.length *= scale;
-            spawn_bench(ctx, position, map_id, config, rotation_y)
+            spawn_bench_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Table => {
             let mut config = TableConfig {
@@ -5104,28 +3761,28 @@ pub fn spawn_furniture(
             };
             config.width *= scale;
             config.depth *= scale;
-            spawn_table(ctx, position, map_id, config, rotation_y)
+            spawn_table_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Chair => {
             let config = ChairConfig {
                 color_override: Some(final_color),
                 ..Default::default()
             };
-            spawn_chair(ctx, position, map_id, config, rotation_y)
+            spawn_chair_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Throne => {
             let config = ThroneConfig {
                 color_override: Some(final_color),
                 ..Default::default()
             };
-            spawn_throne(ctx, position, map_id, config, rotation_y)
+            spawn_throne_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Torch => {
             let config = TorchConfig {
                 lit: flags.lit,
                 ..Default::default()
             };
-            spawn_torch(ctx, position, map_id, config, rotation_y)
+            spawn_torch_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Chest => {
             let config = ChestConfig {
@@ -5133,7 +3790,7 @@ pub fn spawn_furniture(
                 locked: flags.locked,
                 size_multiplier: scale,
             };
-            spawn_chest(ctx, position, map_id, config, rotation_y)
+            spawn_chest_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Barrel => {
             let mut config = BarrelConfig {
@@ -5142,7 +3799,7 @@ pub fn spawn_furniture(
             };
             config.height *= scale;
             config.radius *= scale;
-            spawn_barrel(ctx, position, map_id, config, rotation_y)
+            spawn_barrel_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Bookshelf => {
             let mut config = BookshelfConfig {
@@ -5150,7 +3807,7 @@ pub fn spawn_furniture(
                 ..Default::default()
             };
             config.height *= scale;
-            spawn_bookshelf(ctx, position, map_id, config, rotation_y)
+            spawn_bookshelf_at_y(ctx, position, map_id, config, rotation_y, ground_y)
         }
         FurnitureType::Door => {
             let door_config = DoorConfig {
@@ -5163,8 +3820,15 @@ pub fn spawn_furniture(
                 color_override: Some(final_color),
             };
             let frame_config = crate::domain::world::DoorFrameConfig::default();
-            let (door_entity, _frame_entity) =
-                spawn_door_with_frame(ctx, position, map_id, door_config, frame_config, rotation_y);
+            let (door_entity, _frame_entity) = spawn_door_with_frame_at_y(
+                ctx,
+                position,
+                map_id,
+                door_config,
+                frame_config,
+                rotation_y,
+                ground_y,
+            );
             // Attach interaction components so map-loaded doors can be queried
             // and interacted with through the split exploration input flow.
             let rotation_radians = rotation_y.unwrap_or(0.0_f32).to_radians();
@@ -5212,6 +3876,17 @@ pub fn spawn_barrel(
     config: BarrelConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_barrel_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_barrel_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: BarrelConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
     let mesh = ctx.meshes.add(Cylinder::new(config.radius, config.height));
@@ -5228,7 +3903,7 @@ pub fn spawn_barrel(
             MeshMaterial3d(material),
             Transform::from_xyz(
                 position.x as f32 + TILE_CENTER_OFFSET,
-                config.height / 2.0,
+                ground_y + config.height / 2.0,
                 position.y as f32 + TILE_CENTER_OFFSET,
             )
             .with_rotation(Quat::from_rotation_y(rotation_radians)),
@@ -5328,6 +4003,17 @@ pub fn spawn_bookshelf(
     config: BookshelfConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_bookshelf_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_bookshelf_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: BookshelfConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
     let back_mesh = ctx
@@ -5351,7 +4037,7 @@ pub fn spawn_bookshelf(
         .spawn((
             Transform::from_xyz(
                 position.x as f32 + TILE_CENTER_OFFSET,
-                0.0,
+                ground_y,
                 position.y as f32 + TILE_CENTER_OFFSET,
             )
             .with_rotation(Quat::from_rotation_y(rotation_radians)),
@@ -5450,6 +4136,17 @@ pub fn spawn_door(
     config: DoorConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_door_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_door_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: DoorConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let color = config.color_override.unwrap_or(DOOR_PANEL_COLOR);
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
@@ -5512,7 +4209,7 @@ pub fn spawn_door(
     // ── Parent entity ──────────────────────────────────────────────────────
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -5670,6 +4367,17 @@ pub fn spawn_door_frame(
     config: crate::domain::world::DoorFrameConfig,
     rotation_y: Option<f32>,
 ) -> Entity {
+    spawn_door_frame_at_y(ctx, position, map_id, config, rotation_y, 0.0)
+}
+
+pub(crate) fn spawn_door_frame_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    config: crate::domain::world::DoorFrameConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> Entity {
     let rotation_radians = rotation_y.unwrap_or(0.0).to_radians();
 
     // ── Material ───────────────────────────────────────────────────────────
@@ -5705,7 +4413,7 @@ pub fn spawn_door_frame(
     // ── Parent entity ──────────────────────────────────────────────────────
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
-        0.0,
+        ground_y,
         position.y as f32 + TILE_CENTER_OFFSET,
     )
     .with_rotation(Quat::from_rotation_y(rotation_radians));
@@ -5824,9 +4532,30 @@ pub fn spawn_door_with_frame(
     frame_config: crate::domain::world::DoorFrameConfig,
     rotation_y: Option<f32>,
 ) -> (Entity, Entity) {
-    let door_entity = spawn_door(ctx, position, map_id, door_config, rotation_y);
+    spawn_door_with_frame_at_y(
+        ctx,
+        position,
+        map_id,
+        door_config,
+        frame_config,
+        rotation_y,
+        0.0,
+    )
+}
 
-    let frame_entity = spawn_door_frame(ctx, position, map_id, frame_config, rotation_y);
+pub(crate) fn spawn_door_with_frame_at_y(
+    ctx: &mut MeshSpawnContext<'_, '_, '_>,
+    position: types::Position,
+    map_id: types::MapId,
+    door_config: DoorConfig,
+    frame_config: crate::domain::world::DoorFrameConfig,
+    rotation_y: Option<f32>,
+    ground_y: f32,
+) -> (Entity, Entity) {
+    let door_entity = spawn_door_at_y(ctx, position, map_id, door_config, rotation_y, ground_y);
+
+    let frame_entity =
+        spawn_door_frame_at_y(ctx, position, map_id, frame_config, rotation_y, ground_y);
 
     (door_entity, frame_entity)
 }

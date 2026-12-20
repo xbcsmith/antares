@@ -364,20 +364,6 @@ impl Asset {
     }
 }
 
-/// Asset manager for organizing and tracking campaign assets
-/// Expected specification for a required terrain tree texture asset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TreeTextureSpec {
-    /// Validation identifier for this required asset.
-    pub validation_id: &'static str,
-    /// Exact relative path required by the runtime and SDK.
-    pub relative_path: &'static str,
-    /// Expected pixel width.
-    pub expected_width: u32,
-    /// Expected pixel height.
-    pub expected_height: u32,
-}
-
 /// Expected specification for a required grass texture asset.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GrassTextureSpec {
@@ -389,26 +375,6 @@ pub struct GrassTextureSpec {
     pub expected_width: u32,
     /// Expected pixel height.
     pub expected_height: u32,
-}
-
-/// Builder-visible terrain tree texture validation result.
-///
-/// These diagnostics are surfaced through existing asset and validation views
-/// rather than a dedicated terrain-quality panel.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TreeTextureValidationIssue {
-    /// Validation identifier from the terrain quality deviation plan.
-    pub validation_id: &'static str,
-    /// Expected relative asset path.
-    pub expected_path: PathBuf,
-    /// Path of the conflicting asset when available.
-    pub actual_path: Option<PathBuf>,
-    /// Expected image dimensions for the required asset.
-    pub expected_dimensions: (u32, u32),
-    /// Actual image dimensions when the file could be loaded.
-    pub actual_dimensions: Option<(u32, u32)>,
-    /// Human-readable diagnostic message.
-    pub message: String,
 }
 
 /// Builder-visible grass texture validation result.
@@ -429,90 +395,6 @@ pub struct GrassTextureValidationIssue {
     pub actual_dimensions: Option<(u32, u32)>,
     /// Human-readable diagnostic message.
     pub message: String,
-}
-
-impl TreeTextureValidationIssue {
-    /// Creates a missing-file validation issue.
-    fn missing(spec: TreeTextureSpec) -> Self {
-        Self {
-            validation_id: spec.validation_id,
-            expected_path: PathBuf::from(spec.relative_path),
-            actual_path: None,
-            expected_dimensions: (spec.expected_width, spec.expected_height),
-            actual_dimensions: None,
-            message: format!(
-                "{}: expected filename '{}' with dimensions {}x{}, but the asset is missing",
-                spec.validation_id, spec.relative_path, spec.expected_width, spec.expected_height
-            ),
-        }
-    }
-
-    /// Creates a dimension-mismatch validation issue.
-    fn dimension_mismatch(spec: TreeTextureSpec, actual_dimensions: (u32, u32)) -> Self {
-        Self {
-            validation_id: spec.validation_id,
-            expected_path: PathBuf::from(spec.relative_path),
-            actual_path: Some(PathBuf::from(spec.relative_path)),
-            expected_dimensions: (spec.expected_width, spec.expected_height),
-            actual_dimensions: Some(actual_dimensions),
-            message: format!(
-                "{}: expected filename '{}' with dimensions {}x{}, but found {}x{}",
-                spec.validation_id,
-                spec.relative_path,
-                spec.expected_width,
-                spec.expected_height,
-                actual_dimensions.0,
-                actual_dimensions.1
-            ),
-        }
-    }
-
-    /// Creates an image-load validation issue.
-    fn unreadable(spec: TreeTextureSpec, actual_path: PathBuf, error: &image::ImageError) -> Self {
-        Self {
-            validation_id: spec.validation_id,
-            expected_path: PathBuf::from(spec.relative_path),
-            actual_path: Some(actual_path.clone()),
-            expected_dimensions: (spec.expected_width, spec.expected_height),
-            actual_dimensions: None,
-            message: format!(
-                "{}: expected filename '{}' with dimensions {}x{}, but failed to read image metadata from '{}': {}",
-                spec.validation_id,
-                spec.relative_path,
-                spec.expected_width,
-                spec.expected_height,
-                actual_path.display(),
-                error
-            ),
-        }
-    }
-
-    /// Creates a misnamed-file validation issue.
-    fn misnamed(
-        spec: TreeTextureSpec,
-        actual_path: PathBuf,
-        actual_dimensions: Option<(u32, u32)>,
-    ) -> Self {
-        let actual_dimensions_text = actual_dimensions
-            .map(|(width, height)| format!("{}x{}", width, height))
-            .unwrap_or_else(|| "unknown".to_string());
-
-        Self {
-            validation_id: "SDK-TEX-02",
-            expected_path: PathBuf::from(spec.relative_path),
-            actual_path: Some(actual_path.clone()),
-            expected_dimensions: (spec.expected_width, spec.expected_height),
-            actual_dimensions,
-            message: format!(
-                "SDK-TEX-02: expected exact filename '{}' with dimensions {}x{}, but found misnamed asset '{}' with dimensions {}",
-                spec.relative_path,
-                spec.expected_width,
-                spec.expected_height,
-                actual_path.display(),
-                actual_dimensions_text
-            ),
-        }
-    }
 }
 
 impl GrassTextureValidationIssue {
@@ -599,54 +481,6 @@ impl GrassTextureValidationIssue {
     }
 }
 
-/// Returns the required terrain tree texture specifications.
-pub const fn required_tree_texture_specs() -> [TreeTextureSpec; 7] {
-    [
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-03",
-            relative_path: "assets/textures/trees/bark.png",
-            expected_width: 64,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-04",
-            relative_path: "assets/textures/trees/foliage_oak.png",
-            expected_width: 128,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-05",
-            relative_path: "assets/textures/trees/foliage_pine.png",
-            expected_width: 64,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-06",
-            relative_path: "assets/textures/trees/foliage_birch.png",
-            expected_width: 128,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-07",
-            relative_path: "assets/textures/trees/foliage_willow.png",
-            expected_width: 128,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-08",
-            relative_path: "assets/textures/trees/foliage_palm.png",
-            expected_width: 128,
-            expected_height: 128,
-        },
-        TreeTextureSpec {
-            validation_id: "SDK-TEX-09",
-            relative_path: "assets/textures/trees/foliage_shrub.png",
-            expected_width: 64,
-            expected_height: 64,
-        },
-    ]
-}
-
 /// Returns the required grass texture specifications.
 pub const fn required_grass_texture_specs() -> [GrassTextureSpec; 1] {
     [GrassTextureSpec {
@@ -657,6 +491,7 @@ pub const fn required_grass_texture_specs() -> [GrassTextureSpec; 1] {
     }]
 }
 
+/// Asset manager for organizing and tracking campaign assets.
 pub struct AssetManager {
     /// Campaign directory root
     campaign_dir: PathBuf,
@@ -673,12 +508,11 @@ pub struct AssetManager {
 
 /// Campaign directories whose files the game loads by fixed path, so no data
 /// file needs to mention them.
-const ENGINE_ASSET_DIRS: [&str; 5] = [
+const ENGINE_ASSET_DIRS: [&str; 4] = [
     "assets/shaders",
     "assets/sprites/placeholders",
     "assets/textures/grass",
     "assets/textures/terrain",
-    "assets/textures/trees",
 ];
 
 /// Result of [`AssetManager::delete_unreferenced`].
@@ -1804,123 +1638,6 @@ impl AssetManager {
             .unwrap_or_default()
     }
 
-    /// Validates the required runtime terrain tree textures for the current campaign.
-    ///
-    /// This checks exact required filenames and exact image dimensions for the
-    /// runtime-generated tree textures expected by the terrain system.
-    pub fn validate_tree_texture_assets(&self) -> Vec<TreeTextureValidationIssue> {
-        let mut issues = Vec::new();
-        let required_specs = required_tree_texture_specs();
-        // Pre-compute the set of all expected paths so that valid sibling
-        // foliage files (e.g. foliage_pine.png, foliage_birch.png …) are not
-        // incorrectly flagged as misnamed variants of each other in the inner
-        // loop below.
-        let expected_paths: std::collections::HashSet<PathBuf> = required_specs
-            .iter()
-            .map(|s| PathBuf::from(s.relative_path))
-            .collect();
-        let tree_texture_dir = PathBuf::from("assets/textures/trees");
-
-        for spec in required_specs {
-            let expected_path = PathBuf::from(spec.relative_path);
-            let full_expected_path = self.campaign_dir.join(&expected_path);
-
-            if !full_expected_path.exists() {
-                issues.push(TreeTextureValidationIssue::missing(spec));
-            } else {
-                match image::open(&full_expected_path) {
-                    Ok(image) => {
-                        let actual_dimensions = image.dimensions();
-                        if actual_dimensions != (spec.expected_width, spec.expected_height) {
-                            issues.push(TreeTextureValidationIssue::dimension_mismatch(
-                                spec,
-                                actual_dimensions,
-                            ));
-                        }
-                    }
-                    Err(error) => issues.push(TreeTextureValidationIssue::unreadable(
-                        spec,
-                        expected_path.clone(),
-                        &error,
-                    )),
-                }
-            }
-
-            let expected_file_name = Path::new(spec.relative_path)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-
-            let stem = Path::new(expected_file_name)
-                .file_stem()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-
-            let extension = Path::new(expected_file_name)
-                .extension()
-                .and_then(|name| name.to_str())
-                .unwrap_or_default();
-
-            let prefix = if stem.starts_with("foliage_") {
-                "foliage_"
-            } else {
-                stem
-            };
-
-            for asset_path in self.assets.keys() {
-                // Skip any path that belongs to the required spec set —
-                // these are valid files, not misnamed variants.
-                if expected_paths.contains(asset_path) {
-                    continue;
-                }
-
-                let parent_matches = asset_path.parent() == Some(tree_texture_dir.as_path());
-                if !parent_matches {
-                    continue;
-                }
-
-                let Some(file_name) = asset_path.file_name().and_then(|name| name.to_str()) else {
-                    continue;
-                };
-
-                let Some(asset_stem) = Path::new(file_name)
-                    .file_stem()
-                    .and_then(|name| name.to_str())
-                else {
-                    continue;
-                };
-
-                let asset_extension = Path::new(file_name)
-                    .extension()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or_default();
-
-                let is_misnamed_variant = if prefix == "foliage_" {
-                    asset_stem.starts_with(prefix)
-                        && asset_extension.eq_ignore_ascii_case(extension)
-                } else {
-                    asset_stem == stem && asset_extension.eq_ignore_ascii_case(extension)
-                };
-
-                if !is_misnamed_variant {
-                    continue;
-                }
-
-                let full_asset_path = self.campaign_dir.join(asset_path);
-                let dimensions = image::open(&full_asset_path)
-                    .ok()
-                    .map(|image| image.dimensions());
-                issues.push(TreeTextureValidationIssue::misnamed(
-                    spec,
-                    asset_path.clone(),
-                    dimensions,
-                ));
-            }
-        }
-
-        issues
-    }
-
     /// Validates the required runtime grass textures for the current campaign.
     ///
     /// This checks exact required filenames and exact image dimensions for the
@@ -2034,22 +1751,12 @@ mod tests {
         image.save(path).unwrap();
     }
 
-    fn tree_texture_test_dir(name: &str) -> PathBuf {
+    fn grass_texture_test_dir(name: &str) -> PathBuf {
         let unique = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
         std::env::temp_dir().join(format!("{}_{}", name, unique))
-    }
-
-    fn create_valid_tree_texture_set(root: &Path) {
-        for spec in required_tree_texture_specs() {
-            write_test_png(
-                &root.join(spec.relative_path),
-                spec.expected_width,
-                spec.expected_height,
-            );
-        }
     }
 
     fn create_valid_grass_texture_set(root: &Path) {
@@ -3066,140 +2773,8 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_tree_texture_assets_reports_missing_required_file() {
-        let tmp_dir = tree_texture_test_dir("test_validate_tree_texture_assets_missing");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        create_valid_tree_texture_set(&tmp_dir);
-        std::fs::remove_file(tmp_dir.join("assets/textures/trees/bark.png")).unwrap();
-
-        let mut manager = AssetManager::new(tmp_dir.clone());
-        manager.scan_directory().unwrap();
-
-        let issues = manager.validate_tree_texture_assets();
-        assert!(issues.iter().any(|issue| {
-            issue.validation_id == "SDK-TEX-03"
-                && issue.expected_path == Path::new("assets/textures/trees/bark.png")
-                && issue.actual_path.is_none()
-                && issue
-                    .message
-                    .contains("expected filename 'assets/textures/trees/bark.png'")
-                && issue.message.contains("64x128")
-                && issue.message.contains("missing")
-        }));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-
-    #[test]
-    fn test_validate_tree_texture_assets_reports_misnamed_tree_texture_file() {
-        let tmp_dir = tree_texture_test_dir("test_validate_tree_texture_assets_misnamed");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        create_valid_tree_texture_set(&tmp_dir);
-        std::fs::remove_file(tmp_dir.join("assets/textures/trees/foliage_oak.png")).unwrap();
-        write_test_png(
-            &tmp_dir.join("assets/textures/trees/foliage_oak_variant.png"),
-            128,
-            128,
-        );
-
-        let mut manager = AssetManager::new(tmp_dir.clone());
-        manager.scan_directory().unwrap();
-
-        let issues = manager.validate_tree_texture_assets();
-        assert!(issues.iter().any(|issue| {
-            issue.validation_id == "SDK-TEX-02"
-                && issue.expected_path == Path::new("assets/textures/trees/foliage_oak.png")
-                && issue.actual_path.as_deref()
-                    == Some(Path::new("assets/textures/trees/foliage_oak_variant.png"))
-                && issue.actual_dimensions == Some((128, 128))
-                && issue
-                    .message
-                    .contains("expected exact filename 'assets/textures/trees/foliage_oak.png'")
-                && issue
-                    .message
-                    .contains("misnamed asset 'assets/textures/trees/foliage_oak_variant.png'")
-        }));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-
-    #[test]
-    fn test_validate_tree_texture_assets_reports_bark_dimension_mismatch() {
-        let tmp_dir = tree_texture_test_dir("test_validate_tree_texture_assets_bark_dimensions");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        create_valid_tree_texture_set(&tmp_dir);
-        write_test_png(&tmp_dir.join("assets/textures/trees/bark.png"), 63, 128);
-
-        let mut manager = AssetManager::new(tmp_dir.clone());
-        manager.scan_directory().unwrap();
-
-        let issues = manager.validate_tree_texture_assets();
-        assert!(issues.iter().any(|issue| {
-            issue.validation_id == "SDK-TEX-03"
-                && issue.expected_path == Path::new("assets/textures/trees/bark.png")
-                && issue.actual_path.as_deref() == Some(Path::new("assets/textures/trees/bark.png"))
-                && issue.expected_dimensions == (64, 128)
-                && issue.actual_dimensions == Some((63, 128))
-                && issue
-                    .message
-                    .contains("expected filename 'assets/textures/trees/bark.png'")
-                && issue.message.contains("64x128")
-                && issue.message.contains("63x128")
-        }));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-
-    #[test]
-    fn test_validate_tree_texture_assets_reports_pine_dimension_mismatch() {
-        let tmp_dir = tree_texture_test_dir("test_validate_tree_texture_assets_pine_dimensions");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        create_valid_tree_texture_set(&tmp_dir);
-        write_test_png(
-            &tmp_dir.join("assets/textures/trees/foliage_pine.png"),
-            64,
-            127,
-        );
-
-        let mut manager = AssetManager::new(tmp_dir.clone());
-        manager.scan_directory().unwrap();
-
-        let issues = manager.validate_tree_texture_assets();
-        assert!(issues.iter().any(|issue| {
-            issue.validation_id == "SDK-TEX-05"
-                && issue.expected_path == Path::new("assets/textures/trees/foliage_pine.png")
-                && issue.actual_path.as_deref()
-                    == Some(Path::new("assets/textures/trees/foliage_pine.png"))
-                && issue.expected_dimensions == (64, 128)
-                && issue.actual_dimensions == Some((64, 127))
-                && issue
-                    .message
-                    .contains("expected filename 'assets/textures/trees/foliage_pine.png'")
-                && issue.message.contains("64x128")
-                && issue.message.contains("64x127")
-        }));
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-
-    #[test]
-    fn test_validate_tree_texture_assets_accepts_fully_valid_required_tree_texture_set() {
-        let tmp_dir = tree_texture_test_dir("test_validate_tree_texture_assets_valid");
-        std::fs::create_dir_all(&tmp_dir).unwrap();
-        create_valid_tree_texture_set(&tmp_dir);
-
-        let mut manager = AssetManager::new(tmp_dir.clone());
-        manager.scan_directory().unwrap();
-
-        let issues = manager.validate_tree_texture_assets();
-        assert!(issues.is_empty());
-
-        let _ = std::fs::remove_dir_all(&tmp_dir);
-    }
-
-    #[test]
     fn test_validate_grass_texture_assets_reports_missing_required_file() {
-        let tmp_dir = tree_texture_test_dir("test_validate_grass_texture_assets_missing");
+        let tmp_dir = grass_texture_test_dir("test_validate_grass_texture_assets_missing");
         std::fs::create_dir_all(&tmp_dir).unwrap();
         create_valid_grass_texture_set(&tmp_dir);
         std::fs::remove_file(tmp_dir.join("assets/textures/grass/grass_blade.png")).unwrap();
@@ -3224,7 +2799,7 @@ mod tests {
 
     #[test]
     fn test_validate_grass_texture_assets_reports_misnamed_grass_texture_file() {
-        let tmp_dir = tree_texture_test_dir("test_validate_grass_texture_assets_misnamed");
+        let tmp_dir = grass_texture_test_dir("test_validate_grass_texture_assets_misnamed");
         std::fs::create_dir_all(&tmp_dir).unwrap();
         create_valid_grass_texture_set(&tmp_dir);
         std::fs::remove_file(tmp_dir.join("assets/textures/grass/grass_blade.png")).unwrap();
@@ -3257,7 +2832,7 @@ mod tests {
 
     #[test]
     fn test_validate_grass_texture_assets_reports_dimension_mismatch() {
-        let tmp_dir = tree_texture_test_dir("test_validate_grass_texture_assets_dimensions");
+        let tmp_dir = grass_texture_test_dir("test_validate_grass_texture_assets_dimensions");
         std::fs::create_dir_all(&tmp_dir).unwrap();
         create_valid_grass_texture_set(&tmp_dir);
         write_test_png(
@@ -3289,7 +2864,7 @@ mod tests {
 
     #[test]
     fn test_validate_grass_texture_assets_accepts_fully_valid_required_grass_texture_set() {
-        let tmp_dir = tree_texture_test_dir("test_validate_grass_texture_assets_valid");
+        let tmp_dir = grass_texture_test_dir("test_validate_grass_texture_assets_valid");
         std::fs::create_dir_all(&tmp_dir).unwrap();
         create_valid_grass_texture_set(&tmp_dir);
 

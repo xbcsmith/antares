@@ -6,15 +6,15 @@
 
 The project has accumulated two parallel numeric ID spaces (game-data entity IDs
 and visual/mesh registry IDs) across eight registries, but there is no single
-authoritative definition of where each space starts and ends.  Constants exist
-for only one registry (`LANDSCAPE_MESH_ID_MIN = 11000`).  The object mesh
-registry still uses string keys instead of numbers.  Creature custom IDs (4000+)
+authoritative definition of where each space starts and ends. Constants exist
+for only one registry (`LANDSCAPE_MESH_ID_MIN = 11000`). The object mesh
+registry still uses string keys instead of numbers. Creature custom IDs (4000+)
 have no declared upper bound and theoretically bleed into the item mesh range
 (9000+) if a campaign adds enough creatures.
 
 The full current state is documented in
 `docs/reference/monster_creature_mapping_reference.md` — ID Space Allocation
-section.  The implementation work below makes the codebase match that document.
+section. The implementation work below makes the codebase match that document.
 
 #### Step 1 — Define named constants for every range boundary
 
@@ -50,15 +50,15 @@ pub const OBJECT_MESH_ID_MAX: u32         = 12999;
 
 #### Step 2 — Add `DialogueId` type alias
 
-Dialogues currently use a bare `u32`.  Add `pub type DialogueId = u32;` in
+Dialogues currently use a bare `u32`. Add `pub type DialogueId = u32;` in
 `src/domain/types.rs` and replace raw `u32` usages in the dialogue domain and
-data loading code.  No data files change.
+data loading code. No data files change.
 
 #### Step 3 — Add SDK range-boundary validation to mesh importers
 
 Each importer export path (`ExportType::Item`, `ExportType::Furniture`,
 `ExportType::Landscape`, `ExportType::ObjectMesh`) should validate that the
-assigned ID falls within its declared range before writing the registry.  Return
+assigned ID falls within its declared range before writing the registry. Return
 a `ValidationResult::Error` with a clear message if it would overflow into an
 adjacent range.
 
@@ -67,7 +67,7 @@ adjacent range.
 Replace the current sparse code block in section 4.6 with a prose + table
 summary that mirrors the table now in
 `docs/reference/monster_creature_mapping_reference.md`, referencing the new
-constants.  This is the single authoritative written statement of what every
+constants. This is the single authoritative written statement of what every
 numeric ID means.
 
 #### Step 5 — Fix `object_mesh_registry.ron` (dependency)
@@ -80,14 +80,14 @@ validates against the 12000–12999 range.
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `src/domain/types.rs` | Add all range constants; add `DialogueId` alias |
-| `sdk/campaign_builder/src/creature_id_manager.rs` | Use constants; cap `Custom` range at 8999 |
-| `sdk/campaign_builder/src/obj_importer.rs` | Use constants for ID defaults |
-| `sdk/campaign_builder/src/campaign_io.rs` | Use constants in importer sync |
-| `docs/reference/architecture.md` | Update section 4.6 with full ID table |
-| `docs/reference/monster_creature_mapping_reference.md` | Already updated (this session) |
+| File                                                   | Change                                          |
+| ------------------------------------------------------ | ----------------------------------------------- |
+| `src/domain/types.rs`                                  | Add all range constants; add `DialogueId` alias |
+| `sdk/campaign_builder/src/creature_id_manager.rs`      | Use constants; cap `Custom` range at 8999       |
+| `sdk/campaign_builder/src/obj_importer.rs`             | Use constants for ID defaults                   |
+| `sdk/campaign_builder/src/campaign_io.rs`              | Use constants in importer sync                  |
+| `docs/reference/architecture.md`                       | Update section 4.6 with full ID table           |
+| `docs/reference/monster_creature_mapping_reference.md` | Already updated (this session)                  |
 
 Write a plan with a phased approach to update the ID for the game and sdk. THINK HARD and follow the rules in @PLAN.md
 
@@ -99,7 +99,7 @@ Write a plan with a phased approach to update the ID for the game and sdk. THINK
 
 The SDK Campaign Builder needs a dedicated Audio section where campaign authors
 can import sound effect and music files, and remap the engine's built-in event
-IDs to custom audio files.  This pairs with a new per-campaign `audio.ron` data
+IDs to custom audio files. This pairs with a new per-campaign `audio.ron` data
 file (see **Game Engine / Audio RON and SFX Mapping** below).
 
 #### Background — current audio system
@@ -108,21 +108,21 @@ As of now the audio pipeline has two layers:
 
 - **Volume control only** — `AudioConfig` in `config.ron` exposes four sliders
   (`master_volume`, `music_volume`, `sfx_volume`, `ambient_volume`) and an
-  `enable_audio` flag.  The SDK config editor already surfaces these.
+  `enable_audio` flag. The SDK config editor already surfaces these.
 - **Filename-by-convention** — combat and spell systems emit hardcoded SFX ID
-  strings.  `resolve_audio_path` appends `.ogg` and looks for the file in
-  `assets/audio/`.  There is no mapping layer; the ID **is** the filename.
+  strings. `resolve_audio_path` appends `.ogg` and looks for the file in
+  `assets/audio/`. There is no mapping layer; the ID **is** the filename.
 
-  | Combat event        | Hardcoded SFX ID    | Resolved path                        |
-  |---------------------|---------------------|--------------------------------------|
-  | Attack hit          | `combat_hit`        | `assets/audio/combat_hit.ogg`        |
-  | Attack / spell miss | `combat_miss`       | `assets/audio/combat_miss.ogg`       |
-  | Item / spell heal   | `combat_heal`       | `assets/audio/combat_heal.ogg`       |
-  | Spell fizzle        | `spell_fizzle`      | `assets/audio/spell_fizzle.ogg`      |
-  | Victory fanfare     | `victory_fanfare`   | `assets/audio/victory_fanfare.ogg`   |
+  | Combat event        | Hardcoded SFX ID  | Resolved path                      |
+  | ------------------- | ----------------- | ---------------------------------- |
+  | Attack hit          | `combat_hit`      | `assets/audio/combat_hit.ogg`      |
+  | Attack / spell miss | `combat_miss`     | `assets/audio/combat_miss.ogg`     |
+  | Item / spell heal   | `combat_heal`     | `assets/audio/combat_heal.ogg`     |
+  | Spell fizzle        | `spell_fizzle`    | `assets/audio/spell_fizzle.ogg`    |
+  | Victory fanfare     | `victory_fanfare` | `assets/audio/victory_fanfare.ogg` |
 
   To swap a sound today a campaign author must name their file to match the
-  hardcoded ID.  There is no way to point `combat_hit` at an arbitrarily-named
+  hardcoded ID. There is no way to point `combat_hit` at an arbitrarily-named
   file without editing engine source code.
 
 #### What needs to be built (SDK side)
@@ -160,26 +160,26 @@ Write a plan with a phased approach to add audio features to game and sdk. THINK
 
 The NPC editor has two trainer checkboxes:
 
-| Checkbox | `NpcDefinition` field | Triggers |
-|---|---|---|
-| `🎓 Is Trainer` | `is_trainer` | `OpenTraining` action; character level-up for gold |
-| `🧠 Is Skill Trainer` | `is_skill_trainer` | `OpenSkillTraining` action; pay gold to raise a skill rank by 1 |
+| Checkbox              | `NpcDefinition` field | Triggers                                                        |
+| --------------------- | --------------------- | --------------------------------------------------------------- |
+| `🎓 Is Trainer`       | `is_trainer`          | `OpenTraining` action; character level-up for gold              |
+| `🧠 Is Skill Trainer` | `is_skill_trainer`    | `OpenSkillTraining` action; pay gold to raise a skill rank by 1 |
 
 When a box is ticked, the SDK auto-generates a template dialogue tree and
-stores its id in the NPC's single `dialogue_id` field.  Checking both boxes on
+stores its id in the NPC's single `dialogue_id` field. Checking both boxes on
 the same NPC is untested and likely broken (they fight over `dialogue_id`).
 
 **Problems:**
 
 1. **No dialogue ID control** — the edit panel does not show the auto-assigned
-   dialogue ID anywhere near the checkbox.  There is no way to point the trainer
-   at an *existing* hand-authored dialogue without using the raw data editor.
+   dialogue ID anywhere near the checkbox. There is no way to point the trainer
+   at an _existing_ hand-authored dialogue without using the raw data editor.
 2. **Template bug** — the `ensure_skill_trainer_dialogue_for_npc` SDK function
    hard-codes `npc_id: "npc_1"` in the generated `OpenSkillTraining` action
-   instead of using the actual NPC ID.  Any NPC whose dialogue was auto-created
+   instead of using the actual NPC ID. Any NPC whose dialogue was auto-created
    will silently fail at runtime (tracked separately as a Campaign/Story fix).
 3. **Detail panel is silent** — `show_npc_preview` (`portrait_picker.rs`)
-   renders no trainer or skill trainer information.  There is no quick way to
+   renders no trainer or skill trainer information. There is no quick way to
    see from the list view whether an NPC is a trainer, which dialogue it uses,
    or which skills it offers.
 
@@ -205,7 +205,7 @@ In `sdk/campaign_builder/src/npc_editor/mod.rs`, inside both the
   (or `"(none)"` if unset)
 - Add a **ComboBox** (`from_id_salt("npc_trainer_dialogue_picker")` /
   `"npc_skill_trainer_dialogue_picker"`) listing all available dialogues by
-  `"<id>: <name>"`.  When the author picks one, write its id into
+  `"<id>: <name>"`. When the author picks one, write its id into
   `self.edit_buffer.dialogue_id` and set `needs_save = true`.
 - Keep the existing "Create trainer dialogue" / "Repair" buttons; they become
   the convenience path, not the only path
@@ -251,12 +251,11 @@ In `sdk/campaign_builder/src/npc_editor/portrait_picker.rs`,
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `sdk/campaign_builder/src/dialogue_editor.rs` | Fix NPC ID in generated action; add repair path |
-| `sdk/campaign_builder/src/npc_editor/mod.rs` | Add dialogue ComboBox to trainer and skill trainer sections |
-| `sdk/campaign_builder/src/npc_editor/portrait_picker.rs` | Add trainer/skill trainer badges and detail sections |
-
+| File                                                     | Change                                                      |
+| -------------------------------------------------------- | ----------------------------------------------------------- |
+| `sdk/campaign_builder/src/dialogue_editor.rs`            | Fix NPC ID in generated action; add repair path             |
+| `sdk/campaign_builder/src/npc_editor/mod.rs`             | Add dialogue ComboBox to trainer and skill trainer sections |
+| `sdk/campaign_builder/src/npc_editor/portrait_picker.rs` | Add trainer/skill trainer badges and detail sections        |
 
 Write a plan with a phased approach to update the training dialogues and sdk. THINK HARD and follow the rules in @PLAN.md
 
@@ -439,13 +438,13 @@ AudioManifest(
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `src/sdk/game_config.rs` | Add `AudioManifest` struct + serde impl |
-| `src/game/systems/audio.rs` | Update `resolve_audio_path`, `AudioPaths`, `handle_audio_messages` |
-| `src/sdk/campaign_loader.rs` | Load optional `audio.ron` |
-| `data/test_campaign/audio.ron` | New test fixture |
-| `campaigns/config.template.ron` | Document that `audio.ron` is a separate file |
+| File                            | Change                                                             |
+| ------------------------------- | ------------------------------------------------------------------ |
+| `src/sdk/game_config.rs`        | Add `AudioManifest` struct + serde impl                            |
+| `src/game/systems/audio.rs`     | Update `resolve_audio_path`, `AudioPaths`, `handle_audio_messages` |
+| `src/sdk/campaign_loader.rs`    | Load optional `audio.ron`                                          |
+| `data/test_campaign/audio.ron`  | New test fixture                                                   |
+| `campaigns/config.template.ron` | Document that `audio.ron` is a separate file                       |
 
 Write a plan with a phased approach to add the audio config feature to the game. THINK HARD and follow the rules in @PLAN.md
 
@@ -475,6 +474,7 @@ cannot be registered because the key is the name and names collide).
 ```
 
 Problems:
+
 - String keys are **unique by name** — impossible to register two meshes that
   share the same concept (e.g. `ancient_treasure_chest_open` vs
   `ancient_treasure_chest_closed`)
@@ -511,7 +511,7 @@ Problems:
 ]
 ```
 
-ID range: **12000–12999** (object meshes).  Chosen to be above landscape
+ID range: **12000–12999** (object meshes). Chosen to be above landscape
 (11000-range) and furniture (10000-range) and below future expansion space.
 
 #### Step 1 — Update the data file
@@ -556,7 +556,7 @@ ID range: **12000–12999** (object meshes).  Chosen to be above landscape
   `save_objects` to iterate `registry.entries` (Vec) instead of
   `registry.meshes` (BTreeMap)
 - `sdk/campaign_builder/src/map_editor.rs` — `EventEditorState::treasure_mesh_id`
-  is currently a free-form String (the old string key).  Change the map event
+  is currently a free-form String (the old string key). Change the map event
   editor's mesh picker to a dropdown populated from the numeric id list so
   authors pick by name and the id is stored — same UX as the furniture picker
 - `sdk/campaign_builder/src/objects_editor.rs` — update `ObjectEntry` to carry
@@ -576,16 +576,16 @@ ID range: **12000–12999** (object meshes).  Chosen to be above landscape
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `campaigns/tutorial/data/object_mesh_registry.ron` | Convert to array format; assign ids 12001+ |
-| `data/test_campaign/data/object_mesh_registry.ron` | Create / update in new format |
-| `src/domain/world/object_mesh.rs` | New `ObjectMeshEntry`; replace `HashMap`/`BTreeMap` types |
-| `src/domain/campaign_loader.rs` | Verify load path; drop `ron::Value` workaround |
-| `campaigns/tutorial/data/maps/map_*.ron` | Migrate any string-keyed mesh refs to numeric ids |
-| `sdk/campaign_builder/src/campaign_io.rs` | Use `entries` Vec in load/save |
-| `sdk/campaign_builder/src/map_editor.rs` | Switch mesh picker to id-based dropdown |
-| `sdk/campaign_builder/src/objects_editor.rs` | Carry `id`+`name` on `ObjectEntry` |
+| File                                               | Change                                                    |
+| -------------------------------------------------- | --------------------------------------------------------- |
+| `campaigns/tutorial/data/object_mesh_registry.ron` | Convert to array format; assign ids 12001+                |
+| `data/test_campaign/data/object_mesh_registry.ron` | Create / update in new format                             |
+| `src/domain/world/object_mesh.rs`                  | New `ObjectMeshEntry`; replace `HashMap`/`BTreeMap` types |
+| `src/domain/campaign_loader.rs`                    | Verify load path; drop `ron::Value` workaround            |
+| `campaigns/tutorial/data/maps/map_*.ron`           | Migrate any string-keyed mesh refs to numeric ids         |
+| `sdk/campaign_builder/src/campaign_io.rs`          | Use `entries` Vec in load/save                            |
+| `sdk/campaign_builder/src/map_editor.rs`           | Switch mesh picker to id-based dropdown                   |
+| `sdk/campaign_builder/src/objects_editor.rs`       | Carry `id`+`name` on `ObjectEntry`                        |
 
 Write a plan with a phased approach to refactor the object mesh registry. THINK HARD and follow the rules in @PLAN.md
 
@@ -657,15 +657,15 @@ on_hit_damage: Some((
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `src/domain/items/types.rs` | `OnHitDamage` and the new `WeaponData` field |
-| `src/domain/combat/engine.rs` | Resolve the extra damage and monster immunity |
-| `src/game/systems/combat.rs` | Melee and ranged paths, combat log |
-| `src/sdk/validation.rs` | Validate the new field |
-| `sdk/campaign_builder/src/items_editor.rs` | Editing controls |
-| `data/test_campaign/data/items.ron` | Fixture weapons |
-| `docs/reference/architecture.md` | Document the field |
+| File                                       | Change                                        |
+| ------------------------------------------ | --------------------------------------------- |
+| `src/domain/items/types.rs`                | `OnHitDamage` and the new `WeaponData` field  |
+| `src/domain/combat/engine.rs`              | Resolve the extra damage and monster immunity |
+| `src/game/systems/combat.rs`               | Melee and ranged paths, combat log            |
+| `src/sdk/validation.rs`                    | Validate the new field                        |
+| `sdk/campaign_builder/src/items_editor.rs` | Editing controls                              |
+| `data/test_campaign/data/items.ron`        | Fixture weapons                               |
+| `docs/reference/architecture.md`           | Document the field                            |
 
 Write a plan with a phased approach to add on-hit weapon damage. THINK HARD and follow the rules in @PLAN.md
 
@@ -738,17 +738,17 @@ on_hit_condition: Some((
 
 #### Affected files (expected)
 
-| File | Change |
-|------|--------|
-| `src/domain/items/types.rs` | `OnHitCondition` and the new `WeaponData` field |
-| `src/domain/combat/engine.rs` | Apply condition, tick order, combat end check |
-| `src/domain/magic/spell_effects.rs` | Element-aware damage over time |
-| `src/game/systems/combat.rs` | Melee and ranged paths, combat log |
-| `src/sdk/validation.rs` | Validate condition references |
-| `sdk/campaign_builder/src/items_editor.rs` | Condition picker |
-| `campaigns/tutorial/data/conditions.ron` | Add `burning` |
-| `data/test_campaign/data/` | Fixture items and conditions |
-| `docs/reference/architecture.md` | Document the field |
+| File                                       | Change                                          |
+| ------------------------------------------ | ----------------------------------------------- |
+| `src/domain/items/types.rs`                | `OnHitCondition` and the new `WeaponData` field |
+| `src/domain/combat/engine.rs`              | Apply condition, tick order, combat end check   |
+| `src/domain/magic/spell_effects.rs`        | Element-aware damage over time                  |
+| `src/game/systems/combat.rs`               | Melee and ranged paths, combat log              |
+| `src/sdk/validation.rs`                    | Validate condition references                   |
+| `sdk/campaign_builder/src/items_editor.rs` | Condition picker                                |
+| `campaigns/tutorial/data/conditions.ron`   | Add `burning`                                   |
+| `data/test_campaign/data/`                 | Fixture items and conditions                    |
+| `docs/reference/architecture.md`           | Document the field                              |
 
 Write a plan with a phased approach to add damage-over-time weapons. THINK HARD and follow the rules in @PLAN.md
 
@@ -760,7 +760,7 @@ Portraits should support jpg images.
 
 ## Creatures
 
-✅ COMPLETED - @creatures.ron has the same stupid  /*[4]*/  that we removed from other RON files. And it is not loading into the SDK by default even though it exists in the campaign.
+✅ COMPLETED - @creatures.ron has the same stupid /_[4]_/ that we removed from other RON files. And it is not loading into the SDK by default even though it exists in the campaign.
 
 ## Potions and Scrolls
 
@@ -773,7 +773,7 @@ Note that interacting with a despawned entity is the most common cause of this e
     If you were attempting to apply a command to this entity,
     and want to handle this error gracefully, consider using `EntityCommands::queue_handled` or `queue_silenced`.
 
-2026-08-29T21:58:06.578780Z  WARN bevy_ecs::error::handler: Encountered an error in command `<bevy_ecs::system::commands::entity_command::despawn::{{closure}} as bevy_ecs::system::commands::entity_command::EntityCommand>::with_entity::{{closure}}`: Entity despawned: The entity with ID 2172v288 is invalid; its index now has generation 289.
+2026-08-29T21:58:06.578780Z WARN bevy_ecs::error::handler: Encountered an error in command `<bevy_ecs::system::commands::entity_command::despawn::{{closure}} as bevy_ecs::system::commands::entity_command::EntityCommand>::with_entity::{{closure}}`: Entity despawned: The entity with ID 2172v288 is invalid; its index now has generation 289.
 Note that interacting with a despawned entity is the most common cause of this error but there are others
 
     If you were attempting to apply a command to this entity,
@@ -784,3 +784,36 @@ New Bug: In the merchant inventory system. Items that are set to have a resale v
 Character Inventory does not group like items and provide a count. Instead they are all listed individually. There are no scroll bars so you can not see what you are selecting in the inventory once the list is off the screen. Also in the merchant menu you can't tell what you are selecting in the inventory once the list is off the screen
 
 New Bug: When a Long Bow is equiped and a character turn in battle comes up if they attack they get endless attacks if they miss, and it seems like they always miss.
+
+## Bugs to fix
+In another session we found some bugs. I am not sure they are releavant afte we implemented [@environment_rendering_implementation_plan.md](file:///Users/bsmith/go/src/github.com/xbcsmith/antares/docs/explanation/environment_rendering_implementation_plan.md)
+
+I checked each of these against the code, but didn't reproduce them by running the app.
+
+| #   | Problem                                                                                                                                                                  | Plan item | Where                               |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------- | ----------------------------------- |
+| 1   | An Edit-mesh screen left open can overwrite a newer re-import or another screen's save. Pressing Save writes the old copy with no conflict, even if you changed nothing. | I5, 4.1.1 | `mesh_edit_screen.rs:189`           |
+| 2   | Creature save errors and conflicts are immediately replaced in the status bar by "Updated creature: X", so a failed save looks successful.                               | 1.3.5     | `lib.rs:1292-1340`                  |
+| 3   | A failed creature "Save As" leaves the saved baseline out of step. The next save can silently revert external edits or drop externally added creatures.                  | 1.6       | `creatures_editor/mod.rs:2340`      |
+| 4   | A new mesh can reuse the ID of an entry whose file failed to load, and take over its path or registry line.                                                              | 1.2       | `mesh_store.rs:714`                 |
+| 5   | Saving from an Edit-mesh screen doesn't refresh the Creatures tab, so a later save there can revert it.                                                                  | 1.3.3     | `mesh_edit_host.rs:251`             |
+| 6   | The "object is being edited" guard compares IDs, not files, so a shared file can still be overwritten.                                                                   | 4.1.1     | `mesh_edit_screen.rs:259`           |
+| 7   | The preview draws mirrored GLB nodes inside out.                                                                                                                         | 3.1.2     | `mesh_preview/scene.rs:291`         |
+| 8   | Keyframes can overwrite the rotation/stretch node before the model loads. Nothing triggers this yet, because the system isn't registered in the game.                    | 5.2.2     | `src/game/systems/animation.rs:117` |
+
+## Checked off but only partly met
+
+- **Phase 4 success criterion:** `mesh_store.rs` is meant to be the only module that rewrites existing mesh files. The importer still overwrites them directly.
+- **Shared-mesh warning (4.1.4):** it appears only on the Edit-mesh screen, not on the Creatures or Objects tabs.
+- **How-to guide:** it overstates what color tint does (creature and item meshes ignore it in game). It also says a failed save keeps the form open, which isn't true for Creatures.
+
+## Required tests that are missing or too weak
+
+The weak ones are the auditors' reading of the test code; I didn't break the code to prove it.
+
+- **Missing (5.4):** no spawn-transform test for dropped items.
+- **Landscape scale (1.4):** the test never creates the mesh registry, so it can't fail.
+- **Color tint (3.4):** ignoring the tint would still pass.
+- **Second campaign (4.4):** it passes even without the reset in the app.
+- **Furniture "Fit to tile" (4.4):** it bypasses the panel's own fit code.
+- **Keeping unsaved edits (4.4):** it never actually returns from the sub-screen.

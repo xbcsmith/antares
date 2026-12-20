@@ -1,66 +1,166 @@
 // SPDX-FileCopyrightText: 2025 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
+//! Recruitment dialog UI when encountering recruitable NPCs on maps.
+//!
+//! Displays a centered egui modal prompting the player to add the encountered
+//! character to the party (or send them to the nearest inn when the party is
+//! full). Supports both mouse clicks and keyboard (`Enter` accept, `Esc`
+//! decline) via [`recruitment_dialog_input_system`] in `Update`.
+
 use crate::application::resources::GameContent;
 use crate::application::{GameMode, RecruitResult};
 use crate::game::resources::GlobalState;
+use crate::game::systems::input::GlobalInputSet;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
-/// Plugin that handles recruitment dialog UI when encountering NPCs on maps
+/// Plugin that handles recruitment dialog UI when encountering NPCs on maps.
+///
+/// # Examples
+///
+/// ```no_run
+/// use bevy::prelude::*;
+/// use antares::game::systems::recruitment_dialog::RecruitmentDialogPlugin;
+///
+/// let mut app = App::new();
+/// app.add_plugins(RecruitmentDialogPlugin);
+/// ```
 pub struct RecruitmentDialogPlugin;
 
 impl Plugin for RecruitmentDialogPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<RecruitmentDialogMessage>()
             .add_message::<RecruitmentResponseMessage>()
+            .init_resource::<RecruitmentDialogState>()
             .add_systems(
                 Update,
-                (show_recruitment_dialog, process_recruitment_responses),
+                recruitment_dialog_input_system.before(GlobalInputSet::GlobalToggles),
+            )
+            .add_systems(EguiPrimaryContextPass, show_recruitment_dialog)
+            .add_systems(
+                PostUpdate,
+                process_recruitment_responses.after(EguiPostUpdateSet::EndPass),
             );
     }
 }
 
-/// Message to trigger recruitment dialog display
-#[derive(Message, Clone)]
+/// Active recruitment dialog state shared between keyboard input and egui UI.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::recruitment_dialog::RecruitmentDialogState;
+///
+/// let state = RecruitmentDialogState::default();
+/// assert!(state.active.is_none());
+/// ```
+#[derive(Resource, Default, Debug, Clone)]
+pub struct RecruitmentDialogState {
+    /// Currently displayed recruitment encounter, if any.
+    pub active: Option<RecruitmentDialogMessage>,
+}
+
+/// Message to trigger recruitment dialog display.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::recruitment_dialog::RecruitmentDialogMessage;
+///
+/// let msg = RecruitmentDialogMessage {
+///     character_id: "gareth".to_string(),
+///     character_name: "Gareth".to_string(),
+///     character_description: "A veteran knight.".to_string(),
+/// };
+/// assert_eq!(msg.character_id, "gareth");
+/// ```
+#[derive(Message, Debug, Clone)]
 pub struct RecruitmentDialogMessage {
+    /// Character definition ID in the campaign database.
     pub character_id: String,
+    /// Character display name shown in the dialog heading.
     pub character_name: String,
+    /// Narrative description shown under the character name.
     pub character_description: String,
 }
 
-/// Message sent when player responds to recruitment dialog
-#[derive(Message, Clone)]
+/// Message sent when player responds to a recruitment dialog.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::recruitment_dialog::RecruitmentResponseMessage;
+///
+/// let msg = RecruitmentResponseMessage::Accept("gareth".to_string());
+/// assert!(matches!(msg, RecruitmentResponseMessage::Accept(_)));
+/// ```
+#[derive(Message, Debug, Clone)]
 pub enum RecruitmentResponseMessage {
-    Accept(String),  // character_id
-    Decline(String), // character_id
+    /// Player accepted recruitment for the given `character_id`.
+    Accept(String),
+    /// Player declined recruitment for the given `character_id`.
+    Decline(String),
 }
 
-/// System that displays the recruitment dialog UI
-fn show_recruitment_dialog(
-    mut contexts: EguiContexts,
+/// Captures incoming [`RecruitmentDialogMessage`] triggers and handles keyboard
+/// shortcuts (`Enter` to accept, `Esc` to decline) before global toggles run.
+pub fn recruitment_dialog_input_system(
     mut dialog_messages: MessageReader<RecruitmentDialogMessage>,
-    mut dialog_state: Local<Option<RecruitmentDialogMessage>>,
+    mut dialog_state: ResMut<RecruitmentDialogState>,
+    mut keyboard: Option<ResMut<ButtonInput<KeyCode>>>,
     mut response_writer: MessageWriter<RecruitmentResponseMessage>,
-    global_state: Res<GlobalState>,
+    global_state: Option<Res<GlobalState>>,
 ) {
-    // Check for new recruitment dialog triggers
     for msg in dialog_messages.read() {
-        *dialog_state = Some(msg.clone());
+        dialog_state.active = Some(msg.clone());
     }
 
-    // Only show dialog if we have an active one
-    let Some(dialog_data) = dialog_state.as_ref() else {
+    let Some(dialog) = dialog_state.active.clone() else {
         return;
     };
 
-    // Clone dialog data to avoid borrow issues in the closure
-    let dialog = dialog_data.clone();
+    if let Some(ref gs) = global_state {
+        if !matches!(gs.0.mode, GameMode::Exploration) {
+            return;
+        }
+    }
+
+    let Some(ref mut kb) = keyboard else {
+        return;
+    };
+
+    if kb.just_pressed(KeyCode::Escape) {
+        kb.clear_just_pressed(KeyCode::Escape);
+        response_writer.write(RecruitmentResponseMessage::Decline(dialog.character_id));
+        dialog_state.active = None;
+    } else if kb.just_pressed(KeyCode::Enter) {
+        kb.clear_just_pressed(KeyCode::Enter);
+        response_writer.write(RecruitmentResponseMessage::Accept(dialog.character_id));
+        dialog_state.active = None;
+    }
+}
+
+/// System that displays the recruitment dialog UI in [`EguiPrimaryContextPass`].
+fn show_recruitment_dialog(
+    mut contexts: Option<EguiContexts>,
+    mut dialog_state: ResMut<RecruitmentDialogState>,
+    mut response_writer: MessageWriter<RecruitmentResponseMessage>,
+    global_state: Res<GlobalState>,
+) {
+    // Only show dialog if we have an active one
+    let Some(dialog) = dialog_state.active.clone() else {
+        return;
+    };
 
     // Only show in exploration mode
     if !matches!(global_state.0.mode, GameMode::Exploration) {
         return;
     }
+
+    let Some(ref mut contexts) = contexts else {
+        return;
+    };
 
     let ctx = match contexts.ctx_mut() {
         Ok(ctx) => ctx,
@@ -73,15 +173,6 @@ fn show_recruitment_dialog(
         .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
-                // Character portrait placeholder
-                ui.label(
-                    egui::RichText::new("🧑")
-                        .size(64.0)
-                        .color(egui::Color32::LIGHT_BLUE),
-                );
-
-                ui.add_space(10.0);
-
                 // Character name
                 ui.label(
                     egui::RichText::new(&dialog.character_name)
@@ -126,24 +217,31 @@ fn show_recruitment_dialog(
 
                 // Action buttons
                 ui.horizontal(|ui| {
-                    let accept_label = if party_full {
-                        "Send to inn"
+                    let (accept_label, accept_tip) = if party_full {
+                        (
+                            "Send to inn",
+                            "Party is full; send this character to wait at the nearest inn.",
+                        )
                     } else {
-                        "Yes, join us!"
+                        ("Yes, join us!", "Add this character to the active party.")
                     };
 
-                    if ui.button(accept_label).clicked() {
+                    if ui.button(accept_label).on_hover_text(accept_tip).clicked() {
                         response_writer.write(RecruitmentResponseMessage::Accept(
                             dialog.character_id.clone(),
                         ));
-                        *dialog_state = None;
+                        dialog_state.active = None;
                     }
 
-                    if ui.button("Not now").clicked() {
+                    if ui
+                        .button("Not now")
+                        .on_hover_text("Leave this character here for later.")
+                        .clicked()
+                    {
                         response_writer.write(RecruitmentResponseMessage::Decline(
                             dialog.character_id.clone(),
                         ));
-                        *dialog_state = None;
+                        dialog_state.active = None;
                     }
                 });
             });
@@ -450,5 +548,42 @@ mod tests {
             }
             _ => panic!("Expected Decline variant"),
         }
+    }
+
+    #[test]
+    fn test_recruitment_dialog_escape_declines_and_clears_active_dialog() {
+        use crate::application::GameState;
+        use crate::sdk::database::ContentDatabase;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, RecruitmentDialogPlugin));
+        app.insert_resource(GlobalState(GameState::new()));
+        app.insert_resource(GameContent::new(ContentDatabase::new()));
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.add_message::<crate::game::systems::map::DespawnRecruitableVisual>();
+
+        app.world_mut().write_message(RecruitmentDialogMessage {
+            character_id: "npc_gareth".to_string(),
+            character_name: "Gareth".to_string(),
+            character_description: "A knight.".to_string(),
+        });
+        app.update();
+        assert!(app
+            .world()
+            .resource::<RecruitmentDialogState>()
+            .active
+            .is_some());
+
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Escape);
+        app.update();
+        assert!(
+            app.world()
+                .resource::<RecruitmentDialogState>()
+                .active
+                .is_none(),
+            "Esc must dismiss active recruitment dialog"
+        );
     }
 }

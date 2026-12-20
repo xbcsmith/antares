@@ -12,7 +12,7 @@ use bevy::ui::widget::Text;
 use bevy::ui::{
     AlignItems, FlexDirection, Interaction, Overflow, PositionType, ScrollPosition, Val,
 };
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
@@ -37,14 +37,16 @@ impl Plugin for UiPlugin {
                 (
                     consume_game_log_events,
                     toggle_game_log_panel,
-                    handle_log_filter_buttons,
+                    handle_log_filter_buttons
+                        .run_if(crate::game::systems::ui_helpers::egui_not_using_pointer),
                     sync_game_log_panel_visibility,
                     sync_game_log_ui,
                     auto_scroll_game_log_viewport,
-                    handle_game_log_header_click,
-                    fullscreen_game_log_ui_system,
+                    handle_game_log_header_click
+                        .run_if(crate::game::systems::ui_helpers::egui_not_using_pointer),
                 ),
-            );
+            )
+            .add_systems(EguiPrimaryContextPass, fullscreen_game_log_ui_system);
     }
 }
 
@@ -829,16 +831,16 @@ fn parse_toggle_key(key: &str) -> Option<KeyCode> {
 /// [`GameMode::GameLog`].
 ///
 /// Displays all [`GameLog`] entries in a scrollable list with category filter
-/// buttons.  The overlay occupies the entire screen and is dismissed by ESC
-/// (handled in `handle_global_mode_toggles`) or by pressing the fullscreen
-/// toggle key again (handled in `handle_global_mode_toggles`).
+/// buttons and a clickable `Close` button.  The overlay occupies the entire
+/// screen and is dismissed by clicking `Close`, pressing ESC, or pressing the
+/// fullscreen toggle key again (handled in `handle_global_mode_toggles`).
 fn fullscreen_game_log_ui_system(
     contexts: Option<EguiContexts>,
-    global_state: Option<Res<GlobalState>>,
+    mut global_state: Option<ResMut<GlobalState>>,
     game_log: Res<GameLog>,
     mut filter_state: ResMut<FullscreenLogFilterState>,
 ) {
-    let Some(ref global_state) = global_state else {
+    let Some(ref mut global_state) = global_state else {
         return;
     };
 
@@ -855,66 +857,78 @@ fn fullscreen_game_log_ui_system(
         Err(_) => return,
     };
 
+    let mut close_clicked = false;
+
     let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "game_log_ui");
     egui::CentralPanel::default().show(&mut root, |ui| {
-        ui.vertical(|ui| {
-            // ── Header row ───────────────────────────────────────────────
-            ui.horizontal(|ui| {
-                ui.heading("Game Log");
+        // ── Title bar with right-aligned hints and clickable Close button ────
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new("Game Log")
+                    .color(crate::game::systems::ui_helpers::UI_TITLE_COLOR)
+                    .size(16.0)
+                    .strong(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Close").clicked() {
+                    close_clicked = true;
+                }
                 ui.separator();
+                ui.colored_label(
+                    crate::game::systems::ui_helpers::UI_HINT_COLOR,
+                    "[ESC/G] Close",
+                );
+            });
+        });
+        ui.separator();
 
-                // Category filter toggle buttons.
-                for category in LogCategory::all() {
-                    let active = filter_state.active_categories.contains(&category);
-                    let label = category.short_label();
-                    let response = ui.selectable_label(active, label);
-                    if response.clicked() {
-                        if active {
-                            filter_state.active_categories.remove(&category);
-                        } else {
-                            filter_state.active_categories.insert(category);
-                        }
+        // ── Category filter toggle bar ───────────────────────────────────────
+        ui.horizontal(|ui| {
+            for category in LogCategory::all() {
+                let active = filter_state.active_categories.contains(&category);
+                let label = category.short_label();
+                let response = ui.selectable_label(active, label);
+                if response.clicked() {
+                    if active {
+                        filter_state.active_categories.remove(&category);
+                    } else {
+                        filter_state.active_categories.insert(category);
                     }
                 }
+            }
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let filtered_count = game_log
-                        .entries
-                        .iter()
-                        .filter(|e| filter_state.active_categories.contains(&e.category))
-                        .count();
-                    ui.label(format!("{} entries", filtered_count));
-                });
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let filtered_count = game_log
+                    .entries
+                    .iter()
+                    .filter(|e| filter_state.active_categories.contains(&e.category))
+                    .count();
+                ui.label(format!("{} entries", filtered_count));
             });
+        });
 
-            ui.separator();
+        ui.separator();
 
-            // ── Scrollable entry list ────────────────────────────────────
-            egui::ScrollArea::vertical()
-                .id_salt("fullscreen_game_log_scroll")
-                .auto_shrink([false, false])
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    for entry in &game_log.entries {
-                        if !filter_state.active_categories.contains(&entry.category) {
-                            continue;
-                        }
-
-                        let color = bevy_color_to_egui(entry.color);
-                        ui.label(egui::RichText::new(&entry.text).color(color));
+        // ── Scrollable entry list ────────────────────────────────────────────
+        egui::ScrollArea::vertical()
+            .id_salt("fullscreen_game_log_scroll")
+            .auto_shrink([true, false])
+            .stick_to_bottom(true)
+            .show(ui, |ui| {
+                for entry in &game_log.entries {
+                    if !filter_state.active_categories.contains(&entry.category) {
+                        continue;
                     }
-                });
-        });
 
-        // ── Footer hint ──────────────────────────────────────────────────
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new("Press ESC or G to close")
-                    .small()
-                    .color(egui::Color32::GRAY),
-            );
-        });
+                    let color = bevy_color_to_egui(entry.color);
+                    ui.label(egui::RichText::new(&entry.text).color(color));
+                }
+            });
     });
+
+    if close_clicked {
+        global_state.0.close_modal();
+    }
 }
 
 /// Converts a Bevy [`Color`] to an egui [`egui::Color32`].

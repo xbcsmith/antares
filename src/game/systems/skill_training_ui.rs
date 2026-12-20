@@ -15,7 +15,7 @@
 //!
 //! ```text
 //! ┌──────────────────────────────────────────────────────────────────────────┐
-//! │  🎓 Skill Training — Master Willow    [↑↓] Navigate │[Tab] Switch │[ESC] │
+//! │  Skill Training — Master Willow       [↑↓] Navigate │[Tab] Switch │[ESC] │
 //! │  Party gold: 1,200                                                        │
 //! ├─────────────────┬───────────────────────────┬──────────────────────────┤
 //! │  Party Members  │  Available Skills          │  Training Detail         │
@@ -41,8 +41,9 @@
 //! game_state.enter_skill_training(npc_id, eligible_indices, available_skills);
 //! ```
 //!
-//! Pressing **Escape**, clicking **Leave**, or confirming a training session
-//! returns to [`GameMode::Exploration`].
+//! Pressing **Escape** or clicking **Leave** returns to
+//! [`GameMode::Exploration`]. Confirming a training session updates the
+//! character's skill rank and status message while remaining on the screen.
 
 use crate::application::resources::GameContent;
 use crate::application::skill_training::{
@@ -56,9 +57,11 @@ use crate::domain::skill_resolver::SkillResolver;
 use crate::domain::skills::{SkillId, SkillRank};
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
-use crate::game::systems::ui_helpers::{three_column, title_bar_with_hints, UI_HINT_COLOR};
+use crate::game::systems::ui_helpers::{
+    gated_button, selectable_row, three_column, title_bar_with_hints, RowHighlight, UI_HINT_COLOR,
+};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts};
+use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -213,15 +216,18 @@ impl Plugin for SkillTrainingPlugin {
             .init_resource::<SkillTrainingNavState>()
             .add_systems(
                 Update,
+                (skill_training_input_system, skill_training_selection_system).chain(),
+            )
+            .add_systems(EguiPrimaryContextPass, skill_training_ui_system)
+            .add_systems(
+                PostUpdate,
                 (
-                    skill_training_input_system,
                     skill_training_selection_system,
-                    skill_training_ui_system,
-                    skill_training_selection_system, // second pass: handle UI-generated selections
                     skill_training_action_system,
                     skill_training_cleanup_system,
                 )
-                    .chain(),
+                    .chain()
+                    .after(EguiPostUpdateSet::EndPass),
             );
     }
 }
@@ -411,6 +417,37 @@ pub fn eligible_skill_training_members<'p>(
         .collect()
 }
 
+/// Evaluates whether a skill can be trained given trainer cap status, party
+/// gold, and the training fee.
+///
+/// Returns `Ok(())` when trainable, or `Err(reason)` suitable for
+/// [`gated_button`] hover text.
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::skill_training_ui::skill_training_gate;
+///
+/// assert!(skill_training_gate(false, 200, 100).is_ok());
+/// assert_eq!(
+///     skill_training_gate(true, 200, 100).unwrap_err(),
+///     "Already at trainer's cap"
+/// );
+/// assert_eq!(
+///     skill_training_gate(false, 60, 100).unwrap_err(),
+///     "Need 40 more gold"
+/// );
+/// ```
+pub fn skill_training_gate(at_cap: bool, party_gold: u32, fee: u32) -> Result<(), String> {
+    if at_cap {
+        Err("Already at trainer's cap".to_string())
+    } else if party_gold < fee {
+        Err(format!("Need {} more gold", fee.saturating_sub(party_gold)))
+    } else {
+        Ok(())
+    }
+}
+
 // ── Private render helpers ────────────────────────────────────────────────────
 
 /// Renders the party-member column (left).
@@ -442,54 +479,37 @@ fn render_member_column(
         let is_keyboard = nav_state.focused_list == FocusedSkillList::Members
             && nav_state.focused_member_index == Some(list_idx);
         let is_selected = state.selected_member_index == Some(list_idx);
-
-        let (row_fill, text_color) = if is_keyboard {
-            (
-                SKILL_TRAINING_FOCUSED_ROW_FILL,
-                SKILL_TRAINING_FOCUSED_ROW_TEXT,
-            )
+        let highlight = if is_keyboard {
+            RowHighlight::KeyboardFocused
         } else if is_selected {
-            (
-                SKILL_TRAINING_SELECTED_ROW_FILL,
-                SKILL_TRAINING_SELECTED_ROW_TEXT,
-            )
+            RowHighlight::Selected
         } else {
-            (egui::Color32::from_gray(28), egui::Color32::WHITE)
+            RowHighlight::None
+        };
+        let text_color = match highlight {
+            RowHighlight::KeyboardFocused => SKILL_TRAINING_FOCUSED_ROW_TEXT,
+            RowHighlight::Selected => SKILL_TRAINING_SELECTED_ROW_TEXT,
+            RowHighlight::None => egui::Color32::WHITE,
         };
 
         ui.push_id(format!("skill_train_member_{}", party_idx), |ui| {
-            let stroke_color = if is_keyboard || is_selected {
-                text_color
-            } else {
-                egui::Color32::DARK_GRAY
-            };
-            let frame = egui::Frame::group(ui.style())
-                .fill(row_fill)
-                .stroke(egui::Stroke::new(1.0_f32, stroke_color));
-
-            let response = frame
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if is_keyboard || is_selected {
-                            ui.label(egui::RichText::new("►").color(text_color));
-                        } else {
-                            ui.label("  ");
-                        }
-                        ui.vertical(|ui| {
-                            ui.label(egui::RichText::new(&member.name).strong().color(text_color));
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{} Lv {}",
-                                    member.class_id, member.level
-                                ))
+            let response = selectable_row(ui, highlight, false, |ui| {
+                ui.horizontal(|ui| {
+                    if highlight != RowHighlight::None {
+                        ui.label(egui::RichText::new("\u{25ba}").color(text_color));
+                    } else {
+                        ui.label("  ");
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(egui::RichText::new(&member.name).strong().color(text_color));
+                        ui.label(
+                            egui::RichText::new(format!("{} Lv {}", member.class_id, member.level))
                                 .small()
                                 .color(egui::Color32::GRAY),
-                            );
-                        });
+                        );
                     });
-                })
-                .response;
-
+                });
+            });
             if response.clicked() {
                 clicked = Some(list_idx);
             }
@@ -537,44 +557,30 @@ fn render_skill_column(
         let is_keyboard = nav_state.focused_list == FocusedSkillList::Skills
             && nav_state.focused_skill_index == Some(list_idx);
         let is_selected = state.selected_skill_index == Some(list_idx);
-
-        let (row_fill, text_color) = if is_keyboard {
-            (
-                SKILL_TRAINING_FOCUSED_ROW_FILL,
-                SKILL_TRAINING_FOCUSED_ROW_TEXT,
-            )
+        let highlight = if is_keyboard {
+            RowHighlight::KeyboardFocused
         } else if is_selected {
-            (
-                SKILL_TRAINING_SELECTED_ROW_FILL,
-                SKILL_TRAINING_SELECTED_ROW_TEXT,
-            )
+            RowHighlight::Selected
         } else {
-            (egui::Color32::from_gray(28), egui::Color32::WHITE)
+            RowHighlight::None
+        };
+        let text_color = match highlight {
+            RowHighlight::KeyboardFocused => SKILL_TRAINING_FOCUSED_ROW_TEXT,
+            RowHighlight::Selected => SKILL_TRAINING_SELECTED_ROW_TEXT,
+            RowHighlight::None => egui::Color32::WHITE,
         };
 
         ui.push_id(format!("skill_train_skill_{}", list_idx), |ui| {
-            let stroke_color = if is_keyboard || is_selected {
-                text_color
-            } else {
-                egui::Color32::DARK_GRAY
-            };
-            let frame = egui::Frame::group(ui.style())
-                .fill(row_fill)
-                .stroke(egui::Stroke::new(1.0_f32, stroke_color));
-
-            let response = frame
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        if is_keyboard || is_selected {
-                            ui.label(egui::RichText::new("►").color(text_color));
-                        } else {
-                            ui.label("  ");
-                        }
-                        ui.label(egui::RichText::new(display_name).color(text_color));
-                    });
-                })
-                .response;
-
+            let response = selectable_row(ui, highlight, false, |ui| {
+                ui.horizontal(|ui| {
+                    if highlight != RowHighlight::None {
+                        ui.label(egui::RichText::new("\u{25ba}").color(text_color));
+                    } else {
+                        ui.label("  ");
+                    }
+                    ui.label(egui::RichText::new(display_name).color(text_color));
+                });
+            });
             if response.clicked() {
                 clicked = Some(list_idx);
             }
@@ -608,12 +614,11 @@ fn render_detail_column(
     ui.separator();
     ui.add_space(4.0);
 
-    // Resolve the selected member.
-    let maybe_member: Option<(usize, &Character)> =
-        state.selected_member_index.and_then(|list_idx| {
-            let &party_idx = state.eligible_member_indices.get(list_idx)?;
-            party.members.get(party_idx).map(|m| (party_idx, m))
-        });
+    // Resolve the selected member using the same filtered list as `render_member_column`.
+    let visible_members = eligible_skill_training_members(state, party);
+    let maybe_member: Option<(usize, &Character)> = state
+        .selected_member_index
+        .and_then(|list_idx| visible_members.get(list_idx).copied());
 
     // Resolve the selected skill.
     let maybe_skill_id: Option<&SkillId> = state
@@ -656,7 +661,8 @@ fn render_detail_column(
             );
 
             let can_afford = party.gold >= preview.fee;
-            let can_train = can_afford && !preview.at_cap;
+            let gate = skill_training_gate(preview.at_cap, party.gold, preview.fee);
+            let gate_err = gate.as_ref().err().map(String::as_str);
 
             ui.label(
                 egui::RichText::new(format!("Cost:    {} gold", preview.fee)).color(
@@ -689,17 +695,7 @@ fn render_detail_column(
 
             // Train button
             let train_label = format!("Train \u{2014} {} gold", preview.fee);
-            if ui
-                .add_enabled(
-                    can_train,
-                    egui::Button::new(egui::RichText::new(&train_label).color(if can_train {
-                        SKILL_TRAINING_SUCCESS_COLOR
-                    } else {
-                        egui::Color32::GRAY
-                    })),
-                )
-                .clicked()
-            {
+            if gated_button(ui, &train_label, gate_err.map(Err).unwrap_or(Ok(()))) {
                 train_clicked = true;
             }
         }
@@ -748,12 +744,6 @@ fn render_detail_column(
     {
         leave_clicked = true;
     }
-    ui.label(
-        egui::RichText::new("(or press ESC)")
-            .small()
-            .weak()
-            .color(UI_HINT_COLOR),
-    );
 
     (train_clicked, leave_clicked)
 }
@@ -809,7 +799,7 @@ fn skill_training_ui_system(
         //   height without bottom reservation needed ──────────────────────────
         title_bar_with_hints(
             ui,
-            format!("\u{1F393} Skill Training \u{2014} {}", npc_name), // 🎓
+            format!("Skill Training \u{2014} {}", npc_name),
             &[
                 "[ESC] Leave",
                 "[Enter] Train",
@@ -879,12 +869,14 @@ fn skill_training_ui_system(
                         );
 
                         if train_clicked {
-                            // Resolve the current selections into a TrainSkill event.
+                            // Resolve the current selections using the same filtered
+                            // member list as `render_member_column`.
+                            let visible_members =
+                                eligible_skill_training_members(&st, &global_state.0.party);
                             if let (Some(member_list_idx), Some(skill_list_idx)) =
                                 (st.selected_member_index, st.selected_skill_index)
                             {
-                                if let Some(&party_idx) =
-                                    st.eligible_member_indices.get(member_list_idx)
+                                if let Some(&(party_idx, _)) = visible_members.get(member_list_idx)
                                 {
                                     if let Some(skill_id) =
                                         st.available_skill_ids.get(skill_list_idx)
@@ -909,31 +901,47 @@ fn skill_training_ui_system(
 
 // ── Selection system ──────────────────────────────────────────────────────────
 
-/// Updates [`SkillTrainingState`] selection fields from selection events.
+/// Updates [`SkillTrainingState`] selection fields and syncs
+/// [`SkillTrainingNavState`] from selection events.
 ///
 /// Handles both [`SelectSkillTrainingMember`] and [`SelectSkillTrainingSkill`]
 /// events.  Sending `usize::MAX` as the index clears the respective selection.
 fn skill_training_selection_system(
-    mut member_events: MessageReader<SelectSkillTrainingMember>,
-    mut skill_events: MessageReader<SelectSkillTrainingSkill>,
+    mut member_events: ResMut<Messages<SelectSkillTrainingMember>>,
+    mut skill_events: ResMut<Messages<SelectSkillTrainingSkill>>,
     mut global_state: ResMut<GlobalState>,
+    mut nav_state: Option<ResMut<SkillTrainingNavState>>,
 ) {
-    for ev in member_events.read() {
+    for ev in member_events.drain() {
         if let GameMode::SkillTraining(ref mut st) = global_state.0.mode {
             if ev.member_index == usize::MAX {
                 st.selected_member_index = None;
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_member_index = None;
+                }
             } else {
                 st.selected_member_index = Some(ev.member_index);
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_list = FocusedSkillList::Members;
+                    nav.focused_member_index = Some(ev.member_index);
+                }
             }
         }
     }
 
-    for ev in skill_events.read() {
+    for ev in skill_events.drain() {
         if let GameMode::SkillTraining(ref mut st) = global_state.0.mode {
             if ev.skill_index == usize::MAX {
                 st.selected_skill_index = None;
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_skill_index = None;
+                }
             } else {
                 st.selected_skill_index = Some(ev.skill_index);
+                if let Some(ref mut nav) = nav_state {
+                    nav.focused_list = FocusedSkillList::Skills;
+                    nav.focused_skill_index = Some(ev.skill_index);
+                }
             }
         }
     }
@@ -1038,7 +1046,8 @@ fn skill_training_input_system(
         }
     };
 
-    let member_list_len = st.eligible_member_indices.len();
+    let visible_members = eligible_skill_training_members(st, &global_state.0.party);
+    let member_list_len = visible_members.len();
     let skill_list_len = st.available_skill_ids.len();
 
     // ESC → leave immediately.
@@ -1119,7 +1128,7 @@ fn skill_training_input_system(
         if let (Some(member_list_idx), Some(skill_list_idx)) =
             (st.selected_member_index, st.selected_skill_index)
         {
-            if let Some(&party_idx) = st.eligible_member_indices.get(member_list_idx) {
+            if let Some(&(party_idx, _)) = visible_members.get(member_list_idx) {
                 if let Some(skill_id) = st.available_skill_ids.get(skill_list_idx) {
                     train_events.write(TrainSkill {
                         party_index: party_idx,
@@ -1552,5 +1561,19 @@ mod tests {
             matches!(gs.0.mode, GameMode::Exploration),
             "Exploration mode must be unchanged after an update when not in SkillTraining"
         );
+    }
+
+    #[test]
+    fn test_skill_training_gate_cap_and_gold_conditions() {
+        let cases = [
+            (false, 200, 100, Ok(())),
+            (false, 100, 100, Ok(())),
+            (true, 500, 100, Err("Already at trainer's cap".to_string())),
+            (false, 60, 100, Err("Need 40 more gold".to_string())),
+            (true, 0, 100, Err("Already at trainer's cap".to_string())),
+        ];
+        for (at_cap, gold, fee, expected) in cases {
+            assert_eq!(skill_training_gate(at_cap, gold, fee), expected);
+        }
     }
 }
