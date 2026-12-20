@@ -45,9 +45,10 @@ struct TerrainLayerSample {
 @group(#{MATERIAL_BIND_GROUP}) @binding(102) var albedo_sampler: sampler;
 @group(#{MATERIAL_BIND_GROUP}) @binding(103) var normal_array: texture_2d_array<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(104) var normal_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(105) var control_map: texture_2d<u32>;
+@group(#{MATERIAL_BIND_GROUP}) @binding(105) var control_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(106) var weight_map: texture_2d<f32>;
 @group(#{MATERIAL_BIND_GROUP}) @binding(107) var weight_sampler: sampler;
+@group(#{MATERIAL_BIND_GROUP}) @binding(108) var metadata_map: texture_2d<f32>;
 
 fn layer_uv_scale(layer: u32) -> f32 {
     let clamped = min(layer, 31u);
@@ -256,7 +257,13 @@ fn fragment(
     // that may assign terrain layers to different control-map slots.
     let tile_weight_uv = (tile_xy_f + vec2<f32>(0.25) + local_uv * 0.5) / safe_map_size;
     let weights = textureSample(weight_map, weight_sampler, tile_weight_uv);
-    let ids = textureLoad(control_map, tile_xy, 0);
+    let ids_raw = textureLoad(control_map, tile_xy, 0);
+    let ids = vec4<u32>(
+        u32(round(ids_raw.x * 255.0)),
+        u32(round(ids_raw.y * 255.0)),
+        u32(round(ids_raw.z * 255.0)),
+        u32(round(ids_raw.w * 255.0)),
+    );
 
     var blended_albedo = vec4<f32>(1.0);
     var blended_world_normal = world_n;
@@ -376,6 +383,30 @@ fn fragment(
             );
             blended_roughness = tex_n.a;
         }
+    }
+
+    // ── Rock variant visual effects (Mountain tiles only) ────────────────────────
+    // metadata_map R channel: 0=Smooth, 1=Jagged, 2=Layered, 3=Crystal.
+    // Non-mountain tiles always store 0 (Smooth = no change).
+    let rock_meta = textureLoad(metadata_map, tile_xy, 0);
+    let rock_v = u32(round(rock_meta.r * 255.0));
+    if rock_v == 1u {
+        // Jagged: darker surface, higher roughness.
+        blended_albedo = vec4<f32>(blended_albedo.rgb * 0.80, blended_albedo.a);
+        blended_roughness = clamp(blended_roughness + 0.12, 0.04, 1.0);
+    } else if rock_v == 2u {
+        // Layered: horizontal sedimentary banding every 1.5 world units.
+        let band = smoothstep(0.3, 0.7, fract(world_pos.y * 0.667));
+        let band_dark = blended_albedo.rgb * mix(0.75, 1.1, band);
+        blended_albedo = vec4<f32>(band_dark, blended_albedo.a);
+    } else if rock_v == 3u {
+        // Crystal: subtle blue-grey tint, lower roughness (more specular).
+        let tint = vec3<f32>(0.85, 0.92, 1.08);
+        blended_albedo = vec4<f32>(
+            clamp(blended_albedo.rgb * tint, vec3<f32>(0.0), vec3<f32>(1.0)),
+            blended_albedo.a,
+        );
+        blended_roughness = clamp(blended_roughness - 0.15, 0.04, 1.0);
     }
 
     let final_normal = select(-blended_world_normal, blended_world_normal, is_front);

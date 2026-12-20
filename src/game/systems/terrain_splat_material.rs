@@ -6,13 +6,13 @@
 //!
 //! [`TerrainSplatMaterial`] extends Bevy's [`StandardMaterial`] with
 //! [`TerrainSplatExtension`], binding 2D array albedo and normal/roughness
-//! atlases alongside per-map `control_map` (`Rgba8Uint`) and `weight_map`
+//! atlases alongside per-map `control_map` (`Rgba8Unorm`) and `weight_map`
 //! (`Rgba8Unorm`) textures so [`TerrainChunk`](crate::game::components::TerrainChunk)
 //! meshes blend smoothly across terrain transitions with stochastic UV
 //! anti-tiling and triplanar cliff projection.
 
 use crate::domain::types::{Position, TerrainId};
-use crate::domain::world::terrain::TerrainDatabase;
+use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use crate::domain::world::Map;
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
@@ -156,13 +156,20 @@ pub struct TerrainSplatExtension {
     #[texture(103, dimension = "2d_array")]
     #[sampler(104)]
     pub normal_array: Handle<Image>,
-    /// `W x H` `Rgba8Uint` integer texture storing 4 layer indices `(id0, id1, id2, id3)` per tile.
-    #[texture(105, dimension = "2d", sample_type = "u_int")]
+    /// `W x H` `Rgba8Unorm` float texture storing 4 normalised layer indices `(id0, id1, id2, id3)` per tile.
+    /// Layer indices 0–31 are stored as `u8` bytes in the CPU data; the GPU receives each as `layer/255.0`.
+    /// The shader converts back via `u32(round(val * 255.0))`.
+    #[texture(105, dimension = "2d", sample_type = "float")]
     pub control_map: Handle<Image>,
     /// `(2W) x (2H)` `Rgba8Unorm` linear texture storing normalized 4-layer blend weights.
     #[texture(106, dimension = "2d")]
     #[sampler(107)]
     pub weight_map: Handle<Image>,
+    /// `W x H` `Rgba8Unorm` float texture storing per-tile visual metadata.
+    /// R channel: `rock_variant` encoded as `variant_u8 / 255.0` (0=Smooth, 1=Jagged, 2=Layered, 3=Crystal).
+    /// Non-Mountain tiles store 0. Load with `textureLoad` and convert: `u32(round(r * 255.0))`.
+    #[texture(108, dimension = "2d", sample_type = "float")]
+    pub metadata_map: Handle<Image>,
 }
 
 impl MaterialExtension for TerrainSplatExtension {
@@ -486,7 +493,7 @@ pub fn build_splat_control_and_weight_maps(
         },
         TextureDimension::D2,
         control_data,
-        TextureFormat::Rgba8Uint,
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::default(),
     );
 
@@ -511,6 +518,71 @@ pub fn build_splat_control_and_weight_maps(
     });
 
     (control_image, weight_image)
+}
+
+/// Builds a `W × H` `Rgba8Unorm` metadata image encoding per-tile visual hints.
+///
+/// For each tile whose terrain definition has `mesh_style == Mountain`, the R channel
+/// stores the tile's [`RockVariant`](crate::domain::world::RockVariant) as a raw byte
+/// (`0` = Smooth, `1` = Jagged, `2` = Layered, `3` = Crystal).  All other tiles and
+/// channels are zero.
+///
+/// The map renderer passes this image to [`TerrainSplatExtension`] so the terrain splat
+/// shader can apply per-tile rock-variant visual effects without additional atlas layers.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::world::terrain::builtin_terrain_db;
+/// use antares::domain::world::Map;
+/// use antares::game::systems::terrain_splat_material::build_rock_variant_metadata_map;
+///
+/// let map = Map::new(1, "Test".to_string(), "".to_string(), 4, 4);
+/// let db = builtin_terrain_db();
+/// let img = build_rock_variant_metadata_map(&map, &db);
+/// assert_eq!(img.texture_descriptor.size.width, 4);
+/// assert_eq!(img.texture_descriptor.size.height, 4);
+/// ```
+pub fn build_rock_variant_metadata_map(map: &Map, terrain_db: &TerrainDatabase) -> Image {
+    let w = map.width.max(1);
+    let h = map.height.max(1);
+    let mut data = vec![0u8; (w * h * 4) as usize];
+
+    for tz in 0..h {
+        for tx in 0..w {
+            let pos = Position::new(tx as i32, tz as i32);
+            if let Some(tile) = map.get_tile(pos) {
+                let is_mountain = terrain_db
+                    .get_by_id(tile.terrain)
+                    .map(|d| d.mesh_style == TerrainMeshStyle::Mountain)
+                    .unwrap_or(false);
+
+                if is_mountain {
+                    let variant_byte: u8 = match tile.visual.rock_variant() {
+                        crate::domain::world::RockVariant::Smooth => 0,
+                        crate::domain::world::RockVariant::Jagged => 1,
+                        crate::domain::world::RockVariant::Layered => 2,
+                        crate::domain::world::RockVariant::Crystal => 3,
+                    };
+                    let offset = ((tz * w + tx) * 4) as usize;
+                    data[offset] = variant_byte; // R channel = rock_variant
+                                                 // G, B, A remain 0
+                }
+            }
+        }
+    }
+
+    Image::new(
+        Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8Unorm,
+        RenderAssetUsages::default(),
+    )
 }
 
 /// Quantizes four non-negative weights summing to ~1.0 into `u8` values whose sum is strictly `255`.
@@ -689,7 +761,7 @@ mod tests {
         let (control, weight) = build_splat_control_and_weight_maps(&map, &mapping);
         assert_eq!(control.texture_descriptor.size.width, 4);
         assert_eq!(control.texture_descriptor.size.height, 4);
-        assert_eq!(control.texture_descriptor.format, TextureFormat::Rgba8Uint);
+        assert_eq!(control.texture_descriptor.format, TextureFormat::Rgba8Unorm);
 
         assert_eq!(weight.texture_descriptor.size.width, 8);
         assert_eq!(weight.texture_descriptor.size.height, 8);
@@ -773,7 +845,7 @@ mod tests {
             .expect("TERRAIN_SPLAT_SHADER_HANDLE must be registered");
         assert!(shader.path.contains("terrain_splat.wgsl"));
 
-        for binding in 100..=107 {
+        for binding in 100..=108 {
             let needle = format!("@binding({binding})");
             assert!(
                 TERRAIN_SPLAT_SHADER_SOURCE.contains(&needle),
@@ -783,5 +855,54 @@ mod tests {
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("@group(#{MATERIAL_BIND_GROUP})"));
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("textureSampleGrad"));
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("textureLoad(control_map"));
+    }
+
+    #[test]
+    fn test_mountain_terrain_maps_to_different_layer_than_ground() {
+        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        let db = builtin_terrain_db();
+        let (mapping, _, _) = build_terrain_layer_atlas(None, &db);
+        let ground_layer = mapping.layer_for(TERRAIN_GROUND);
+        let mountain_layer = mapping.layer_for(TERRAIN_MOUNTAIN);
+        assert_eq!(
+            ground_layer, 0,
+            "Ground must be layer 0 (sorted first by ID 13000)"
+        );
+        assert_ne!(
+            mountain_layer, ground_layer,
+            "Mountain must NOT share layer with Ground"
+        );
+        assert!(
+            mountain_layer > 0,
+            "Mountain layer must be > 0 (it sorts after Ground by ID)"
+        );
+    }
+
+    #[test]
+    fn test_build_rock_variant_metadata_map_mountain_tiles_encoded() {
+        use crate::domain::types::Position;
+        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        use crate::domain::world::{Map, Tile, WallType};
+
+        let db = builtin_terrain_db();
+        let mut map = Map::new(1, "Meta".to_string(), "".to_string(), 2, 2);
+
+        // Tile (0,0): Ground
+        if let Some(t) = map.get_tile_mut(Position::new(0, 0)) {
+            *t = Tile::new(0, 0, TERRAIN_GROUND, WallType::None, &db);
+        }
+        // Tile (1,0): Mountain with Jagged variant
+        if let Some(t) = map.get_tile_mut(Position::new(1, 0)) {
+            *t = Tile::new(1, 0, TERRAIN_MOUNTAIN, WallType::None, &db);
+            t.visual.rock_variant = Some(crate::domain::world::RockVariant::Jagged);
+        }
+
+        let img = build_rock_variant_metadata_map(&map, &db);
+        let bytes = img.data.as_ref().expect("metadata bytes");
+
+        // Tile (0,0) = Ground → R = 0
+        assert_eq!(bytes[0], 0, "Ground tile R channel must be 0");
+        // Tile (1,0) = Mountain Jagged → R = 1
+        assert_eq!(bytes[4], 1, "Mountain Jagged tile R channel must be 1");
     }
 }

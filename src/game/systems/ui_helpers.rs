@@ -854,14 +854,19 @@ where
     let sep_total = (1.0 + 2.0 * ui.spacing().item_spacing.x) * 2.0;
     let center_width = (available.x - left_width - right_width - sep_total).max(min_center);
 
-    ui.horizontal(|ui| {
-        let left_out = ui.allocate_ui(egui::vec2(left_width, col_h), left).inner;
-        ui.separator();
-        let center_out = ui
-            .allocate_ui(egui::vec2(center_width, col_h), center)
+    ui.horizontal_top(|ui| {
+        let col_layout = egui::Layout::top_down(egui::Align::LEFT);
+        let left_out = ui
+            .allocate_ui_with_layout(egui::vec2(left_width, col_h), col_layout, left)
             .inner;
         ui.separator();
-        let right_out = ui.allocate_ui(egui::vec2(right_width, col_h), right).inner;
+        let center_out = ui
+            .allocate_ui_with_layout(egui::vec2(center_width, col_h), col_layout, center)
+            .inner;
+        ui.separator();
+        let right_out = ui
+            .allocate_ui_with_layout(egui::vec2(right_width, col_h), col_layout, right)
+            .inner;
         (left_out, center_out, right_out)
     })
     .inner
@@ -1392,5 +1397,57 @@ mod tests {
         );
         assert!(!enabled_clicked);
         assert!(!disabled_clicked);
+    }
+
+    #[test]
+    fn test_three_column_uses_top_down_layout_inside_each_column() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 600.0));
+        let mut rects = [egui::Rect::NOTHING; 6];
+
+        let _ = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root = root_ui(ctx, "test_three_column_vertical");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    let ((l1, l2), (c1, c2), (r1, r2)) = three_column(
+                        ui,
+                        180.0,
+                        220.0,
+                        200.0,
+                        |ui| (ui.label("Left 1").rect, ui.label("Left 2").rect),
+                        |ui| (ui.label("Center 1").rect, ui.label("Center 2").rect),
+                        |ui| (ui.label("Right 1").rect, ui.label("Right 2").rect),
+                    );
+                    rects = [l1, l2, c1, c2, r1, r2];
+                });
+            },
+        );
+
+        // Each column must place its first item near the top (not vertically centered)
+        // and stack subsequent items vertically beneath it.
+        for col in 0..3 {
+            let first = rects[col * 2];
+            let second = rects[col * 2 + 1];
+            assert!(
+                first.top() < 60.0,
+                "column {col} first item should be near top, got top={}",
+                first.top()
+            );
+            assert!(
+                second.top() >= first.bottom(),
+                "column {col} items must stack vertically: first={first:?}, second={second:?}"
+            );
+            assert!(
+                (second.left() - first.left()).abs() < 1.0,
+                "column {col} items must share left x: first={first:?}, second={second:?}"
+            );
+        }
+        // Columns must sit side by side left-to-right.
+        assert!(rects[2].left() > rects[0].right());
+        assert!(rects[4].left() > rects[2].right());
     }
 }

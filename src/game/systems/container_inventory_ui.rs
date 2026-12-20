@@ -52,8 +52,9 @@ use crate::domain::world::MapEvent;
 use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
 use crate::game::systems::inventory_ui_common::{
-    render_character_strip, split_panel, NavigationPhase, ACTION_FOCUSED_COLOR,
-    FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR,
+    item_row_with_actions, render_character_strip, split_panel, NavigationPhase,
+    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT,
+    UNFOCUSED_BORDER_COLOR,
 };
 use crate::game::systems::ui_helpers::{gated_button, selectable_row, RowHighlight};
 
@@ -1028,17 +1029,16 @@ fn render_character_stash_panel(
         UNFOCUSED_BORDER_COLOR
     };
 
-    ui.allocate_ui(size, |ui| {
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
         egui::Frame::new()
             .fill(PANEL_BG_COLOR)
             .stroke(egui::Stroke::new(2.0_f32, border_color))
             .corner_radius(3.0)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(
-                    (size.x - 12.0).max(40.0),
-                    (size.y - 12.0).max(40.0),
-                ));
+                let inner_size = egui::vec2((size.x - 12.0).max(40.0), (size.y - 12.0).max(40.0));
+                ui.set_min_size(inner_size);
+                ui.set_max_size(inner_size);
 
                 // ── Header ───────────────────────────────────────────────
                 egui::Frame::new()
@@ -1074,10 +1074,13 @@ fn render_character_stash_panel(
                 ui.add_space(4.0);
 
                 // ── Scrollable character items with inline Stash button ──
+                let scroll_h = ui.available_height().max(40.0);
                 egui::ScrollArea::vertical()
                     .id_salt(format!("cont_char_inv_scroll_{}", party_index))
+                    .max_height(scroll_h)
                     .auto_shrink([true, false])
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         if items.is_empty() {
                             ui.label(
                                 egui::RichText::new("(empty)")
@@ -1111,50 +1114,40 @@ fn render_character_stash_panel(
                                 let stash_focused = is_selected && focused_action_index == Some(0);
 
                                 let mut stashed_here = false;
+                                let prefix_str = format!("{:2}.", slot_idx + 1);
                                 let row_resp = selectable_row(ui, highlight, false, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(format!("{:2}.", slot_idx + 1))
-                                                .small()
-                                                .weak(),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(&item_name)
-                                                .color(egui::Color32::WHITE),
-                                        );
-                                        if !type_tag.is_empty() {
-                                            ui.label(egui::RichText::new(type_tag).small().weak());
-                                        }
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let stash_label = egui::RichText::new("Stash")
-                                                    .color(if stash_focused {
-                                                        ACTION_FOCUSED_COLOR
-                                                    } else {
-                                                        STASH_COLOR
-                                                    })
-                                                    .small();
-                                                if ui
-                                                    .small_button(stash_label)
-                                                    .on_hover_text(format!(
-                                                        "Put {} into the container",
-                                                        item_name
-                                                    ))
-                                                    .clicked()
-                                                {
-                                                    result =
-                                                        Some(CharacterStashPanelResult::Stash(
-                                                            StashActionInner {
-                                                                character_index: party_index,
-                                                                slot_index: slot_idx,
-                                                            },
-                                                        ));
-                                                    stashed_here = true;
-                                                }
-                                            },
-                                        );
-                                    });
+                                    item_row_with_actions(
+                                        ui,
+                                        Some(&prefix_str),
+                                        &item_name,
+                                        egui::Color32::WHITE,
+                                        Some(type_tag),
+                                        |ui| {
+                                            let stash_label = egui::RichText::new("Stash")
+                                                .color(if stash_focused {
+                                                    ACTION_FOCUSED_COLOR
+                                                } else {
+                                                    STASH_COLOR
+                                                })
+                                                .small();
+                                            if ui
+                                                .small_button(stash_label)
+                                                .on_hover_text(format!(
+                                                    "Put {} into the container",
+                                                    item_name
+                                                ))
+                                                .clicked()
+                                            {
+                                                result = Some(CharacterStashPanelResult::Stash(
+                                                    StashActionInner {
+                                                        character_index: party_index,
+                                                        slot_index: slot_idx,
+                                                    },
+                                                ));
+                                                stashed_here = true;
+                                            }
+                                        },
+                                    );
                                 });
 
                                 if !stashed_here && row_resp.clicked() {
@@ -1248,17 +1241,16 @@ fn render_container_items_panel(params: ContainerItemsPanelParams) -> ContainerP
         UNFOCUSED_BORDER_COLOR
     };
 
-    ui.allocate_ui(size, |ui| {
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
         egui::Frame::new()
             .fill(PANEL_BG_COLOR)
             .stroke(egui::Stroke::new(2.0_f32, border_color))
             .corner_radius(3.0)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(
-                    (size.x - 12.0).max(40.0),
-                    (size.y - 12.0).max(40.0),
-                ));
+                let inner_size = egui::vec2((size.x - 12.0).max(40.0), (size.y - 12.0).max(40.0));
+                ui.set_min_size(inner_size);
+                ui.set_max_size(inner_size);
 
                 // ── Header with item count and Take All ──────────────────
                 egui::Frame::new()
@@ -1349,10 +1341,13 @@ fn render_container_items_panel(params: ContainerItemsPanelParams) -> ContainerP
                 ui.add_space(4.0);
 
                 // ── Scrollable container items with inline Take button ───
+                let scroll_h = ui.available_height().max(40.0);
                 egui::ScrollArea::vertical()
                     .id_salt("container_items_scroll")
+                    .max_height(scroll_h)
                     .auto_shrink([true, false])
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         if items.is_empty() {
                             ui.label(
                                 egui::RichText::new("(Empty)")
@@ -1391,36 +1386,29 @@ fn render_container_items_panel(params: ContainerItemsPanelParams) -> ContainerP
                                 let take_focused = is_selected && focused_action_index == Some(0);
 
                                 let mut took_here = false;
+                                let title_str = format!("{item_name}{charge_info}");
                                 let row_resp = selectable_row(ui, highlight, false, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{item_name}{charge_info}"
-                                            ))
-                                            .color(CONTAINER_ITEM_COLOR),
-                                        );
-                                        if !type_tag.is_empty() {
-                                            ui.label(egui::RichText::new(type_tag).small().weak());
-                                        }
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                let take_label = egui::RichText::new("Take")
-                                                    .color(if take_focused {
-                                                        ACTION_FOCUSED_COLOR
-                                                    } else {
-                                                        TAKE_COLOR
-                                                    })
-                                                    .small();
-                                                if gated_button(ui, take_label, take_gate) {
-                                                    result = ContainerPanelResult::Take {
-                                                        slot_index: i,
-                                                    };
-                                                    took_here = true;
-                                                }
-                                            },
-                                        );
-                                    });
+                                    item_row_with_actions(
+                                        ui,
+                                        None,
+                                        &title_str,
+                                        CONTAINER_ITEM_COLOR,
+                                        Some(type_tag),
+                                        |ui| {
+                                            let take_label = egui::RichText::new("Take")
+                                                .color(if take_focused {
+                                                    ACTION_FOCUSED_COLOR
+                                                } else {
+                                                    TAKE_COLOR
+                                                })
+                                                .small();
+                                            if gated_button(ui, take_label, take_gate) {
+                                                result =
+                                                    ContainerPanelResult::Take { slot_index: i };
+                                                took_here = true;
+                                            }
+                                        },
+                                    );
                                 });
 
                                 if !took_here && row_resp.clicked() {
@@ -2890,5 +2878,119 @@ mod tests {
         );
         assert_eq!(container_take_all_gate(2, true, true), Ok(()));
         assert_eq!(container_take_all_gate(2, false, false), Ok(()));
+    }
+
+    #[test]
+    fn test_container_split_panel_stacks_headers_and_rows_vertically() {
+        use crate::domain::character::{Alignment, Character, Sex};
+
+        let mut gs = GameState::new();
+        let mut hero = Character::new(
+            "Kira".to_string(),
+            "human".to_string(),
+            "knight".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        hero.inventory.items.push(InventorySlot {
+            item_id: 11,
+            charges: 0,
+        });
+        hero.inventory.items.push(InventorySlot {
+            item_id: 12,
+            charges: 0,
+        });
+        gs.party.add_member(hero).unwrap();
+
+        let mut container_state = ContainerInventoryState::new(
+            "chest_1".to_string(),
+            "Iron Chest".to_string(),
+            vec![
+                InventorySlot {
+                    item_id: 21,
+                    charges: 0,
+                },
+                InventorySlot {
+                    item_id: 22,
+                    charges: 0,
+                },
+            ],
+            0,
+            GameMode::Exploration,
+        );
+        container_state.gold = 50;
+        container_state.gems = 2;
+        let global_state = GlobalState(gs);
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "test_cont_layout");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    let panel_h = ui.available_size().y;
+                    split_panel(
+                        ui,
+                        |ui, half_w| {
+                            let _ = render_character_stash_panel(CharacterStashPanelParams {
+                                ui,
+                                party_index: 0,
+                                is_focused: true,
+                                selected_slot: None,
+                                focused_action_index: None,
+                                size: egui::vec2(half_w, panel_h),
+                                global_state: &global_state,
+                                game_content: None,
+                            });
+                        },
+                        |ui, half_w| {
+                            let _ = render_container_items_panel(ContainerItemsPanelParams {
+                                ui,
+                                container_state: &container_state,
+                                is_focused: false,
+                                selected_slot: None,
+                                focused_action_index: None,
+                                size: egui::vec2(half_w, panel_h),
+                                global_state: &global_state,
+                                game_content: None,
+                            });
+                        },
+                    );
+                });
+            },
+        );
+
+        let left_hdr =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "Kira")
+                .expect("left header should render");
+        let left_r1 =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "#11")
+                .expect("left row 1 should render");
+        let left_r2 =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "#12")
+                .expect("left row 2 should render");
+        let right_hdr =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "Iron Chest")
+                .expect("right header should render");
+        let right_r1 =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "Item #21")
+                .expect("right row 1 should render");
+        let right_r2 =
+            crate::game::systems::inventory_ui_common::find_text_pos(&output.shapes, "Item #22")
+                .expect("right row 2 should render");
+
+        // Both headers near the top, side by side.
+        assert!(left_hdr.y < 100.0 && right_hdr.y < 100.0);
+        assert!(right_hdr.x > left_hdr.x + 400.0);
+
+        // Both panels stack rows vertically beneath their headers.
+        assert!(left_r1.y > left_hdr.y + 10.0 && left_r2.y > left_r1.y + 10.0);
+        assert!((left_r2.x - left_r1.x).abs() < 2.0);
+        assert!(right_r1.y > right_hdr.y + 10.0 && right_r2.y > right_r1.y + 10.0);
+        assert!((right_r2.x - right_r1.x).abs() < 2.0);
     }
 }

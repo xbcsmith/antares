@@ -57,8 +57,8 @@ use bevy::prelude::*;
 use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
 
 use super::inventory_ui_common::{
-    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR,
-    UNFOCUSED_BORDER_COLOR,
+    item_row_with_actions, ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR,
+    PANEL_BG_COLOR, UNFOCUSED_BORDER_COLOR,
 };
 use crate::game::systems::ui_helpers::{
     format_gold, gated_button, gated_button_selected, selectable_row, RowHighlight,
@@ -1307,70 +1307,72 @@ fn render_item_grid(
     let panel_w = ((available.x - (cols as f32 - 1.0) * 4.0) / cols as f32).max(80.0);
 
     // Lay panels out row by row using plain horizontal strips.
-    for row in 0..rows {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for col in 0..cols {
-                let panel_pos = row * cols + col;
-                if panel_pos >= open_panels.len() {
-                    // Placeholder to keep columns aligned
-                    ui.allocate_exact_size(egui::vec2(panel_w, panel_h), egui::Sense::hover());
-                    continue;
-                }
-                let party_index = open_panels[panel_pos];
-                let is_focused = party_index == focused_index;
-                // Only pass selected_slot and action focus to the focused panel —
-                // every other panel gets None so highlights only appear on the
-                // active character.
-                let panel_selected = if is_focused { selected_slot } else { None };
-                let panel_action_focus =
-                    if is_focused && nav_state.phase == NavigationPhase::ActionNavigation {
-                        Some(nav_state.focused_action_index)
+    // Set inter-row item spacing to 4 px directly (no extra `add_space`) so
+    // `rows * panel_h + (rows - 1) * 4.0` matches `available.y` exactly.
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = 4.0;
+        for row in 0..rows {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for col in 0..cols {
+                    let panel_pos = row * cols + col;
+                    if panel_pos >= open_panels.len() {
+                        // Placeholder to keep columns aligned
+                        ui.allocate_exact_size(egui::vec2(panel_w, panel_h), egui::Sense::hover());
+                        continue;
+                    }
+                    let party_index = open_panels[panel_pos];
+                    let is_focused = party_index == focused_index;
+                    // Only pass selected_slot and action focus to the focused panel —
+                    // every other panel gets None so highlights only appear on the
+                    // active character.
+                    let panel_selected = if is_focused { selected_slot } else { None };
+                    let panel_action_focus =
+                        if is_focused && nav_state.phase == NavigationPhase::ActionNavigation {
+                            Some(nav_state.focused_action_index)
+                        } else {
+                            None
+                        };
+
+                    // Only pass selected_equip_slot to the focused panel
+                    let panel_equip_slot = if is_focused {
+                        nav_state.selected_equip_slot
                     } else {
                         None
                     };
 
-                // Only pass selected_equip_slot to the focused panel
-                let panel_equip_slot = if is_focused {
-                    nav_state.selected_equip_slot
-                } else {
-                    None
-                };
-
-                // push_id mandatory per sdk/AGENTS.md
-                ui.push_id(format!("inv_panel_{}", party_index), |ui| {
-                    let panel_result = render_character_panel(
-                        ui,
-                        party_index,
-                        is_focused,
-                        panel_selected,
-                        panel_action_focus,
-                        egui::vec2(panel_w, panel_h),
-                        global_state,
-                        game_content,
-                        panel_names,
-                        panel_equip_slot,
-                    );
-                    if let Some(action) = panel_result.action {
-                        pending_action = Some(action);
-                    }
-                    if let Some(slot_idx) = panel_result.clicked_slot {
-                        let has_item = global_state
-                            .0
-                            .party
-                            .members
-                            .get(party_index)
-                            .map(|ch| slot_idx < ch.inventory.items.len())
-                            .unwrap_or(false);
-                        clicked_slot_update = Some((party_index, slot_idx, has_item));
-                    }
-                });
-            }
-        });
-        if row + 1 < rows {
-            ui.add_space(4.0);
+                    // push_id mandatory per sdk/AGENTS.md
+                    ui.push_id(format!("inv_panel_{}", party_index), |ui| {
+                        let panel_result = render_character_panel(
+                            ui,
+                            party_index,
+                            is_focused,
+                            panel_selected,
+                            panel_action_focus,
+                            egui::vec2(panel_w, panel_h),
+                            global_state,
+                            game_content,
+                            panel_names,
+                            panel_equip_slot,
+                        );
+                        if let Some(action) = panel_result.action {
+                            pending_action = Some(action);
+                        }
+                        if let Some(slot_idx) = panel_result.clicked_slot {
+                            let has_item = global_state
+                                .0
+                                .party
+                                .members
+                                .get(party_index)
+                                .map(|ch| slot_idx < ch.inventory.items.len())
+                                .unwrap_or(false);
+                            clicked_slot_update = Some((party_index, slot_idx, has_item));
+                        }
+                    });
+                }
+            });
         }
-    }
+    });
 
     (pending_action, clicked_slot_update)
 }
@@ -1648,17 +1650,16 @@ fn render_character_panel(
         UNFOCUSED_BORDER_COLOR
     };
 
-    ui.allocate_ui(size, |ui| {
+    ui.allocate_ui_with_layout(size, egui::Layout::top_down(egui::Align::LEFT), |ui| {
         egui::Frame::new()
             .fill(PANEL_BG_COLOR)
             .stroke(egui::Stroke::new(2.0_f32, border_color))
             .corner_radius(3.0)
             .inner_margin(egui::Margin::same(6))
             .show(ui, |ui| {
-                ui.set_min_size(egui::vec2(
-                    (size.x - 12.0).max(40.0),
-                    (size.y - 12.0).max(40.0),
-                ));
+                let inner_size = egui::vec2((size.x - 12.0).max(40.0), (size.y - 12.0).max(40.0));
+                ui.set_min_size(inner_size);
+                ui.set_max_size(inner_size);
 
                 // ── Header ───────────────────────────────────────────────
                 egui::Frame::new()
@@ -1806,10 +1807,13 @@ fn render_character_panel(
                 ui.add_space(4.0);
 
                 // ── Backpack list with inline one-click actions ──────────
+                let scroll_h = ui.available_height().max(40.0);
                 egui::ScrollArea::vertical()
                     .id_salt(format!("char_inv_scroll_{}", party_index))
+                    .max_height(scroll_h)
                     .auto_shrink([true, false])
                     .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
                         if items.is_empty() {
                             ui.label(
                                 egui::RichText::new("(empty)")
@@ -1879,170 +1883,152 @@ fn render_character_panel(
                                 let drop_gate = inventory_drop_gate(item_def);
 
                                 let mut row_action_taken = false;
+                                let prefix_str = format!("{:2}.", row_idx + 1);
+                                let title_str = format!("{item_name}{count_suffix}{charge_suffix}");
+                                // Compute keyboard action indices matching `build_action_list`
+                                // (Equip -> Use -> Drop -> Transfer recipients).
+                                let equip_idx = is_equipable.then_some(0usize);
+                                let use_idx = show_use.then_some(usize::from(is_equipable));
+                                let drop_idx = usize::from(is_equipable) + usize::from(show_use);
+                                let give_base_idx = drop_idx + 1;
+
+                                let other_members: Vec<(usize, &str)> = panel_names
+                                    .iter()
+                                    .filter(|&&(oi, _)| oi != party_index)
+                                    .map(|(oi, name)| (*oi, name.as_str()))
+                                    .collect();
+
                                 let row_resp = selectable_row(ui, row_highlight, false, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            egui::RichText::new(format!("{:2}.", row_idx + 1))
-                                                .small()
-                                                .weak(),
-                                        );
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "{item_name}{count_suffix}{charge_suffix}"
-                                            ))
-                                            .color(egui::Color32::WHITE),
-                                        );
-                                        if !type_tag.is_empty() {
-                                            ui.label(egui::RichText::new(type_tag).small().weak());
-                                        }
-
-                                        // Compute keyboard action indices matching `build_action_list`
-                                        // (Equip -> Use -> Drop -> Transfer recipients).
-                                        let equip_idx = is_equipable.then_some(0usize);
-                                        let use_idx = show_use.then_some(usize::from(is_equipable));
-                                        let drop_idx =
-                                            usize::from(is_equipable) + usize::from(show_use);
-                                        let give_base_idx = drop_idx + 1;
-
-                                        let other_members: Vec<(usize, &str)> = panel_names
-                                            .iter()
-                                            .filter(|&&(oi, _)| oi != party_index)
-                                            .map(|(oi, name)| (*oi, name.as_str()))
-                                            .collect();
-
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
-                                                // Right-to-left order: Give, Drop, Use, Equip
-                                                if !other_members.is_empty() {
-                                                    let focused_target_name = if is_selected {
-                                                        focused_action_index
-                                                            .and_then(|fi| {
-                                                                fi.checked_sub(give_base_idx)
-                                                            })
-                                                            .and_then(|ti| other_members.get(ti))
-                                                            .map(|(_, name)| *name)
-                                                    } else {
-                                                        None
-                                                    };
-                                                    let give_text = match focused_target_name {
-                                                        Some(name) => format!("Give\u{2192}{name}"),
-                                                        None => "Give".to_string(),
-                                                    };
-                                                    let give_label = egui::RichText::new(give_text)
-                                                        .color(if focused_target_name.is_some() {
-                                                            ACTION_FOCUSED_COLOR
-                                                        } else {
-                                                            egui::Color32::from_rgb(100, 200, 100)
+                                    item_row_with_actions(
+                                        ui,
+                                        Some(&prefix_str),
+                                        &title_str,
+                                        egui::Color32::WHITE,
+                                        Some(type_tag),
+                                        |ui| {
+                                            // Right-to-left order: Give, Drop, Use, Equip
+                                            if !other_members.is_empty() {
+                                                let focused_target_name = if is_selected {
+                                                    focused_action_index
+                                                        .and_then(|fi| {
+                                                            fi.checked_sub(give_base_idx)
                                                         })
-                                                        .small();
-                                                    ui.menu_button(give_label, |ui| {
-                                                        for &(other_index, other_name) in
-                                                            &other_members
-                                                        {
-                                                            let target_full = global_state
-                                                                .0
-                                                                .party
-                                                                .members
-                                                                .get(other_index)
-                                                                .map(|m| m.inventory.is_full())
-                                                                .unwrap_or(true);
-                                                            let gate = if target_full {
-                                                                Err("Inventory is full")
-                                                            } else {
-                                                                Ok(())
-                                                            };
-                                                            if gated_button(ui, other_name, gate) {
-                                                                panel_action =
-                                                                    Some(PanelAction::Transfer {
-                                                                        from_party_index:
-                                                                            party_index,
-                                                                        from_slot_index: slot_idx,
-                                                                        to_party_index: other_index,
-                                                                    });
-                                                                row_action_taken = true;
-                                                                ui.close();
-                                                            }
-                                                        }
-                                                    });
-                                                }
-
-                                                let drop_focused = is_selected
-                                                    && focused_action_index == Some(drop_idx);
-                                                let drop_label = egui::RichText::new("Drop")
-                                                    .color(if drop_focused {
+                                                        .and_then(|ti| other_members.get(ti))
+                                                        .map(|(_, name)| *name)
+                                                } else {
+                                                    None
+                                                };
+                                                let give_text = match focused_target_name {
+                                                    Some(name) => format!("Give\u{2192}{name}"),
+                                                    None => "Give".to_string(),
+                                                };
+                                                let give_label = egui::RichText::new(give_text)
+                                                    .color(if focused_target_name.is_some() {
                                                         ACTION_FOCUSED_COLOR
                                                     } else {
-                                                        egui::Color32::from_rgb(220, 80, 80)
+                                                        egui::Color32::from_rgb(100, 200, 100)
                                                     })
                                                     .small();
-                                                if gated_button_selected(
-                                                    ui,
-                                                    drop_label,
-                                                    drop_focused,
-                                                    drop_gate,
-                                                ) {
-                                                    panel_action = Some(PanelAction::Drop {
+                                                ui.menu_button(give_label, |ui| {
+                                                    for &(other_index, other_name) in &other_members
+                                                    {
+                                                        let target_full = global_state
+                                                            .0
+                                                            .party
+                                                            .members
+                                                            .get(other_index)
+                                                            .map(|m| m.inventory.is_full())
+                                                            .unwrap_or(true);
+                                                        let gate = if target_full {
+                                                            Err("Inventory is full")
+                                                        } else {
+                                                            Ok(())
+                                                        };
+                                                        if gated_button(ui, other_name, gate) {
+                                                            panel_action =
+                                                                Some(PanelAction::Transfer {
+                                                                    from_party_index: party_index,
+                                                                    from_slot_index: slot_idx,
+                                                                    to_party_index: other_index,
+                                                                });
+                                                            row_action_taken = true;
+                                                            ui.close();
+                                                        }
+                                                    }
+                                                });
+                                            }
+
+                                            let drop_focused = is_selected
+                                                && focused_action_index == Some(drop_idx);
+                                            let drop_label = egui::RichText::new("Drop")
+                                                .color(if drop_focused {
+                                                    ACTION_FOCUSED_COLOR
+                                                } else {
+                                                    egui::Color32::from_rgb(220, 80, 80)
+                                                })
+                                                .small();
+                                            if gated_button_selected(
+                                                ui,
+                                                drop_label,
+                                                drop_focused,
+                                                drop_gate,
+                                            ) {
+                                                panel_action = Some(PanelAction::Drop {
+                                                    party_index,
+                                                    slot_index: slot_idx,
+                                                });
+                                                row_action_taken = true;
+                                            }
+
+                                            if let Some(u_idx) = use_idx {
+                                                let focused = is_selected
+                                                    && focused_action_index == Some(u_idx);
+                                                let label = egui::RichText::new("Use")
+                                                    .color(if focused {
+                                                        ACTION_FOCUSED_COLOR
+                                                    } else {
+                                                        egui::Color32::from_rgb(100, 180, 255)
+                                                    })
+                                                    .small();
+                                                if gated_button_selected(ui, label, focused, Ok(()))
+                                                {
+                                                    panel_action = Some(PanelAction::Use {
                                                         party_index,
                                                         slot_index: slot_idx,
                                                     });
                                                     row_action_taken = true;
                                                 }
+                                            }
 
-                                                if let Some(u_idx) = use_idx {
-                                                    let focused = is_selected
-                                                        && focused_action_index == Some(u_idx);
-                                                    let label = egui::RichText::new("Use")
-                                                        .color(if focused {
-                                                            ACTION_FOCUSED_COLOR
-                                                        } else {
-                                                            egui::Color32::from_rgb(100, 180, 255)
-                                                        })
-                                                        .small();
-                                                    if gated_button_selected(
-                                                        ui,
-                                                        label,
-                                                        focused,
-                                                        Ok(()),
-                                                    ) {
-                                                        panel_action = Some(PanelAction::Use {
-                                                            party_index,
-                                                            slot_index: slot_idx,
-                                                        });
-                                                        row_action_taken = true;
-                                                    }
+                                            if let Some(e_idx) = equip_idx {
+                                                let focused = is_selected
+                                                    && focused_action_index == Some(e_idx);
+                                                let label = egui::RichText::new("Equip")
+                                                    .color(if focused {
+                                                        ACTION_FOCUSED_COLOR
+                                                    } else {
+                                                        egui::Color32::from_rgb(100, 200, 100)
+                                                    })
+                                                    .small();
+                                                let equip_gate_ref = equip_gate
+                                                    .as_ref()
+                                                    .map(|_| ())
+                                                    .map_err(String::as_str);
+                                                if gated_button_selected(
+                                                    ui,
+                                                    label,
+                                                    focused,
+                                                    equip_gate_ref,
+                                                ) {
+                                                    panel_action = Some(PanelAction::Equip {
+                                                        party_index,
+                                                        slot_index: slot_idx,
+                                                    });
+                                                    row_action_taken = true;
                                                 }
-
-                                                if let Some(e_idx) = equip_idx {
-                                                    let focused = is_selected
-                                                        && focused_action_index == Some(e_idx);
-                                                    let label = egui::RichText::new("Equip")
-                                                        .color(if focused {
-                                                            ACTION_FOCUSED_COLOR
-                                                        } else {
-                                                            egui::Color32::from_rgb(100, 200, 100)
-                                                        })
-                                                        .small();
-                                                    let equip_gate_ref = equip_gate
-                                                        .as_ref()
-                                                        .map(|_| ())
-                                                        .map_err(String::as_str);
-                                                    if gated_button_selected(
-                                                        ui,
-                                                        label,
-                                                        focused,
-                                                        equip_gate_ref,
-                                                    ) {
-                                                        panel_action = Some(PanelAction::Equip {
-                                                            party_index,
-                                                            slot_index: slot_idx,
-                                                        });
-                                                        row_action_taken = true;
-                                                    }
-                                                }
-                                            },
-                                        );
-                                    });
+                                            }
+                                        },
+                                    );
                                 });
 
                                 if !row_action_taken && row_resp.clicked() {
@@ -7122,5 +7108,165 @@ mod tests {
             Err("Backpack is full")
         );
         assert_eq!(inventory_unequip_gate(Some(&normal_item), false), Ok(()));
+    }
+
+    #[test]
+    fn test_render_item_grid_stacks_panel_sections_and_rows_vertically() {
+        use crate::domain::character::{Alignment, Character, Sex};
+
+        let mut game_state = GameState::new();
+        let mut kira = Character::new(
+            "Kira".to_string(),
+            "human".to_string(),
+            "knight".to_string(),
+            Sex::Female,
+            Alignment::Good,
+        );
+        kira.inventory.items.push(InventorySlot {
+            item_id: 101,
+            charges: 0,
+        });
+        kira.inventory.items.push(InventorySlot {
+            item_id: 102,
+            charges: 0,
+        });
+        game_state.party.add_member(kira).unwrap();
+        let global_state = GlobalState(game_state);
+        let nav_state = InventoryNavigationState::default();
+        let panel_names = vec![(0usize, "Kira".to_string())];
+
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root = crate::game::systems::ui_helpers::root_ui(ctx, "test_inv_layout");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    let _ = render_item_grid(
+                        ui,
+                        &[0],
+                        0,
+                        None,
+                        &nav_state,
+                        &global_state,
+                        None,
+                        &panel_names,
+                    );
+                });
+            },
+        );
+
+        let header_pos = super::super::inventory_ui_common::find_text_pos(&output.shapes, "Kira")
+            .expect("header character name should be rendered");
+        let equip_pos = super::super::inventory_ui_common::find_text_pos(&output.shapes, "Wpn:")
+            .expect("equipment strip should be rendered");
+        let row1_pos = super::super::inventory_ui_common::find_text_pos(&output.shapes, "#101")
+            .expect("first item row should be rendered");
+        let row2_pos = super::super::inventory_ui_common::find_text_pos(&output.shapes, "#102")
+            .expect("second item row should be rendered");
+
+        // Header sits near the top of the panel (not vertically centered around y=360).
+        assert!(
+            header_pos.y < 100.0,
+            "header must be at top of panel, got y={}",
+            header_pos.y
+        );
+        // Equipment strip sits below the header, not to its right.
+        assert!(
+            equip_pos.y > header_pos.y + 10.0,
+            "equipment strip must sit below header: header={header_pos:?}, equip={equip_pos:?}"
+        );
+        // Backpack rows sit below the equipment strip and stack vertically.
+        assert!(
+            row1_pos.y > equip_pos.y + 10.0,
+            "first item must sit below equipment strip: equip={equip_pos:?}, row1={row1_pos:?}"
+        );
+        assert!(
+            row2_pos.y > row1_pos.y + 10.0,
+            "second item must sit below first item: row1={row1_pos:?}, row2={row2_pos:?}"
+        );
+        assert!(
+            (row2_pos.x - row1_pos.x).abs() < 2.0,
+            "backpack rows must align vertically, not horizontally: row1={row1_pos:?}, row2={row2_pos:?}"
+        );
+
+        // Multi-view 3x2 grid with 6 party members and 20 items in panel 0:
+        // row 0 must not expand vertically and push row 1 off-screen.
+        let mut multi_state = GameState::new();
+        let names = ["Kira", "Bram", "Lyra", "Torn", "Sera", "Vex"];
+        for (idx, name) in names.iter().enumerate() {
+            let mut ch = Character::new(
+                (*name).to_string(),
+                "human".to_string(),
+                "knight".to_string(),
+                Sex::Female,
+                Alignment::Good,
+            );
+            if idx == 0 {
+                for item_id in 1..=20u8 {
+                    ch.inventory.items.push(InventorySlot {
+                        item_id,
+                        charges: 0,
+                    });
+                }
+            }
+            multi_state.party.add_member(ch).unwrap();
+        }
+        let multi_global = GlobalState(multi_state);
+        let multi_names: Vec<(usize, String)> = names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (i, (*n).to_string()))
+            .collect();
+        let multi_output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(screen),
+                ..Default::default()
+            },
+            |ctx| {
+                let mut root =
+                    crate::game::systems::ui_helpers::root_ui(ctx, "test_inv_layout_multi");
+                egui::CentralPanel::default().show(&mut root, |ui| {
+                    let _ = render_item_grid(
+                        ui,
+                        &[0, 1, 2, 3, 4, 5],
+                        0,
+                        None,
+                        &nav_state,
+                        &multi_global,
+                        None,
+                        &multi_names,
+                    );
+                });
+            },
+        );
+
+        let p0 = super::super::inventory_ui_common::find_text_pos(&multi_output.shapes, "Kira")
+            .expect("panel 0 header");
+        let p1 = super::super::inventory_ui_common::find_text_pos(&multi_output.shapes, "Bram")
+            .expect("panel 1 header");
+        let p2 = super::super::inventory_ui_common::find_text_pos(&multi_output.shapes, "Lyra")
+            .expect("panel 2 header");
+        let p3 = super::super::inventory_ui_common::find_text_pos(&multi_output.shapes, "Torn")
+            .expect("panel 3 header");
+
+        // Top row: 3 columns side by side at the same top Y.
+        assert!(
+            p1.x > p0.x + 300.0 && p2.x > p1.x + 300.0,
+            "top row X mismatch: p0={p0:?}, p1={p1:?}, p2={p2:?}, p3={p3:?}"
+        );
+        assert!(
+            (p1.y - p0.y).abs() < 2.0 && (p2.y - p0.y).abs() < 2.0,
+            "top row Y mismatch: p0={p0:?}, p1={p1:?}, p2={p2:?}, p3={p3:?}"
+        );
+        // Second row: sits below the first row and stays inside the 720 px screen.
+        assert!(
+            p3.y > p0.y + 250.0 && p3.y < 460.0,
+            "row 1 must sit cleanly in the lower half of the 720px screen: p0={p0:?}, p3={p3:?}"
+        );
+        assert!((p3.x - p0.x).abs() < 2.0);
     }
 }

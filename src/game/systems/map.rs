@@ -2283,6 +2283,13 @@ fn spawn_map(
                 let weight_map = images.add(weight_img);
                 let params = TerrainSplatUniform::from_mapping(map, &mapping, splatting_enabled);
 
+                let metadata_img =
+                    crate::game::systems::terrain_splat_material::build_rock_variant_metadata_map(
+                        map,
+                        &content.0.terrain,
+                    );
+                let metadata_map = images.add(metadata_img);
+
                 Some(splat_materials.add(TerrainSplatMaterial {
                     base: StandardMaterial {
                         base_color: Color::WHITE,
@@ -2296,6 +2303,7 @@ fn spawn_map(
                         normal_array,
                         control_map,
                         weight_map,
+                        metadata_map,
                     },
                 }))
             }

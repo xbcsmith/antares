@@ -1450,23 +1450,31 @@ fn render_party_overview(
             .auto_shrink([true, false])
             .show(ui, |ui| {
                 for row in 0..rows {
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         for col in 0..cols {
                             let idx = row * cols + col;
                             if let Some(character) = members.get(idx) {
                                 ui.push_id(idx, |ui| {
-                                    ui.allocate_ui(egui::vec2(card_w, card_h), |ui| {
-                                        if render_party_overview_card(
-                                            ui,
-                                            character,
-                                            idx == focused_index,
-                                        ) {
-                                            pending_focus = Some(idx);
-                                        }
-                                    });
+                                    ui.allocate_ui_with_layout(
+                                        egui::vec2(card_w, card_h),
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            if render_party_overview_card(
+                                                ui,
+                                                character,
+                                                idx == focused_index,
+                                            ) {
+                                                pending_focus = Some(idx);
+                                            }
+                                        },
+                                    );
                                 });
                             } else {
-                                ui.allocate_ui(egui::vec2(card_w, card_h), |_| {});
+                                ui.allocate_ui_with_layout(
+                                    egui::vec2(card_w, card_h),
+                                    egui::Layout::top_down(egui::Align::LEFT),
+                                    |_| {},
+                                );
                             }
                         }
                     });

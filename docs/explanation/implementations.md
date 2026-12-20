@@ -6,6 +6,34 @@ history for the full record.
 
 ---
 
+## Fix: Inventory, Merchant, Container, and Multi-Column egui Panel Layouts
+
+Fixed broken panel layouts introduced during the egui modernization where
+`ui.allocate_ui(...)` calls nested inside `ui.horizontal(...)` inherited
+`Layout::left_to_right(Align::Center)`, causing panel headers, equipment strips,
+and scrollable item lists to render horizontally in the vertical center of each
+panel and causing right-aligned action buttons to overlap item names.
+
+- Replaced `ui.allocate_ui` with `ui.allocate_ui_with_layout(..., Layout::top_down(Align::LEFT), ...)`
+  in `inventory_ui.rs` (`render_character_panel`), `merchant_inventory_ui.rs`
+  (`render_character_sell_panel`, `render_merchant_stock_panel`),
+  `container_inventory_ui.rs` (`render_character_stash_panel`,
+  `render_container_items_panel`), `ui_helpers.rs` (`three_column`, fixing
+  `skill_training_ui.rs`), and `character_sheet_ui.rs` (`render_party_overview`).
+- Clamped outer panel `Frame` `max_size` and inner `ScrollArea::vertical`
+  `max_height` (with `ui.set_min_width(ui.available_width())`), and fixed
+  inter-row spacing in `inventory_ui::render_item_grid` so 2-row 6-character
+  Multi View panels never overflow vertically.
+- Added `inventory_ui_common::item_row_with_actions`, which lays out
+  right-aligned action buttons first and places a left-aligned, truncating
+  `LayoutJob` label in the remaining width so buttons never overlap item text.
+- Added headless `egui::Context` layout geometry regression tests in
+  `ui_helpers.rs`, `inventory_ui_common.rs`, `inventory_ui.rs`,
+  `merchant_inventory_ui.rs`, and `container_inventory_ui.rs`.
+
+---
+
+<<<<<<< Updated upstream
 ## Egui Mouse Input Fix and Interactive UI Modernization
 
 Fixed dead mouse input across all `egui` screens in Antares (`bevy 0.19` +
@@ -66,6 +94,61 @@ Antares's separate vintage-RPG screens and full keyboard navigation.
   `(process_rest, handle_rest_complete).chain().after(EguiPostUpdateSet::EndPass)`
   once per frame in `PostUpdate` so `RestTickTimer` ticks once per frame and
   handles both keyboard and mouse triggers on the same frame.
+=======
+## Mountain Texture Fix and rock_variant Rendering
+
+Two related rendering bugs fixed in the terrain splat material pipeline.
+
+### Mountain Texture Bug (SDK-MOUNTAIN-01)
+
+`control_map` was created as `Rgba8Uint` and declared as `texture_2d<u32>` in
+the WGSL shader. Integer texture loads (`textureLoad` on `texture_2d<u32>`) are
+unreliable on some Metal/Vulkan drivers and silently return zero for all texels,
+causing every tile — including Mountain — to fall back to atlas layer 0 (Ground
+texture).
+
+Fix: change `control_map` to `Rgba8Unorm` / `texture_2d<f32>`. Layer indices
+(0–31) are stored as raw `u8` bytes in CPU memory; the GPU receives each as
+`layer / 255.0`. The shader converts back with `u32(round(val * 255.0))`.
+
+Files changed:
+
+- `src/game/systems/terrain_splat_material.rs` — `TextureFormat::Rgba8Uint` →
+  `TextureFormat::Rgba8Unorm`; `sample_type = "u_int"` → `sample_type = "float"`
+- `assets/shaders/terrain_splat.wgsl` — `texture_2d<u32>` → `texture_2d<f32>`;
+  load now uses `ids_raw` float intermediate and `round(... * 255.0)` conversion
+
+### rock_variant Rendering
+
+`RockVariant` (Smooth / Jagged / Layered / Crystal) was stored per-tile and
+serialised correctly, but was never read by the render pipeline. Mountain tiles
+always rendered identically regardless of which variant was set.
+
+Fix: add a `metadata_map` texture (binding 108) to `TerrainSplatExtension`.
+The R channel encodes rock_variant as a normalised byte for Mountain tiles;
+non-Mountain tiles store 0 (Smooth = no effect). The shader applies
+post-sampling effects per variant:
+
+- **Smooth (0)**: no change — standard mountain texture.
+- **Jagged (1)**: 20 % darker albedo, +0.12 roughness.
+- **Layered (2)**: horizontal sedimentary banding every ~1.5 world-units using
+  `fract(world_pos.y × 0.667)`.
+- **Crystal (3)**: subtle blue-grey tint (×0.85/0.92/1.08), −0.15 roughness
+  (more specular).
+
+Files changed:
+
+- `src/game/systems/terrain_splat_material.rs` — new `metadata_map` field on
+  `TerrainSplatExtension`; new `build_rock_variant_metadata_map(map, terrain_db)`
+  function
+- `assets/shaders/terrain_splat.wgsl` — `@binding(108) var metadata_map`;
+  rock_variant effect block inserted before final normal assignment
+- `src/game/systems/map.rs` — `build_rock_variant_metadata_map` called in
+  `spawn_map` and `metadata_map` wired into `TerrainSplatExtension`
+
+New tests: `test_mountain_terrain_maps_to_different_layer_than_ground`,
+`test_build_rock_variant_metadata_map_mountain_tiles_encoded`.
+>>>>>>> Stashed changes
 
 ---
 
