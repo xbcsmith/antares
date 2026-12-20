@@ -57,12 +57,11 @@ use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use rand::RngExt;
 
-use crate::application::resources::GameContent;
 use crate::application::GameMode;
+use crate::application::resources::GameContent;
 use crate::domain::combat::engine::{
-    apply_damage, choose_monster_attack, get_character_attack, has_ranged_weapon,
-    initialize_combat_from_group, resolve_attack, CombatError, CombatState, Combatant,
-    MeleeAttackResult,
+    CombatError, CombatState, Combatant, MeleeAttackResult, apply_damage, choose_monster_attack,
+    get_character_attack, has_ranged_weapon, initialize_combat_from_group, resolve_attack,
 };
 use crate::domain::combat::types::{
     Attack, CombatEventType, CombatStatus, CombatantId, Handicap, SpecialEffect,
@@ -75,8 +74,8 @@ use crate::game::systems::combat_visual::{
 };
 use crate::game::systems::map::EncounterVisualMarker;
 use crate::game::systems::ui_helpers::{
-    text_style, BODY_FONT_SIZE, LABEL_FONT_SIZE, UI_FONT_SIZE_LG, UI_FONT_SIZE_MD, UI_FONT_SIZE_SM,
-    UI_FONT_SIZE_XL, UI_FONT_SIZE_XS,
+    BODY_FONT_SIZE, LABEL_FONT_SIZE, UI_FONT_SIZE_LG, UI_FONT_SIZE_MD, UI_FONT_SIZE_SM,
+    UI_FONT_SIZE_XL, UI_FONT_SIZE_XS, text_style,
 };
 
 /// Message emitted when combat has started.
@@ -2938,21 +2937,21 @@ fn handle_spell_button_interaction(
         spell_panel_state.confirm_requested = false;
         let focused = spell_panel_state.focused_index;
         let castable_ids = spell_panel_state.castable_spell_ids.clone();
-        if let Some(&spell_id) = castable_ids.get(focused) {
-            if let Some(spell) = content_ref.db().spells.get_spell(spell_id) {
-                apply_spell_selection(
-                    caster,
-                    spell_id,
-                    spell,
-                    &mut spell_panel_state,
-                    &mut pending_spell,
-                    &mut target_sel,
-                    &mut action_menu_state,
-                    &mut cast_writer,
-                    &mut party_target_state,
-                    &mut group_target_state,
-                );
-            }
+        if let Some(&spell_id) = castable_ids.get(focused)
+            && let Some(spell) = content_ref.db().spells.get_spell(spell_id)
+        {
+            apply_spell_selection(
+                caster,
+                spell_id,
+                spell,
+                &mut spell_panel_state,
+                &mut pending_spell,
+                &mut target_sel,
+                &mut action_menu_state,
+                &mut cast_writer,
+                &mut party_target_state,
+                &mut group_target_state,
+            );
         }
         return;
     }
@@ -3045,7 +3044,7 @@ fn apply_spell_selection(
         }
         SpellTarget::Self_ => {
             // Target is the caster themselves.
-            if let Some(ref mut w) = cast_writer {
+            if let Some(w) = cast_writer {
                 w.write(CastSpellAction {
                     caster,
                     spell_id,
@@ -3105,7 +3104,7 @@ fn confirm_group_spell_target(
         }
         GroupTargetSide::Characters => caster,
     };
-    if let Some(ref mut w) = cast_writer {
+    if let Some(w) = cast_writer {
         w.write(CastSpellAction {
             caster,
             spell_id,
@@ -3447,7 +3446,7 @@ fn emit_party_target_action(
 ) {
     match action {
         PartyTargetAction::Spell { caster, spell_id } => {
-            if let Some(ref mut w) = cast_writer {
+            if let Some(w) = cast_writer {
                 w.write(CastSpellAction {
                     caster,
                     spell_id,
@@ -3459,7 +3458,7 @@ fn emit_party_target_action(
             user,
             inventory_index,
         } => {
-            if let Some(ref mut w) = use_item_writer {
+            if let Some(w) = use_item_writer {
                 w.write(UseItemAction {
                     user,
                     inventory_index,
@@ -3502,12 +3501,12 @@ fn handle_party_target_button(
             return;
         }
         let indices = state.participant_indices.clone();
-        if let Some(&pidx) = indices.get(focused) {
-            if let Some(action) = state.pending_action.take() {
-                state.focused_index = 0;
-                state.preferred_target = None;
-                emit_party_target_action(action, pidx, &mut cast_writer, &mut use_item_writer);
-            }
+        if let Some(&pidx) = indices.get(focused)
+            && let Some(action) = state.pending_action.take()
+        {
+            state.focused_index = 0;
+            state.preferred_target = None;
+            emit_party_target_action(action, pidx, &mut cast_writer, &mut use_item_writer);
         }
         return;
     }
@@ -3961,7 +3960,7 @@ fn dispatch_item_button(
             };
         }
         ItemDispatchRoute::SelfImmediate => {
-            if let Some(ref mut w) = use_item_writer {
+            if let Some(w) = use_item_writer {
                 w.write(UseItemAction {
                     user,
                     inventory_index,
@@ -4005,14 +4004,14 @@ fn handle_item_button_interaction(
     // an offensive item was pending.  The item panel is already closed at this
     // point, so we check before the `item_panel_state.user` early-return guard.
     if let Some(pidx) = pending_item.confirmed_target.take() {
-        if let Some((item_user, inv_idx)) = pending_item.data.take() {
-            if let Some(ref mut w) = use_item_writer {
-                w.write(UseItemAction {
-                    user: item_user,
-                    inventory_index: inv_idx,
-                    target: CombatantId::Monster(pidx),
-                });
-            }
+        if let Some((item_user, inv_idx)) = pending_item.data.take()
+            && let Some(ref mut w) = use_item_writer
+        {
+            w.write(UseItemAction {
+                user: item_user,
+                inventory_index: inv_idx,
+                target: CombatantId::Monster(pidx),
+            });
         }
         return;
     }
@@ -4505,14 +4504,14 @@ fn confirm_attack_target(
         ranged_pending,
     } = state;
     if ranged_pending.0 {
-        if let Some(ref mut w) = ranged_writer {
+        if let Some(w) = ranged_writer {
             w.write(RangedAttackAction {
                 attacker,
                 target: CombatantId::Monster(target_monster_idx),
             });
         }
         ranged_pending.0 = false;
-    } else if let Some(ref mut w) = attack_writer {
+    } else if let Some(w) = attack_writer {
         w.write(AttackAction {
             attacker,
             target: CombatantId::Monster(target_monster_idx),
@@ -4535,7 +4534,7 @@ fn confirm_spell_target(
     action_menu_state: &mut ActionMenuState,
     cast_writer: &mut Option<MessageWriter<CastSpellAction>>,
 ) {
-    if let Some(ref mut w) = cast_writer {
+    if let Some(w) = cast_writer {
         w.write(CastSpellAction {
             caster,
             spell_id,
@@ -4653,27 +4652,26 @@ fn combat_input_system(
             interaction,
             interaction_ref.is_changed(),
             mouse_just_pressed,
-        ) {
-            if let Some(actor) = current_actor {
-                dispatch_combat_action(
-                    button.button_type,
-                    actor,
-                    CombatActionState {
-                        target_sel: &mut target_sel,
-                        action_menu_state: &mut action_menu_state,
-                        ranged_pending: &mut ranged_pending,
-                        spell_panel_state: &mut spell_state.panel,
-                        item_panel_state: &mut item_state.panel,
-                    },
-                    &mut defend_writer,
-                    &mut flee_writer,
-                );
-                // Mouse activation is immediate and clears any prior keyboard
-                // armed state.
-                action_menu_state.confirmed = false;
-                mouse_dispatched = true;
-                break;
-            }
+        ) && let Some(actor) = current_actor
+        {
+            dispatch_combat_action(
+                button.button_type,
+                actor,
+                CombatActionState {
+                    target_sel: &mut target_sel,
+                    action_menu_state: &mut action_menu_state,
+                    ranged_pending: &mut ranged_pending,
+                    spell_panel_state: &mut spell_state.panel,
+                    item_panel_state: &mut item_state.panel,
+                },
+                &mut defend_writer,
+                &mut flee_writer,
+            );
+            // Mouse activation is immediate and clears any prior keyboard
+            // armed state.
+            action_menu_state.confirmed = false;
+            mouse_dispatched = true;
+            break;
         }
     }
 
@@ -4795,16 +4793,10 @@ fn combat_input_system(
                     spell_state.panel.focused_index = 0;
                     spell_state.panel.confirm_requested = false;
                 }
-            } else if kb.just_pressed(KeyCode::Enter) {
-                if let Some((caster, spell_id, side)) = spell_state.group_target.data.take() {
-                    confirm_group_spell_target(
-                        caster,
-                        spell_id,
-                        side,
-                        &combat_res,
-                        &mut cast_writer,
-                    );
-                }
+            } else if kb.just_pressed(KeyCode::Enter)
+                && let Some((caster, spell_id, side)) = spell_state.group_target.data.take()
+            {
+                confirm_group_spell_target(caster, spell_id, side, &combat_res, &mut cast_writer);
             }
         } else if spell_state.party_target.pending_action.is_some() {
             // ---- Party-target-selection keyboard handling ----
@@ -4981,13 +4973,13 @@ fn resolve_alive_monster_participant_index(
 ) -> Option<usize> {
     let mut count = 0usize;
     for (idx, participant) in participants.iter().enumerate() {
-        if let Combatant::Monster(m) = participant {
-            if m.hp.current > 0 {
-                if count == alive_monster_nth {
-                    return Some(idx);
-                }
-                count += 1;
+        if let Combatant::Monster(m) = participant
+            && m.hp.current > 0
+        {
+            if count == alive_monster_nth {
+                return Some(idx);
             }
+            count += 1;
         }
     }
     None
@@ -5568,17 +5560,17 @@ pub fn perform_ranged_attack_action_with_rng(
     )?;
 
     // Consume one ammo item from the attacker's inventory (first Ammo slot).
-    if let Some(Combatant::Player(pc)) = combat_res.state.participants.get_mut(attacker_idx) {
-        if let Some(pos) = pc.inventory.items.iter().position(|slot| {
+    if let Some(Combatant::Player(pc)) = combat_res.state.participants.get_mut(attacker_idx)
+        && let Some(pos) = pc.inventory.items.iter().position(|slot| {
             content
                 .db()
                 .items
                 .get_item(slot.item_id)
                 .map(|i| matches!(i.item_type, ItemType::Ammo(_)))
                 .unwrap_or(false)
-        }) {
-            pc.inventory.items.remove(pos);
-        }
+        })
+    {
+        pc.inventory.items.remove(pos);
     }
 
     // Apply damage.
@@ -5682,16 +5674,15 @@ pub fn perform_cast_action_with_rng(
 
     // Permadeath guard: if this spell is a resurrection spell and the campaign
     // has permadeath enabled, block the cast silently.
-    if let Some(spell) = content.db().spells.get_spell(action.spell_id) {
-        if spell.resurrect_hp.is_some()
-            && crate::application::resources::check_permadeath_allows_resurrection(
-                &global_state.0.campaign_config,
-            )
-            .is_err()
-        {
-            // Permadeath is enabled — silently block the resurrection spell.
-            return Ok(());
-        }
+    if let Some(spell) = content.db().spells.get_spell(action.spell_id)
+        && spell.resurrect_hp.is_some()
+        && crate::application::resources::check_permadeath_allows_resurrection(
+            &global_state.0.campaign_config,
+        )
+        .is_err()
+    {
+        // Permadeath is enabled — silently block the resurrection spell.
+        return Ok(());
     }
 
     // Execute the spell via the domain-level helper. It handles validation,
@@ -5769,8 +5760,8 @@ pub fn perform_use_item_action_with_rng(
     // the campaign has permadeath enabled, skip the action silently.
     {
         use crate::domain::combat::engine::Combatant;
-        use crate::domain::items::types::ConsumableEffect;
         use crate::domain::items::ItemType;
+        use crate::domain::items::types::ConsumableEffect;
 
         let is_resurrect = combat_res
             .state
@@ -6769,10 +6760,10 @@ fn select_monster_target(
     // Gather living player candidates (index, player reference)
     let mut candidates: Vec<(usize, &crate::domain::character::Character)> = Vec::new();
     for (idx, participant) in combat_state.participants.iter().enumerate() {
-        if let Combatant::Player(pc) = participant {
-            if pc.is_alive() {
-                candidates.push((idx, pc));
-            }
+        if let Combatant::Player(pc) = participant
+            && pc.is_alive()
+        {
+            candidates.push((idx, pc));
         }
     }
 
@@ -7004,10 +6995,11 @@ pub fn perform_monster_turn_with_rng(
         let bonus_regen = crate::domain::combat::types::BOSS_REGEN_PER_ROUND.saturating_sub(1);
         if bonus_regen > 0 {
             for participant in &mut combat_res.state.participants {
-                if let Combatant::Monster(mon) = participant {
-                    if mon.can_regenerate && mon.is_alive() {
-                        mon.regenerate(bonus_regen);
-                    }
+                if let Combatant::Monster(mon) = participant
+                    && mon.can_regenerate
+                    && mon.is_alive()
+                {
+                    mon.regenerate(bonus_regen);
                 }
             }
         }
@@ -7064,56 +7056,56 @@ fn execute_monster_turn(
         .turn_order
         .get(combat_res.state.current_turn)
         .cloned();
-    if combat_res.state.ambush_round_active {
-        if let Some(CombatantId::Player(_)) = current_id {
-            combat_log.push_line(CombatLogLine {
-                segments: vec![CombatLogSegment {
-                    text: "The party is surprised and cannot act!".to_string(),
-                    color: FEEDBACK_COLOR_STATUS,
-                }],
-            });
+    if combat_res.state.ambush_round_active
+        && let Some(CombatantId::Player(_)) = current_id
+    {
+        combat_log.push_line(CombatLogLine {
+            segments: vec![CombatLogSegment {
+                text: "The party is surprised and cannot act!".to_string(),
+                color: FEEDBACK_COLOR_STATUS,
+            }],
+        });
 
-            let default_content = GameContent::new(crate::sdk::database::ContentDatabase::new());
-            let content_ref: &GameContent = content.as_deref().unwrap_or(&default_content);
-            let cond_defs: Vec<crate::domain::conditions::ConditionDefinition> = content_ref
-                .db()
-                .conditions
-                .all_conditions()
-                .into_iter()
-                .filter_map(|id| content_ref.db().conditions.get_condition(id).cloned())
-                .collect();
+        let default_content = GameContent::new(crate::sdk::database::ContentDatabase::new());
+        let content_ref: &GameContent = content.as_deref().unwrap_or(&default_content);
+        let cond_defs: Vec<crate::domain::conditions::ConditionDefinition> = content_ref
+            .db()
+            .conditions
+            .all_conditions()
+            .into_iter()
+            .filter_map(|id| content_ref.db().conditions.get_condition(id).cloned())
+            .collect();
 
-            let turn_effects = combat_res.state.advance_turn(&cond_defs, game_rng.rng());
-            if !turn_effects.is_empty() {
-                tracing::debug!("Turn advance effects: {:?}", turn_effects);
-            }
-
-            // After advancing, determine what the next actor is.
-            if let Some(next) = combat_res
-                .state
-                .turn_order
-                .get(combat_res.state.current_turn)
-            {
-                turn_state.0 = match next {
-                    CombatantId::Player(_) => {
-                        // Still in ambush round — keep EnemyTurn so this system
-                        // fires again next frame and skips the next surprised slot.
-                        if combat_res.state.ambush_round_active {
-                            CombatTurnState::EnemyTurn
-                        } else {
-                            CombatTurnState::PlayerTurn
-                        }
-                    }
-                    CombatantId::Monster(_) => CombatTurnState::EnemyTurn,
-                };
-            }
-            // Reset the latch so the delay timer re-arms for the next monster
-            // in this ambush round. The latch may still be `true` from a
-            // monster that acted earlier in the same round, and this early
-            // return bypasses the resets further down.
-            *was_enemy_turn = false;
-            return;
+        let turn_effects = combat_res.state.advance_turn(&cond_defs, game_rng.rng());
+        if !turn_effects.is_empty() {
+            tracing::debug!("Turn advance effects: {:?}", turn_effects);
         }
+
+        // After advancing, determine what the next actor is.
+        if let Some(next) = combat_res
+            .state
+            .turn_order
+            .get(combat_res.state.current_turn)
+        {
+            turn_state.0 = match next {
+                CombatantId::Player(_) => {
+                    // Still in ambush round — keep EnemyTurn so this system
+                    // fires again next frame and skips the next surprised slot.
+                    if combat_res.state.ambush_round_active {
+                        CombatTurnState::EnemyTurn
+                    } else {
+                        CombatTurnState::PlayerTurn
+                    }
+                }
+                CombatantId::Monster(_) => CombatTurnState::EnemyTurn,
+            };
+        }
+        // Reset the latch so the delay timer re-arms for the next monster
+        // in this ambush round. The latch may still be `true` from a
+        // monster that acted earlier in the same round, and this early
+        // return bypasses the resets further down.
+        *was_enemy_turn = false;
+        return;
     }
 
     // Only run during combat and when it's enemy turn
@@ -7230,19 +7222,20 @@ fn execute_monster_turn(
             && combat_res.state.monsters_regenerate
         {
             for participant in &combat_res.state.participants {
-                if let Combatant::Monster(mon) = participant {
-                    if mon.can_regenerate && mon.is_alive() {
-                        combat_log.push_line(CombatLogLine {
-                            segments: vec![CombatLogSegment {
-                                text: format!(
-                                    "{} regenerates {} HP!",
-                                    mon.name,
-                                    crate::domain::combat::types::BOSS_REGEN_PER_ROUND
-                                ),
-                                color: FEEDBACK_COLOR_HEAL,
-                            }],
-                        });
-                    }
+                if let Combatant::Monster(mon) = participant
+                    && mon.can_regenerate
+                    && mon.is_alive()
+                {
+                    combat_log.push_line(CombatLogLine {
+                        segments: vec![CombatLogSegment {
+                            text: format!(
+                                "{} regenerates {} HP!",
+                                mon.name,
+                                crate::domain::combat::types::BOSS_REGEN_PER_ROUND
+                            ),
+                            color: FEEDBACK_COLOR_HEAL,
+                        }],
+                    });
                 }
             }
         }
@@ -7366,24 +7359,22 @@ pub fn process_combat_victory_with_rng(
     // Sum XP from dead monsters
     let mut total_xp: u64 = 0;
     for participant in &combat_res.state.participants {
-        if let Combatant::Monster(mon) = participant {
-            if !mon.is_alive() {
-                total_xp = total_xp.saturating_add(mon.loot.experience as u64);
-            }
+        if let Combatant::Monster(mon) = participant
+            && !mon.is_alive()
+        {
+            total_xp = total_xp.saturating_add(mon.loot.experience as u64);
         }
     }
 
     // Determine recipient party indices (from mapping); fallback to living party members
     let mut recipients: Vec<usize> = Vec::new();
     for (idx, participant) in combat_res.state.participants.iter().enumerate() {
-        if let Combatant::Player(pc) = participant {
-            if pc.is_alive() {
-                if let Some(Some(party_idx)) = combat_res.player_orig_indices.get(idx).cloned() {
-                    if party_idx < global_state.0.party.members.len() {
-                        recipients.push(party_idx);
-                    }
-                }
-            }
+        if let Combatant::Player(pc) = participant
+            && pc.is_alive()
+            && let Some(Some(party_idx)) = combat_res.player_orig_indices.get(idx).cloned()
+            && party_idx < global_state.0.party.members.len()
+        {
+            recipients.push(party_idx);
         }
     }
 
@@ -7435,33 +7426,33 @@ pub fn process_combat_victory_with_rng(
     let mut items_dropped: Vec<ItemId> = Vec::new();
 
     for participant in &combat_res.state.participants {
-        if let Combatant::Monster(mon) = participant {
-            if !mon.is_alive() {
-                // Gold
-                if mon.loot.gold_max >= mon.loot.gold_min {
-                    let gold = if mon.loot.gold_max == mon.loot.gold_min {
-                        mon.loot.gold_min
-                    } else {
-                        rng.random_range(mon.loot.gold_min..=mon.loot.gold_max)
-                    };
-                    total_gold = total_gold.saturating_add(gold);
-                }
+        if let Combatant::Monster(mon) = participant
+            && !mon.is_alive()
+        {
+            // Gold
+            if mon.loot.gold_max >= mon.loot.gold_min {
+                let gold = if mon.loot.gold_max == mon.loot.gold_min {
+                    mon.loot.gold_min
+                } else {
+                    rng.random_range(mon.loot.gold_min..=mon.loot.gold_max)
+                };
+                total_gold = total_gold.saturating_add(gold);
+            }
 
-                // Gems
-                if mon.loot.gems_max >= mon.loot.gems_min {
-                    let gems = if mon.loot.gems_max == mon.loot.gems_min {
-                        mon.loot.gems_min as u32
-                    } else {
-                        rng.random_range(mon.loot.gems_min..=mon.loot.gems_max) as u32
-                    };
-                    total_gems = total_gems.saturating_add(gems);
-                }
+            // Gems
+            if mon.loot.gems_max >= mon.loot.gems_min {
+                let gems = if mon.loot.gems_max == mon.loot.gems_min {
+                    mon.loot.gems_min as u32
+                } else {
+                    rng.random_range(mon.loot.gems_min..=mon.loot.gems_max) as u32
+                };
+                total_gems = total_gems.saturating_add(gems);
+            }
 
-                // Items (probabilistic)
-                for (prob, item_id) in &mon.loot.items {
-                    if rng.random::<f32>() < *prob {
-                        items_dropped.push(*item_id);
-                    }
+            // Items (probabilistic)
+            for (prob, item_id) in &mon.loot.items {
+                if rng.random::<f32>() < *prob {
+                    items_dropped.push(*item_id);
                 }
             }
         }
@@ -7475,14 +7466,14 @@ pub fn process_combat_victory_with_rng(
     for item_id in &items_dropped {
         let mut placed = false;
         for &party_idx in &recipients {
-            if let Some(member) = global_state.0.party.members.get_mut(party_idx) {
-                if member.inventory.has_space() {
-                    if let Err(e) = member.inventory.add_item(*item_id, 0) {
-                        tracing::warn!("Failed to add loot item {:?}: {}", item_id, e);
-                    }
-                    placed = true;
-                    break;
+            if let Some(member) = global_state.0.party.members.get_mut(party_idx)
+                && member.inventory.has_space()
+            {
+                if let Err(e) = member.inventory.add_item(*item_id, 0) {
+                    tracing::warn!("Failed to add loot item {:?}: {}", item_id, e);
                 }
+                placed = true;
+                break;
             }
         }
 
@@ -7735,7 +7726,7 @@ fn emit_combat_feedback(
     effect: CombatFeedbackEffect,
     writer: &mut Option<MessageWriter<CombatFeedbackEvent>>,
 ) {
-    if let Some(ref mut w) = writer {
+    if let Some(w) = writer {
         w.write(CombatFeedbackEvent {
             source,
             target,
@@ -8241,8 +8232,8 @@ mod combat_log_format_tests {
     use super::*;
     use crate::domain::character::{Alignment, Character, Sex};
     use crate::domain::combat::monster::Monster;
-    use rand::rngs::StdRng;
     use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     fn make_combat_resource_for_log() -> CombatResource {
         let mut cr = CombatResource::new();
@@ -9104,11 +9095,12 @@ mod tests {
 
         let cr = app.world().resource::<CombatResource>();
         // After sync, a player should be present in participants
-        assert!(cr
-            .state
-            .participants
-            .iter()
-            .any(|p| matches!(p, Combatant::Player(_))));
+        assert!(
+            cr.state
+                .participants
+                .iter()
+                .any(|p| matches!(p, Combatant::Player(_)))
+        );
         // Mapping should reflect the party index
         assert_eq!(
             cr.player_orig_indices
@@ -9524,8 +9516,8 @@ mod tests {
     /// `GameState` mode to `GameMode::Combat` when invoked.
     #[test]
     fn test_start_encounter_sets_game_mode() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         // Prepare a minimal game state with one party member
@@ -9557,8 +9549,8 @@ mod tests {
     /// `combat_res.combat_event_type`.
     #[test]
     fn test_start_encounter_stores_type_in_resource() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::domain::combat::types::CombatEventType;
         use crate::sdk::database::ContentDatabase;
 
@@ -9611,8 +9603,8 @@ mod tests {
     /// `CombatState` with `handicap == Handicap::Even`.
     #[test]
     fn test_normal_combat_handicap_is_even() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9643,8 +9635,8 @@ mod tests {
     /// `CombatState` with `handicap == Handicap::MonsterAdvantage`.
     #[test]
     fn test_ambush_combat_handicap_is_monster_advantage() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9675,8 +9667,8 @@ mod tests {
     /// `ambush_round_active = true` on the resulting `CombatState`.
     #[test]
     fn test_ambush_round_active_set_on_start() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9706,8 +9698,8 @@ mod tests {
     /// `ambush_round_active = false`.
     #[test]
     fn test_normal_round_active_not_set() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9737,8 +9729,8 @@ mod tests {
     /// `ambush_round_active` must be `false` and `handicap` must be `Even`.
     #[test]
     fn test_ambush_round_active_cleared_at_round_2() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9779,8 +9771,8 @@ mod tests {
     /// After round 2 starts, `handicap` must equal `Even` (ambush handicap reset).
     #[test]
     fn test_ambush_handicap_resets_to_even_round_2() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9808,8 +9800,8 @@ mod tests {
     /// clear `can_bribe` / `can_surrender`.
     #[test]
     fn test_boss_combat_sets_boss_flags() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -9842,8 +9834,8 @@ mod tests {
     /// message is processed.
     #[test]
     fn test_combat_log_reports_ambush() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -9891,8 +9883,8 @@ mod tests {
     /// The combat log must contain "Monsters appear!" for a Normal encounter.
     #[test]
     fn test_combat_log_reports_normal_encounter() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -10105,8 +10097,8 @@ mod tests {
     /// be `PlayerTurn` at the start of the round.
     #[test]
     fn test_ambush_player_can_act_round_2() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         // Build an ambush encounter and manually advance into round 2 so that
@@ -10694,8 +10686,8 @@ mod tests {
 
         // Call helper with deterministic RNG
         {
-            use rand::rngs::StdRng;
             use rand::SeedableRng;
+            use rand::rngs::StdRng;
             let mut rng = StdRng::seed_from_u64(42);
             let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
 
@@ -10789,8 +10781,8 @@ mod tests {
         }
 
         {
-            use rand::rngs::StdRng;
             use rand::SeedableRng;
+            use rand::rngs::StdRng;
             let mut rng = StdRng::seed_from_u64(42);
             let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
             let world = app.world_mut();
@@ -10880,8 +10872,8 @@ mod tests {
         }
 
         {
-            use rand::rngs::StdRng;
             use rand::SeedableRng;
+            use rand::rngs::StdRng;
             let mut rng = StdRng::seed_from_u64(42);
             let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
             let world = app.world_mut();
@@ -10953,8 +10945,8 @@ mod tests {
 
         // Process victory
         {
-            use rand::rngs::StdRng;
             use rand::SeedableRng;
+            use rand::rngs::StdRng;
             let mut rng = StdRng::seed_from_u64(99);
             let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
             {
@@ -11092,8 +11084,8 @@ mod tests {
         }
 
         // Deterministic RNG
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
         let mut rng = StdRng::seed_from_u64(42);
         let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
 
@@ -11562,8 +11554,8 @@ mod tests {
         }
 
         // Deterministic RNG
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
         let mut rng = StdRng::seed_from_u64(42);
         let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
 
@@ -11647,8 +11639,8 @@ mod tests {
         }
 
         // Deterministic RNG
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
         let mut rng = StdRng::seed_from_u64(12345);
         let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
 
@@ -11741,8 +11733,8 @@ mod tests {
             cr.player_orig_indices = vec![Some(0), Some(1), None];
         }
 
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
         let mut rng = StdRng::seed_from_u64(7);
         let content = GameContent::new(crate::sdk::database::ContentDatabase::new());
 
@@ -13039,8 +13031,8 @@ mod tests {
     #[test]
     fn test_feedback_event_emitted_on_miss() {
         use crate::domain::combat::monster::{AiBehavior, LootTable, Monster};
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         // ── Part 1: verify the domain call produces 0 damage (miss) ──────────
         let mut cs_direct = crate::domain::combat::engine::CombatState::new(Handicap::Even);
@@ -14474,7 +14466,7 @@ mod tests {
         // Enemy turn — input should be blocked.
         app.world_mut().resource_mut::<CombatTurnStateResource>().0 = CombatTurnState::EnemyTurn;
         app.update(); // spawn UI; execute_monster_turn skips the already-acted monster
-                      // and advances turn_state to PlayerTurn on this frame
+        // and advances turn_state to PlayerTurn on this frame
 
         // After the first update execute_monster_turn has advanced to PlayerTurn
         // (monster could not act).  Force EnemyTurn again so we can test that
@@ -15394,8 +15386,8 @@ mod tests {
     #[test]
     fn test_player_attack_uses_equipped_melee_weapon_damage() {
         use crate::domain::items::{ItemDatabase, WeaponClassification};
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let longsword = make_p2_weapon_item(
             42,
@@ -15467,8 +15459,8 @@ mod tests {
     /// most 2 damage per hit — the 1d2 UNARMED_DAMAGE fallback.
     #[test]
     fn test_player_attack_unarmed_when_no_weapon() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut player = Character::new(
             "Peasant".to_string(),
@@ -15531,8 +15523,8 @@ mod tests {
     #[test]
     fn test_player_attack_bonus_weapon_floor_at_one() {
         use crate::domain::items::{ItemDatabase, WeaponClassification};
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         // 1d4 with bonus -3: worst roll is 1 + (-3) = -2, but the floor in
         // DiceRoll::roll clamps it to 1.
@@ -15614,8 +15606,8 @@ mod tests {
     #[test]
     fn test_player_melee_attack_with_ranged_weapon_advances_turn() {
         use crate::domain::items::{ItemDatabase, WeaponClassification};
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let bow = make_p2_weapon_item(
             77,
@@ -15694,8 +15686,8 @@ mod tests {
     #[test]
     fn test_melee_attack_with_bow_advances_turn() {
         use crate::domain::items::{ItemDatabase, WeaponClassification};
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let bow = make_p2_weapon_item(
             77,
@@ -15746,8 +15738,8 @@ mod tests {
     /// RNG seeded to guarantee a hit, then verify the monster's HP dropped.
     #[test]
     fn test_ranged_attack_feedback_shows_damage_on_hit() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         // Seed 42: with accuracy=255 and AC=1 the player always hits.
         let (mut cr, content, mut gs, mut ts) = make_ranged_combat_fixture();
@@ -15814,8 +15806,8 @@ mod tests {
     /// when the ranged attack misses (HP unchanged after Ok(())).
     #[test]
     fn test_ranged_attack_feedback_shows_miss_on_miss() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         // Build a fixture where the player can never hit: accuracy=1, AC=255.
         use crate::domain::combat::monster::LootTable;
@@ -16044,8 +16036,8 @@ mod tests {
     /// RangedAttack type must be present in the world.
     #[test]
     fn test_ranged_combat_shows_ranged_button() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -16093,8 +16085,8 @@ mod tests {
     /// player does not have a ranged weapon equipped.
     #[test]
     fn test_ranged_button_disabled_without_ranged_weapon() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -16153,8 +16145,8 @@ mod tests {
     /// button when the current player combatant has a bow and ammo.
     #[test]
     fn test_ranged_button_enabled_with_ranged_weapon() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::domain::items::ItemDatabase;
         use crate::sdk::database::ContentDatabase;
 
@@ -16231,8 +16223,8 @@ mod tests {
     /// removed from the attacker's inventory.
     #[test]
     fn test_perform_ranged_attack_consumes_ammo() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let (mut cr, content, mut gs, mut ts) = make_ranged_combat_fixture();
 
@@ -16272,8 +16264,8 @@ mod tests {
     #[test]
     fn test_perform_ranged_attack_no_ammo_returns_error() {
         use crate::domain::items::ItemDatabase;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         // Build fixture with bow but NO ammo.
         let bow = make_bow_item(88);
@@ -16329,8 +16321,8 @@ mod tests {
     /// MonsterAdvantage).
     #[test]
     fn test_magic_combat_normal_handicap() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -16365,8 +16357,8 @@ mod tests {
         use crate::domain::combat::monster::Monster;
         use crate::domain::combat::types::Attack;
         use crate::domain::types::DiceRoll;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let melee_attack = Attack::physical(DiceRoll::new(1, 4, 0));
         let ranged_attack = Attack::ranged(DiceRoll::new(1, 6, 0));
@@ -16415,8 +16407,8 @@ mod tests {
     /// 3.9 — After handle_combat_started with Ranged type, the log contains "range".
     #[test]
     fn test_combat_log_ranged_opening() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -16462,8 +16454,8 @@ mod tests {
     /// 3.10 — After handle_combat_started with Magic type, the log contains "magical".
     #[test]
     fn test_combat_log_magic_opening() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut app = App::new();
@@ -16511,8 +16503,8 @@ mod tests {
     /// 4.1 — `start_encounter` with Boss type must set `monsters_advance = true`.
     #[test]
     fn test_boss_combat_monsters_advance() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -16541,8 +16533,8 @@ mod tests {
     /// 4.2 — `start_encounter` with Boss type must set `monsters_regenerate = true`.
     #[test]
     fn test_boss_combat_monsters_regenerate() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -16571,8 +16563,8 @@ mod tests {
     /// 4.3 — `start_encounter` with Boss type must set `can_bribe = false`.
     #[test]
     fn test_boss_combat_cannot_bribe() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -16598,8 +16590,8 @@ mod tests {
     /// 4.4 — `start_encounter` with Boss type must set `can_surrender = false`.
     #[test]
     fn test_boss_combat_cannot_surrender() {
-        use crate::application::resources::GameContent;
         use crate::application::GameState;
+        use crate::application::resources::GameContent;
         use crate::sdk::database::ContentDatabase;
 
         let mut gs = GameState::new();
@@ -16632,8 +16624,8 @@ mod tests {
         use crate::domain::combat::monster::{LootTable, Monster};
         use crate::domain::combat::types::BOSS_REGEN_PER_ROUND;
         use crate::sdk::database::ContentDatabase;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut gs = crate::application::GameState::new();
         let hero = Character::new(
@@ -16775,10 +16767,11 @@ mod tests {
             let bonus_regen = BOSS_REGEN_PER_ROUND.saturating_sub(1);
             if bonus_regen > 0 {
                 for participant in &mut cr.state.participants {
-                    if let Combatant::Monster(mon) = participant {
-                        if mon.can_regenerate && mon.is_alive() {
-                            mon.regenerate(bonus_regen);
-                        }
+                    if let Combatant::Monster(mon) = participant
+                        && mon.can_regenerate
+                        && mon.is_alive()
+                    {
+                        mon.regenerate(bonus_regen);
                     }
                 }
             }
@@ -17011,8 +17004,8 @@ mod tests {
         use crate::application::resources::GameContent;
         use crate::domain::combat::monster::{LootTable, Monster};
         use crate::sdk::database::ContentDatabase;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let hero = Character::new(
             "Hero".to_string(),
@@ -18569,7 +18562,9 @@ mod tests {
         // The party target panel should now be open.
         let pts = app.world().resource::<PartyTargetPanelState>();
         let Some(PartyTargetAction::Spell { caster, spell_id }) = pts.pending_action else {
-            panic!("PartyTargetPanelState must hold a pending Spell action after selecting a SingleCharacter spell");
+            panic!(
+                "PartyTargetPanelState must hold a pending Spell action after selecting a SingleCharacter spell"
+            );
         };
         assert_eq!(caster, CombatantId::Player(0));
         assert_eq!(spell_id, SPELL_ID);
@@ -19054,7 +19049,9 @@ mod tests {
         {
             let gtp = app.world().resource::<GroupTargetPending>();
             let Some((caster, spell_id, side)) = gtp.data else {
-                panic!("GroupTargetPending must hold pending data after selecting an AllCharacters spell");
+                panic!(
+                    "GroupTargetPending must hold pending data after selecting an AllCharacters spell"
+                );
             };
             assert_eq!(caster, CombatantId::Player(0));
             assert_eq!(spell_id, SPELL_ID);

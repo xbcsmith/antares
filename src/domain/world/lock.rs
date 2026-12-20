@@ -328,10 +328,10 @@ pub fn try_lockpick<R: Rng>(
     rng: &mut R,
 ) -> UnlockOutcome {
     // Trap check — fires before the pick attempt.
-    if lock_state.has_trap_risk() {
-        if let Some(trap) = roll_trap(lock_state.trap_chance, rng) {
-            return trap;
-        }
+    if lock_state.has_trap_risk()
+        && let Some(trap) = roll_trap(lock_state.trap_chance, rng)
+    {
+        return trap;
     }
 
     // Ability check — character must have the "pick_lock" ability.
@@ -412,10 +412,10 @@ pub fn try_bash<R: Rng>(
     rng: &mut R,
 ) -> UnlockOutcome {
     // Trap check — fires before the bash attempt; no increment if trap fires.
-    if lock_state.has_trap_risk() {
-        if let Some(trap) = roll_trap(lock_state.trap_chance, rng) {
-            return trap;
-        }
+    if lock_state.has_trap_risk()
+        && let Some(trap) = roll_trap(lock_state.trap_chance, rng)
+    {
+        return trap;
     }
 
     // Success formula.

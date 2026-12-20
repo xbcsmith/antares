@@ -211,7 +211,9 @@ pub enum IdError {
         range: String,
     },
 
-    #[error("ID {id} conflicts with category {expected_category}, but is in range for {actual_category}")]
+    #[error(
+        "ID {id} conflicts with category {expected_category}, but is in range for {actual_category}"
+    )]
     CategoryMismatch {
         id: CreatureId,
         expected_category: String,
@@ -508,10 +510,10 @@ impl CreatureIdManager {
 
         for reference in registry {
             // Skip if filtering by category and this doesn't match
-            if let Some(cat) = category {
-                if CreatureCategory::from_id(reference.id) != cat {
-                    continue;
-                }
+            if let Some(cat) = category
+                && CreatureCategory::from_id(reference.id) != cat
+            {
+                continue;
             }
 
             // Check if this ID has been seen before (is a duplicate)

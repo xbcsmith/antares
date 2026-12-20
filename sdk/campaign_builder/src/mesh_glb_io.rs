@@ -47,7 +47,7 @@
 //! campaign-relative path after copying the embedded image bytes into
 //! `assets/textures/imported/`.
 
-use crate::mesh_bounds::{inspect_glb_file, snap_y_offset, MeshBoundsError};
+use crate::mesh_bounds::{MeshBoundsError, inspect_glb_file, snap_y_offset};
 use antares::domain::visual::{AlphaMode, MaterialDefinition, MeshDefinition};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -369,29 +369,29 @@ pub(crate) fn import_glb_scene_from_bytes(
 
     // ── Step 2: pre-validate — reject external URI buffers ────────────────
     for buffer in gltf.document.buffers() {
-        if let gltf::buffer::Source::Uri(uri) = buffer.source() {
-            if !uri.starts_with("data:") {
-                return Err(GlbImportError::MissingBuffer {
-                    detail: format!(
-                        "external URI buffers are not supported; the GLB must be \
+        if let gltf::buffer::Source::Uri(uri) = buffer.source()
+            && !uri.starts_with("data:")
+        {
+            return Err(GlbImportError::MissingBuffer {
+                detail: format!(
+                    "external URI buffers are not supported; the GLB must be \
                          self-contained (found URI: {uri})"
-                    ),
-                });
-            }
+                ),
+            });
         }
     }
 
     // ── Step 2b: pre-validate — reject external URI images ────────────────
     for image in gltf.document.images() {
-        if let gltf::image::Source::Uri { uri, .. } = image.source() {
-            if !uri.starts_with("data:") {
-                return Err(GlbImportError::MissingBuffer {
-                    detail: format!(
-                        "Embedded textures required; external URI textures are not \
+        if let gltf::image::Source::Uri { uri, .. } = image.source()
+            && !uri.starts_with("data:")
+        {
+            return Err(GlbImportError::MissingBuffer {
+                detail: format!(
+                    "Embedded textures required; external URI textures are not \
                          supported (found URI: {uri})"
-                    ),
-                });
-            }
+                ),
+            });
         }
     }
 
@@ -461,39 +461,35 @@ pub(crate) fn import_glb_scene_from_bytes(
 
                 // Normal map
                 let mat_ref = primitive.material();
-                if let Some(normal_tex) = mat_ref.normal_texture() {
-                    if let Some(payload) =
+                if let Some(normal_tex) = mat_ref.normal_texture()
+                    && let Some(payload) =
                         extract_image_payload(normal_tex.texture().source(), blob)?
-                    {
-                        texture_payloads.push((TextureKind::NormalMap, payload));
-                    }
+                {
+                    texture_payloads.push((TextureKind::NormalMap, payload));
                 }
 
                 // Occlusion
-                if let Some(occlusion_tex) = mat_ref.occlusion_texture() {
-                    if let Some(payload) =
+                if let Some(occlusion_tex) = mat_ref.occlusion_texture()
+                    && let Some(payload) =
                         extract_image_payload(occlusion_tex.texture().source(), blob)?
-                    {
-                        texture_payloads.push((TextureKind::OcclusionMap, payload));
-                    }
+                {
+                    texture_payloads.push((TextureKind::OcclusionMap, payload));
                 }
 
                 // Metallic-roughness
                 let pbr_ref = mat_ref.pbr_metallic_roughness();
-                if let Some(mr_info) = pbr_ref.metallic_roughness_texture() {
-                    if let Some(payload) = extract_image_payload(mr_info.texture().source(), blob)?
-                    {
-                        texture_payloads.push((TextureKind::MetallicRoughness, payload));
-                    }
+                if let Some(mr_info) = pbr_ref.metallic_roughness_texture()
+                    && let Some(payload) = extract_image_payload(mr_info.texture().source(), blob)?
+                {
+                    texture_payloads.push((TextureKind::MetallicRoughness, payload));
                 }
 
                 // Emissive
-                if let Some(emissive_info) = mat_ref.emissive_texture() {
-                    if let Some(payload) =
+                if let Some(emissive_info) = mat_ref.emissive_texture()
+                    && let Some(payload) =
                         extract_image_payload(emissive_info.texture().source(), blob)?
-                    {
-                        texture_payloads.push((TextureKind::Emissive, payload));
-                    }
+                {
+                    texture_payloads.push((TextureKind::Emissive, payload));
                 }
 
                 imported_meshes.push(ImportedGlbMesh {

@@ -9,14 +9,14 @@
 //! resolution while the camera is being dragged.
 
 use crate::mesh_bounds::{
-    placement_profile, uses_glb, MeshBounds, PlacementContext, PlacementProfile,
+    MeshBounds, PlacementContext, PlacementProfile, placement_profile, uses_glb,
 };
-use crate::mesh_preview::overlay::{draw_overlays, OverlayLabel, ARROW_REACH, HALF_TILE};
+use crate::mesh_preview::overlay::{ARROW_REACH, HALF_TILE, OverlayLabel, draw_overlays};
 use crate::mesh_preview::raster::{
-    add, cross, scale, sub, Camera, Frame, Lighting, Projection, Vec3,
+    Camera, Frame, Lighting, Projection, Vec3, add, cross, scale, sub,
 };
 use crate::mesh_preview::scene::{
-    applied_tint, place, referenced_files, FileStamp, Geometry, TextureCache,
+    FileStamp, Geometry, TextureCache, applied_tint, place, referenced_files,
 };
 use crate::mesh_store::MeshKind;
 use antares::domain::visual::{CreatureDefinition, MeshDefinition, MeshTransform};
@@ -723,37 +723,49 @@ mod tests {
         let mut definition = glb("two_scenes.glb");
         let mut preview = MeshPreview::default();
 
-        assert!(preview
-            .update(&request(&dir, &definition), 64)
-            .unwrap()
-            .is_some());
-        assert!(preview
-            .update(&request(&dir, &definition), 64)
-            .unwrap()
-            .is_none());
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 64)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 64)
+                .unwrap()
+                .is_none()
+        );
 
         definition.scale = 0.5;
-        assert!(preview
-            .update(&request(&dir, &definition), 64)
-            .unwrap()
-            .is_some());
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 64)
+                .unwrap()
+                .is_some()
+        );
         preview.view.orbit(0.1, 0.0);
-        assert!(preview
-            .update(&request(&dir, &definition), 64)
-            .unwrap()
-            .is_some());
-        assert!(preview
-            .update(&request(&dir, &definition), 32)
-            .unwrap()
-            .is_some());
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 64)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 32)
+                .unwrap()
+                .is_some()
+        );
         // None of those changes needed the file again.
         assert_eq!(preview.generation, 1);
 
         definition.glb_scene_index = 1;
-        assert!(preview
-            .update(&request(&dir, &definition), 32)
-            .unwrap()
-            .is_some());
+        assert!(
+            preview
+                .update(&request(&dir, &definition), 32)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(preview.generation, 2);
     }
 
@@ -768,10 +780,12 @@ mod tests {
 
         std::fs::write(dir.path().join("assets/skin.png"), b"broken").unwrap();
 
-        assert!(preview
-            .update(&request(dir.path(), &definition), 32)
-            .unwrap()
-            .is_some());
+        assert!(
+            preview
+                .update(&request(dir.path(), &definition), 32)
+                .unwrap()
+                .is_some()
+        );
         assert_eq!(preview.generation, 2);
     }
 

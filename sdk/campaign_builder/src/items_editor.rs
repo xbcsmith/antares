@@ -6,10 +6,9 @@ use crate::mesh_bounds::PlacementContext;
 use crate::mesh_edit_screen::MeshCaller;
 use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
-    autocomplete_spell_selector, autocomplete_tag_list_selector, dispatch_list_action,
-    extract_item_tag_candidates, handle_reload, show_standard_list_item, DispatchActionState,
-    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
-    TwoColumnLayout,
+    DispatchActionState, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
+    ToolbarAction, TwoColumnLayout, autocomplete_spell_selector, autocomplete_tag_list_selector,
+    dispatch_list_action, extract_item_tag_candidates, handle_reload, show_standard_list_item,
 };
 use antares::domain::classes::ClassDefinition;
 use antares::domain::items::types::{
@@ -18,8 +17,8 @@ use antares::domain::items::types::{
     MagicItemClassification, QuestData, ResistanceType, WeaponClassification, WeaponData,
 };
 use antares::domain::types::DiceRoll;
-use antares::domain::visual::item_mesh::ItemMeshDescriptor;
 use antares::domain::visual::CreatureReference;
+use antares::domain::visual::item_mesh::ItemMeshDescriptor;
 use eframe::egui;
 use std::path::PathBuf;
 
@@ -228,25 +227,25 @@ impl ItemsEditorState {
                 if !search_lower.is_empty() && !item.name.to_lowercase().contains(&search_lower) {
                     return false;
                 }
-                if let Some(type_filter) = self.filter_type {
-                    if !type_filter.matches(item) {
-                        return false;
-                    }
+                if let Some(type_filter) = self.filter_type
+                    && !type_filter.matches(item)
+                {
+                    return false;
                 }
-                if let Some(magical) = self.filter_magical {
-                    if item.is_magical() != magical {
-                        return false;
-                    }
+                if let Some(magical) = self.filter_magical
+                    && item.is_magical() != magical
+                {
+                    return false;
                 }
-                if let Some(cursed) = self.filter_cursed {
-                    if item.is_cursed != cursed {
-                        return false;
-                    }
+                if let Some(cursed) = self.filter_cursed
+                    && item.is_cursed != cursed
+                {
+                    return false;
                 }
-                if let Some(quest) = self.filter_quest {
-                    if item.is_quest_item() != quest {
-                        return false;
-                    }
+                if let Some(quest) = self.filter_quest
+                    && item.is_quest_item() != quest
+                {
+                    return false;
                 }
                 true
             })
@@ -573,11 +572,11 @@ impl ItemsEditorState {
         // Handle action button clicks after closures
         if let Some(action) = action_requested {
             if action == ItemAction::Edit {
-                if let Some(idx) = self.selected_item {
-                    if idx < items.len() {
-                        self.mode = ItemsEditorMode::Edit;
-                        self.edit_buffer = items[idx].clone();
-                    }
+                if let Some(idx) = self.selected_item
+                    && idx < items.len()
+                {
+                    self.mode = ItemsEditorMode::Edit;
+                    self.edit_buffer = items[idx].clone();
                 }
             } else {
                 let mut dispatch_state = DispatchActionState {
@@ -1192,11 +1191,10 @@ impl ItemsEditorState {
                     if ui.button("💾 Save").clicked() {
                         if is_add {
                             items.push(self.edit_buffer.clone());
-                        } else if let Some(idx) = self.selected_item {
-                            if idx < items.len() {
+                        } else if let Some(idx) = self.selected_item
+                            && idx < items.len() {
                                 items[idx] = self.edit_buffer.clone();
                             }
-                        }
                         self.save_items(
                             items,
                             ctx.campaign_dir,
@@ -1682,11 +1680,11 @@ impl ItemsEditorState {
             let items_path = dir.join(items_file);
 
             // Create parent directories if necessary
-            if let Some(parent) = items_path.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    *status_message = format!("Failed to create directory: {}", e);
-                    return;
-                }
+            if let Some(parent) = items_path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create directory: {}", e);
+                return;
             }
 
             match ron::ser::to_string_pretty(items, Default::default()) {

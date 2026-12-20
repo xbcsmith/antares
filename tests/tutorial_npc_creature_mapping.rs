@@ -120,12 +120,11 @@ fn test_no_broken_npc_creature_references() {
     let mut broken_references = Vec::new();
 
     for npc_id in &all_npc_ids {
-        if let Some(npc) = content.npcs.get_npc(npc_id) {
-            if let Some(creature_id) = npc.creature_id {
-                if !all_creature_ids.contains(&creature_id) {
-                    broken_references.push((npc.id.clone(), creature_id));
-                }
-            }
+        if let Some(npc) = content.npcs.get_npc(npc_id)
+            && let Some(creature_id) = npc.creature_id
+            && !all_creature_ids.contains(&creature_id)
+        {
+            broken_references.push((npc.id.clone(), creature_id));
         }
     }
 
@@ -287,13 +286,13 @@ fn test_npc_creature_reuse() {
         std::collections::HashMap::new();
 
     for npc_id in &all_npc_ids {
-        if let Some(npc) = content.npcs.get_npc(npc_id) {
-            if let Some(creature_id) = npc.creature_id {
-                creature_usage
-                    .entry(creature_id)
-                    .or_default()
-                    .push(npc.id.clone());
-            }
+        if let Some(npc) = content.npcs.get_npc(npc_id)
+            && let Some(creature_id) = npc.creature_id
+        {
+            creature_usage
+                .entry(creature_id)
+                .or_default()
+                .push(npc.id.clone());
         }
     }
 

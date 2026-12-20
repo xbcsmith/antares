@@ -6,6 +6,25 @@ history for the full record.
 
 ---
 
+## Migration: Rust 2024 Edition
+
+Moved the `antares` and `campaign_builder` workspace crates from edition 2021
+to 2024 (toolchain rustc 1.100.1).
+
+- Ran `cargo fix --edition` on the workspace, then bumped `edition = "2024"` in
+  `Cargo.toml` and `sdk/campaign_builder/Cargo.toml`.
+- `std::env::set_var` / `remove_var` are now `unsafe`; wrapped each call in
+  `src/bin/antares.rs` and `src/game/resources/sprite_assets.rs` with a
+  `// SAFETY:` justification (startup before threads spawn; tests serialized by
+  `ENV_MUTEX` or run one process per test under nextest).
+- `cargo fmt` applied the 2024 style edition (import ordering) across the tree.
+- Let-chains are available in 2024, so `clippy::collapsible_if` now fires on
+  nested `if let`; collapsed these via `cargo clippy --fix`.
+- Rewrote an index loop in `sdk/campaign_builder/src/objects_editor.rs` as
+  `iter_mut().enumerate()` to satisfy `needless_range_loop`.
+
+---
+
 ## Fix: Inventory, Merchant, Container, and Multi-Column egui Panel Layouts
 
 Fixed broken panel layouts introduced during the egui modernization where

@@ -223,14 +223,13 @@ pub fn suggest_monster_ids(db: &ContentDatabase, partial: &str) -> Vec<(MonsterI
     let mut suggestions = Vec::new();
 
     for monster_id in db.monsters.all_monsters() {
-        if let Some(monster) = db.monsters.get_monster(monster_id) {
-            if monster_id.to_string().contains(&partial_lower)
-                || monster.name.to_lowercase().contains(&partial_lower)
-            {
-                suggestions.push((monster_id, monster.name.clone()));
-                if suggestions.len() >= 10 {
-                    break;
-                }
+        if let Some(monster) = db.monsters.get_monster(monster_id)
+            && (monster_id.to_string().contains(&partial_lower)
+                || monster.name.to_lowercase().contains(&partial_lower))
+        {
+            suggestions.push((monster_id, monster.name.clone()));
+            if suggestions.len() >= 10 {
+                break;
             }
         }
     }
@@ -296,14 +295,13 @@ pub fn suggest_spell_ids(db: &ContentDatabase, partial: &str) -> Vec<(SpellId, S
     let mut suggestions = Vec::new();
 
     for spell_id in db.spells.all_spells() {
-        if let Some(spell) = db.spells.get_spell(spell_id) {
-            if spell_id.to_string().contains(&partial_lower)
-                || spell.name.to_lowercase().contains(&partial_lower)
-            {
-                suggestions.push((spell_id, spell.name.clone()));
-                if suggestions.len() >= 10 {
-                    break;
-                }
+        if let Some(spell) = db.spells.get_spell(spell_id)
+            && (spell_id.to_string().contains(&partial_lower)
+                || spell.name.to_lowercase().contains(&partial_lower))
+        {
+            suggestions.push((spell_id, spell.name.clone()));
+            if suggestions.len() >= 10 {
+                break;
             }
         }
     }
@@ -982,16 +980,12 @@ pub fn set_event_mesh_id(
     mesh_id: Option<String>,
     registry: &crate::domain::world::object_mesh::ObjectMeshDatabase,
 ) -> Result<(), MapEditorError> {
-    if let Some(ref id) = mesh_id {
-        if !registry.has_mesh(id) {
-            return Err(MapEditorError::UnknownMesh(id.clone()));
-        }
-    }
-    if let Some(MapEvent::Treasure {
-        mesh_id: ref mut mid,
-        ..
-    }) = map.events.get_mut(&pos)
+    if let Some(ref id) = mesh_id
+        && !registry.has_mesh(id)
     {
+        return Err(MapEditorError::UnknownMesh(id.clone()));
+    }
+    if let Some(MapEvent::Treasure { mesh_id: mid, .. }) = map.events.get_mut(&pos) {
         *mid = mesh_id;
     }
     Ok(())
@@ -1037,14 +1031,13 @@ pub fn set_event_dialogue_id(
     id: Option<DialogueId>,
     db: &crate::sdk::database::DialogueDatabase,
 ) -> Result<(), MapEditorError> {
-    if let Some(did) = id {
-        if !db.has_dialogue(&did) {
-            return Err(MapEditorError::UnknownDialogue(did));
-        }
+    if let Some(did) = id
+        && !db.has_dialogue(&did)
+    {
+        return Err(MapEditorError::UnknownDialogue(did));
     }
     if let Some(MapEvent::Treasure {
-        dialogue_id: ref mut did,
-        ..
+        dialogue_id: did, ..
     }) = map.events.get_mut(&pos)
     {
         *did = id;
@@ -1347,15 +1340,15 @@ mod sprite_tests {
     #[test]
     fn test_get_sprites_for_sheet_sorts_by_index() {
         // Only test if registry can be loaded and has content
-        if let Ok(sprites) = get_sprites_for_sheet("walls") {
-            if !sprites.is_empty() {
-                // Verify results are sorted by index
-                for i in 1..sprites.len() {
-                    assert!(
-                        sprites[i - 1].0 <= sprites[i].0,
-                        "Sprites should be sorted by index"
-                    );
-                }
+        if let Ok(sprites) = get_sprites_for_sheet("walls")
+            && !sprites.is_empty()
+        {
+            // Verify results are sorted by index
+            for i in 1..sprites.len() {
+                assert!(
+                    sprites[i - 1].0 <= sprites[i].0,
+                    "Sprites should be sorted by index"
+                );
             }
         }
     }

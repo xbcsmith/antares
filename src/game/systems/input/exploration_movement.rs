@@ -14,8 +14,8 @@ use crate::application::{GameMode, GameState, MoveHandleError};
 use crate::domain::types::Position;
 use crate::domain::world::terrain::TERRAIN_WATER;
 use crate::domain::world::{self, MovementError, VISIBILITY_RADIUS};
-use crate::game::components::furniture::DoorState;
 use crate::game::components::FurnitureEntity;
+use crate::game::components::furniture::DoorState;
 use crate::game::systems::combat::VictorySummaryRoot;
 use crate::game::systems::input::FrameInputIntent;
 use crate::game::systems::map::TileCoord;
@@ -219,19 +219,19 @@ where
     F: FnOnce(&mut GameState) -> bool,
 {
     // Unblock the water tile.
-    if let Some(map) = game_state.world.get_current_map_mut() {
-        if let Some(tile) = map.get_tile_mut(target) {
-            tile.blocked = false;
-        }
+    if let Some(map) = game_state.world.get_current_map_mut()
+        && let Some(tile) = map.get_tile_mut(target)
+    {
+        tile.blocked = false;
     }
 
     let result = f(game_state);
 
     // Restore the water tile's blocked flag unconditionally.
-    if let Some(map) = game_state.world.get_current_map_mut() {
-        if let Some(tile) = map.get_tile_mut(target) {
-            tile.blocked = true;
-        }
+    if let Some(map) = game_state.world.get_current_map_mut()
+        && let Some(tile) = map.get_tile_mut(target)
+    {
+        tile.blocked = true;
     }
 
     result
@@ -484,7 +484,7 @@ mod tests {
     fn make_world_with_water_tile() -> (crate::domain::world::World, crate::domain::types::Position)
     {
         use crate::domain::types::{Direction, Position};
-        use crate::domain::world::{terrain::TERRAIN_WATER, Map};
+        use crate::domain::world::{Map, terrain::TERRAIN_WATER};
 
         let mut map = Map::new(1, "Test".to_string(), "desc".to_string(), 5, 5);
         // Place a water tile at (2, 1) — directly north of (2, 2)
@@ -544,11 +544,12 @@ mod tests {
         gs.world = world;
 
         // Tile should be blocked before the call
-        assert!(gs
-            .world
-            .get_current_map()
-            .and_then(|m| m.get_tile(water_pos))
-            .is_some_and(|t| t.blocked));
+        assert!(
+            gs.world
+                .get_current_map()
+                .and_then(|m| m.get_tile(water_pos))
+                .is_some_and(|t| t.blocked)
+        );
 
         // The closure receives an unblocked tile; we check inside and return false
         let mut was_unblocked_during = false;
@@ -585,11 +586,12 @@ mod tests {
         let result = with_water_override(&mut gs, water_pos, |_| false);
         assert!(!result);
         // Tile must still be restored
-        assert!(gs
-            .world
-            .get_current_map()
-            .and_then(|m| m.get_tile(water_pos))
-            .is_some_and(|t| t.blocked));
+        assert!(
+            gs.world
+                .get_current_map()
+                .and_then(|m| m.get_tile(water_pos))
+                .is_some_and(|t| t.blocked)
+        );
     }
 
     #[test]
@@ -609,11 +611,11 @@ mod tests {
     #[test]
     fn test_walk_on_water_override_applies_to_any_water_mesh_style_terrain() {
         use crate::domain::types::Position;
-        use crate::domain::world::terrain::{
-            builtin_terrain_db, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
-            DEFAULT_TERRAIN_UV_SCALE, TERRAIN_WATER,
-        };
         use crate::domain::world::Map;
+        use crate::domain::world::terrain::{
+            DEFAULT_TERRAIN_UV_SCALE, TERRAIN_WATER, TerrainDefinition, TerrainMeshStyle,
+            TerrainVegetation, builtin_terrain_db,
+        };
 
         // Custom terrain with mesh_style: Water but NOT TERRAIN_WATER ID
         let custom_water_id = 13_100u32;

@@ -28,10 +28,10 @@
 
 use crate::application::resources::GameContent;
 use crate::domain::types::{ItemId, MapId, Position};
-use crate::domain::visual::item_mesh::ItemMeshDescriptor;
 use crate::domain::visual::CreatureDefinition;
-use crate::domain::world::terrain::TERRAIN_GROUND;
+use crate::domain::visual::item_mesh::ItemMeshDescriptor;
 use crate::domain::world::MapEvent;
+use crate::domain::world::terrain::TERRAIN_GROUND;
 use crate::game::components::billboard::Billboard;
 use crate::game::components::dropped_item::DroppedItem;
 use crate::game::resources::{DroppedItemRegistry, GlbHandleCache, GlobalState};
@@ -922,11 +922,12 @@ mod tests {
             ItemMeshDatabase::load_from_registry(&dir.path().join("registry.ron"), dir.path())
                 .expect("load item meshes");
         // Eagerly resolve the lazy entry before `dir` is dropped at the end of this helper.
-        assert!(db
-            .item_meshes
-            .as_creature_database()
-            .get_creature(9001)
-            .is_some());
+        assert!(
+            db.item_meshes
+                .as_creature_database()
+                .get_creature(9001)
+                .is_some()
+        );
         db.items
             .add_item(Item {
                 id: item_id,

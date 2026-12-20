@@ -234,21 +234,21 @@ impl AdvancedValidator {
         }
 
         // Check for extremely expensive items
-        if let Some(max_item) = self.items.iter().max_by_key(|i| i.base_cost) {
-            if max_item.base_cost > total_gold_available {
-                results.push(
-                    ValidationResult::new(
-                        ValidationCategory::Economy,
-                        ValidationSeverity::Warning,
-                        format!("Item '{}' may be unobtainable", max_item.name),
-                    )
-                    .with_details(format!(
-                        "Cost: {}, Available gold: {}",
-                        max_item.base_cost, total_gold_available
-                    ))
-                    .with_suggestion("Reduce item cost or increase gold rewards"),
-                );
-            }
+        if let Some(max_item) = self.items.iter().max_by_key(|i| i.base_cost)
+            && max_item.base_cost > total_gold_available
+        {
+            results.push(
+                ValidationResult::new(
+                    ValidationCategory::Economy,
+                    ValidationSeverity::Warning,
+                    format!("Item '{}' may be unobtainable", max_item.name),
+                )
+                .with_details(format!(
+                    "Cost: {}, Available gold: {}",
+                    max_item.base_cost, total_gold_available
+                ))
+                .with_suggestion("Reduce item cost or increase gold rewards"),
+            );
         }
 
         results
@@ -732,9 +732,11 @@ mod tests {
     fn test_balance_validation_with_no_monsters() {
         let validator = AdvancedValidator::new(vec![], vec![], vec![], vec![]);
         let results = validator.validate_balance();
-        assert!(results
-            .iter()
-            .any(|r| r.message.contains("No monsters defined")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.message.contains("No monsters defined"))
+        );
     }
 
     #[test]

@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
-use crate::application::save_game::SavedLogEntry;
 use crate::application::GameMode;
+use crate::application::save_game::SavedLogEntry;
 use crate::game::resources::GlobalState;
-use crate::game::systems::ui_helpers::{text_style, LABEL_FONT_SIZE};
+use crate::game::systems::ui_helpers::{LABEL_FONT_SIZE, text_style};
 use crate::sdk::game_config::GameLogConfig;
 use bevy::input::ButtonInput;
 use bevy::prelude::*;
@@ -12,7 +12,7 @@ use bevy::ui::widget::Text;
 use bevy::ui::{
     AlignItems, FlexDirection, Interaction, Overflow, PositionType, ScrollPosition, Val,
 };
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 

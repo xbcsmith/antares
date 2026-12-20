@@ -344,7 +344,7 @@ fn read_registry(kind: RegistryKind, campaign_root: &Path) -> Vec<RegistryRow> {
                 glb_dst: String::new(),
                 already_glb: false,
                 error: Some(format!("cannot read registry '{registry_rel}': {e}")),
-            }]
+            }];
         }
     };
 
@@ -358,7 +358,7 @@ fn read_registry(kind: RegistryKind, campaign_root: &Path) -> Vec<RegistryRow> {
                 glb_dst: String::new(),
                 already_glb: false,
                 error: Some(format!("cannot parse registry '{registry_rel}': {e}")),
-            }]
+            }];
         }
     };
 
@@ -698,18 +698,18 @@ fn scan_glb_dir(dir: &Path, index: &mut HashMap<String, PathBuf>) -> Result<(), 
         let path = entry.path();
         if path.is_dir() {
             scan_glb_dir(&path, index)?;
-        } else if path.extension().and_then(|e| e.to_str()) == Some("glb") {
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                let key = stem.to_lowercase();
-                if let Some(existing) = index.get(&key) {
-                    eprintln!(
-                        "  ⚠  Duplicate GLB stem '{key}': '{}' will shadow '{}'",
-                        path.display(),
-                        existing.display()
-                    );
-                }
-                index.insert(key, path);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("glb")
+            && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+        {
+            let key = stem.to_lowercase();
+            if let Some(existing) = index.get(&key) {
+                eprintln!(
+                    "  ⚠  Duplicate GLB stem '{key}': '{}' will shadow '{}'",
+                    path.display(),
+                    existing.display()
+                );
             }
+            index.insert(key, path);
         }
     }
     Ok(())
@@ -832,14 +832,14 @@ fn migrate_registry(
 
         if !dry_run {
             // Create parent directories.
-            if let Some(parent) = glb_dst_abs.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    results.push(EntryResult::Error {
-                        name: row.display_name,
-                        error: format!("cannot create dir '{}': {e}", parent.display()),
-                    });
-                    continue;
-                }
+            if let Some(parent) = glb_dst_abs.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                results.push(EntryResult::Error {
+                    name: row.display_name,
+                    error: format!("cannot create dir '{}': {e}", parent.display()),
+                });
+                continue;
             }
 
             // Copy GLB.

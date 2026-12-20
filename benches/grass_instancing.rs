@@ -9,8 +9,8 @@
 use std::time::Instant;
 
 use antares::game::systems::advanced_grass::{
-    build_grass_instance_batches_system, GrassBladeInstance, GrassCluster, GrassInstanceConfig,
-    GrassMaterial,
+    GrassBladeInstance, GrassCluster, GrassInstanceConfig, GrassMaterial,
+    build_grass_instance_batches_system,
 };
 use antares::game::systems::map::MapEntity;
 use bevy::prelude::*;

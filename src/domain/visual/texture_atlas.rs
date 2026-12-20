@@ -100,10 +100,10 @@ impl PackingNode {
     fn insert(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
         if self.used {
             // Try inserting in right or down child
-            if let Some(ref mut right) = self.right {
-                if let Some(pos) = right.insert(w, h) {
-                    return Some(pos);
-                }
+            if let Some(ref mut right) = self.right
+                && let Some(pos) = right.insert(w, h)
+            {
+                return Some(pos);
             }
             if let Some(ref mut down) = self.down {
                 return down.insert(w, h);
@@ -211,8 +211,8 @@ pub fn generate_atlas(
     // Sort textures by area (largest first) for better packing
     let mut sorted_textures: Vec<_> = textures.iter().collect();
     sorted_textures.sort_by(|a, b| {
-        let area_a = a.1 .0 * a.1 .1;
-        let area_b = b.1 .0 * b.1 .1;
+        let area_a = a.1.0 * a.1.1;
+        let area_b = b.1.0 * b.1.1;
         area_b.cmp(&area_a)
     });
 

@@ -40,16 +40,16 @@
 //! Pressing **Escape**, clicking **Exit Temple**, or successfully resurrecting
 //! the last dead member returns to [`GameMode::Exploration`].
 
-use crate::application::resources::{perform_resurrection_service, GameContent};
 use crate::application::GameMode;
+use crate::application::resources::{GameContent, perform_resurrection_service};
 use crate::domain::character::{Character, Party};
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
 use crate::game::systems::ui_helpers::{
-    gated_button, selectable_row, title_bar_with_hints, RowHighlight,
+    RowHighlight, gated_button, selectable_row, title_bar_with_hints,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
@@ -662,12 +662,12 @@ fn temple_input_system(
     if keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space) {
         if nav_state.focus_on_exit {
             exit_events.write(ExitTemple);
-        } else if let Some(list_idx) = nav_state.focused_index {
-            if let Some((party_idx, _)) = dead_members.get(list_idx) {
-                resurrect_events.write(TempleResurrectCharacter {
-                    character_index: *party_idx,
-                });
-            }
+        } else if let Some(list_idx) = nav_state.focused_index
+            && let Some((party_idx, _)) = dead_members.get(list_idx)
+        {
+            resurrect_events.write(TempleResurrectCharacter {
+                character_index: *party_idx,
+            });
         }
     }
 }

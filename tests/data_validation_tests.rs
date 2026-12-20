@@ -35,7 +35,7 @@ fn validate_monsters_file(path: &Path) {
     for (idx, monster_value) in monsters.iter().enumerate() {
         // Monster must be a map/object
         let map = match monster_value {
-            RonValue::Map(ref m) => m,
+            RonValue::Map(m) => m,
             other => panic!("Entry #{idx} in {:?} is not a map; found {:?}", path, other),
         };
 
@@ -65,7 +65,7 @@ fn validate_monsters_file(path: &Path) {
         });
 
         let loot_map = match loot_val {
-            RonValue::Map(ref lm) => lm,
+            RonValue::Map(lm) => lm,
             other => panic!(
                 "Monster '{}' in {:?}: `loot` is not a map; found {:?}",
                 monster_ident, path, other

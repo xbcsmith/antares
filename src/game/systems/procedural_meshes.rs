@@ -3315,9 +3315,11 @@ mod tests {
         use crate::domain::world::DetailLevel;
         assert_eq!(DetailLevel::Full.distance_threshold_squared(), 100.0);
         assert_eq!(DetailLevel::Simplified.distance_threshold_squared(), 900.0);
-        assert!(DetailLevel::Billboard
-            .distance_threshold_squared()
-            .is_infinite());
+        assert!(
+            DetailLevel::Billboard
+                .distance_threshold_squared()
+                .is_infinite()
+        );
     }
 
     /// Tests DetailLevel max_distance values

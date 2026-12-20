@@ -50,12 +50,12 @@
 use bevy::prelude::*;
 use rand::rng;
 
-use crate::application::resources::GameContent;
 use crate::application::GameMode;
+use crate::application::resources::GameContent;
 use crate::domain::campaign::LevelUpMode;
 use crate::domain::levels::LevelDatabase;
 use crate::domain::progression::{
-    check_level_up_with_db, level_up_and_grant_spells_with_level_db, ProgressionError,
+    ProgressionError, check_level_up_with_db, level_up_and_grant_spells_with_level_db,
 };
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::{GameLog, LogCategory};

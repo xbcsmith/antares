@@ -143,15 +143,15 @@ impl Quest {
 
     /// Returns true if the quest can be accepted by a character of the given level
     pub fn is_available_for_level(&self, level: u8) -> bool {
-        if let Some(min) = self.min_level {
-            if level < min {
-                return false;
-            }
+        if let Some(min) = self.min_level
+            && level < min
+        {
+            return false;
         }
-        if let Some(max) = self.max_level {
-            if level > max {
-                return false;
-            }
+        if let Some(max) = self.max_level
+            && level > max
+        {
+            return false;
         }
         true
     }

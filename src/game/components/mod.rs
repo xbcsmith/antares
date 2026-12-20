@@ -31,10 +31,10 @@ pub use creature::{
     CreatureAnimationState, CreatureVisual, FacingComponent, MeshPart, SpawnCreatureRequest,
 };
 pub use dialogue::{
-    ActiveDialogueUI, DialogueBubble, DialogueBubbleEntity, DialogueTextEntity, TypewriterText,
-    DIALOGUE_BACKGROUND_COLOR, DIALOGUE_BUBBLE_HEIGHT, DIALOGUE_BUBBLE_PADDING,
+    ActiveDialogueUI, DIALOGUE_BACKGROUND_COLOR, DIALOGUE_BUBBLE_HEIGHT, DIALOGUE_BUBBLE_PADDING,
     DIALOGUE_BUBBLE_WIDTH, DIALOGUE_CHOICE_COLOR, DIALOGUE_TEXT_COLOR, DIALOGUE_TEXT_SIZE,
-    DIALOGUE_TYPEWRITER_SPEED,
+    DIALOGUE_TYPEWRITER_SPEED, DialogueBubble, DialogueBubbleEntity, DialogueTextEntity,
+    TypewriterText,
 };
 pub use dropped_item::DroppedItem;
 pub use furniture::{DoorState, FurnitureEntity, Interactable, InteractionType};

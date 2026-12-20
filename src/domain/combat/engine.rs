@@ -1515,10 +1515,10 @@ pub fn reconcile_character_conditions(
     let mut flags_to_consider: u8 = 0;
     for def in condition_defs {
         for effect in &def.effects {
-            if let ConditionEffect::StatusEffect(name) = effect {
-                if let Some(flag) = status_str_to_flag(name) {
-                    flags_to_consider |= flag;
-                }
+            if let ConditionEffect::StatusEffect(name) = effect
+                && let Some(flag) = status_str_to_flag(name)
+            {
+                flags_to_consider |= flag;
             }
         }
     }
@@ -1528,10 +1528,10 @@ pub fn reconcile_character_conditions(
     for active in &target.active_conditions {
         if let Some(def) = condition_defs.iter().find(|d| d.id == active.condition_id) {
             for effect in &def.effects {
-                if let ConditionEffect::StatusEffect(name) = effect {
-                    if let Some(flag) = status_str_to_flag(name) {
-                        desired_flags |= flag;
-                    }
+                if let ConditionEffect::StatusEffect(name) = effect
+                    && let Some(flag) = status_str_to_flag(name)
+                {
+                    desired_flags |= flag;
                 }
             }
         }
@@ -1578,11 +1578,11 @@ pub fn reconcile_monster_conditions(
     for active in &monster.active_conditions {
         if let Some(def) = condition_defs.iter().find(|d| d.id == active.condition_id) {
             for effect in &def.effects {
-                if let ConditionEffect::StatusEffect(name) = effect {
-                    if let Some(mc) = status_str_to_monster_condition(name) {
-                        desired = Some(mc);
-                        break;
-                    }
+                if let ConditionEffect::StatusEffect(name) = effect
+                    && let Some(mc) = status_str_to_monster_condition(name)
+                {
+                    desired = Some(mc);
+                    break;
                 }
             }
         }
@@ -2917,7 +2917,7 @@ mod tests {
         // is determined solely by the weapon roll.
         let mut attacker = create_test_character("CursedWielder", 10);
         attacker.stats.might.current = 10; // (10-10)/2 = 0 bonus
-                                           // High accuracy so every attack hits.
+        // High accuracy so every attack hits.
         attacker.stats.accuracy.current = 20;
         combat.add_player(attacker);
 
@@ -3003,11 +3003,7 @@ mod tests {
                     &mut rng,
                 )
                 .unwrap();
-                if dmg > 0 {
-                    Some(dmg)
-                } else {
-                    None
-                }
+                if dmg > 0 { Some(dmg) } else { None }
             })
             .collect();
 
@@ -3093,11 +3089,7 @@ mod tests {
                     &mut rng,
                 )
                 .unwrap();
-                if dmg > 0 {
-                    Some(dmg)
-                } else {
-                    None
-                }
+                if dmg > 0 { Some(dmg) } else { None }
             })
             .collect();
 
@@ -3158,11 +3150,7 @@ mod tests {
                     &mut rng,
                 )
                 .unwrap();
-                if dmg > 0 {
-                    Some(dmg)
-                } else {
-                    None
-                }
+                if dmg > 0 { Some(dmg) } else { None }
             })
             .collect();
 
@@ -3222,11 +3210,7 @@ mod tests {
                     &mut rng,
                 )
                 .unwrap();
-                if dmg > 0 {
-                    Some(dmg)
-                } else {
-                    None
-                }
+                if dmg > 0 { Some(dmg) } else { None }
             })
             .collect();
 
@@ -3245,11 +3229,7 @@ mod tests {
                     &mut rng,
                 )
                 .unwrap();
-                if dmg > 0 {
-                    Some(dmg)
-                } else {
-                    None
-                }
+                if dmg > 0 { Some(dmg) } else { None }
             })
             .collect();
 
@@ -3570,8 +3550,8 @@ mod tests {
     /// Defending reduces incoming damage by approximately 50 % (base endurance 10).
     #[test]
     fn test_defend_reduces_incoming_damage() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3612,8 +3592,8 @@ mod tests {
     #[test]
     fn test_power_shield_grants_immunity() {
         use crate::application::ActiveSpells;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3648,8 +3628,8 @@ mod tests {
     #[test]
     fn test_shield_reduces_damage_without_defending() {
         use crate::application::ActiveSpells;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3686,8 +3666,8 @@ mod tests {
     #[test]
     fn test_defend_and_shield_combo_reduces_damage_65_percent() {
         use crate::application::ActiveSpells;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3729,8 +3709,8 @@ mod tests {
     #[test]
     fn test_leather_skin_reduces_damage_10_percent() {
         use crate::application::ActiveSpells;
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3768,8 +3748,8 @@ mod tests {
     /// High endurance improves the defending multiplier (each 10 above 10 = −0.02).
     #[test]
     fn test_defend_endurance_bonus_improves_reduction() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 
@@ -3808,8 +3788,8 @@ mod tests {
     /// The endurance-based multiplier is floored at 0.25 (very high endurance).
     #[test]
     fn test_defend_endurance_bonus_capped_at_0_25_minimum_multiplier() {
-        use rand::rngs::StdRng;
         use rand::SeedableRng;
+        use rand::rngs::StdRng;
 
         let mut combat = CombatState::new(Handicap::Even);
 

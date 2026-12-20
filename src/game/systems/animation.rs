@@ -138,18 +138,18 @@ pub fn animation_playback_system(
             // Find the keyframe that affects this time
             if keyframe.time <= current_time {
                 // Find the mesh entity (child at mesh_index)
-                if let Some(child) = children.get(keyframe.mesh_index).copied() {
-                    if let Ok(mut transform) = transform_query.get_mut(child) {
-                        // Apply the keyframe transform
-                        transform.translation = Vec3::from(keyframe.transform.translation);
-                        transform.rotation = Quat::from_euler(
-                            EulerRot::XYZ,
-                            keyframe.transform.rotation[0],
-                            keyframe.transform.rotation[1],
-                            keyframe.transform.rotation[2],
-                        );
-                        transform.scale = Vec3::from(keyframe.transform.scale);
-                    }
+                if let Some(child) = children.get(keyframe.mesh_index).copied()
+                    && let Ok(mut transform) = transform_query.get_mut(child)
+                {
+                    // Apply the keyframe transform
+                    transform.translation = Vec3::from(keyframe.transform.translation);
+                    transform.rotation = Quat::from_euler(
+                        EulerRot::XYZ,
+                        keyframe.transform.rotation[0],
+                        keyframe.transform.rotation[1],
+                        keyframe.transform.rotation[2],
+                    );
+                    transform.scale = Vec3::from(keyframe.transform.scale);
                 }
             }
         }
@@ -251,8 +251,8 @@ mod tests {
 
     #[test]
     fn test_creature_animation_playback() {
-        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
         use crate::domain::visual::MeshTransform;
+        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
 
         let keyframe = Keyframe {
             time: 0.5,
@@ -282,8 +282,8 @@ mod tests {
 
     #[test]
     fn test_animation_playback_leaves_glb_model_node_untouched() {
-        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
         use crate::domain::visual::MeshTransform;
+        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
 
         let anim_def = AnimationDefinition {
             name: "test".to_string(),
@@ -336,8 +336,8 @@ mod tests {
 
     #[test]
     fn test_animation_playback_skips_glb_model_node_before_scene_loads() {
-        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
         use crate::domain::visual::MeshTransform;
+        use crate::domain::visual::animation::{AnimationDefinition, Keyframe};
 
         let anim_def = AnimationDefinition {
             name: "test".to_string(),

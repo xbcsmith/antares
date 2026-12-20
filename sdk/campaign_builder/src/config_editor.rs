@@ -26,8 +26,8 @@
 use crate::ui_helpers::{EditorToolbar, ToolbarAction};
 use antares::game::resources::grass_quality_settings::GrassPerformanceLevel;
 use antares::sdk::game_config::{
-    CameraMode, FontConfig, GameConfig, ShadowQuality, MAX_TERRAIN_SUBDIVISIONS,
-    MIN_TERRAIN_SUBDIVISIONS,
+    CameraMode, FontConfig, GameConfig, MAX_TERRAIN_SUBDIVISIONS, MIN_TERRAIN_SUBDIVISIONS,
+    ShadowQuality,
 };
 
 #[cfg(test)]
@@ -1788,21 +1788,27 @@ mod tests {
         state.update_config_from_buffers();
 
         assert_eq!(state.game_config.controls.move_forward.len(), 3);
-        assert!(state
-            .game_config
-            .controls
-            .move_forward
-            .contains(&"W".to_string()));
-        assert!(state
-            .game_config
-            .controls
-            .move_forward
-            .contains(&"Up Arrow".to_string()));
-        assert!(state
-            .game_config
-            .controls
-            .move_forward
-            .contains(&"8".to_string()));
+        assert!(
+            state
+                .game_config
+                .controls
+                .move_forward
+                .contains(&"W".to_string())
+        );
+        assert!(
+            state
+                .game_config
+                .controls
+                .move_forward
+                .contains(&"Up Arrow".to_string())
+        );
+        assert!(
+            state
+                .game_config
+                .controls
+                .move_forward
+                .contains(&"8".to_string())
+        );
     }
 
     #[test]

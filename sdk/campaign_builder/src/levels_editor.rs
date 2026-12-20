@@ -35,8 +35,8 @@
 //! - Every list row uses `show_standard_list_item` (Rule 15)
 
 use crate::ui_helpers::{
-    autocomplete_class_selector, show_standard_list_item, ItemAction, MetadataBadge,
-    StandardListItemConfig, TwoColumnLayout,
+    ItemAction, MetadataBadge, StandardListItemConfig, TwoColumnLayout,
+    autocomplete_class_selector, show_standard_list_item,
 };
 use antares::domain::classes::ClassDefinition;
 use antares::domain::levels::ClassLevelThresholds;
@@ -311,25 +311,25 @@ impl LevelsEditorState {
         // navigates to this tab before that call has run, or the file was
         // absent at open time but has since appeared on disk.
         let mut auto_loaded = false;
-        if self.needs_initial_load {
-            if let Some(dir) = campaign_dir {
-                let path = dir.join(levels_file);
-                if path.exists() {
-                    match self.load_from_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                            // Signal the caller to sync its mirror so other
-                            // editors see the freshly loaded data immediately.
-                            auto_loaded = true;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Auto-load failed: {}", e)];
-                        }
+        if self.needs_initial_load
+            && let Some(dir) = campaign_dir
+        {
+            let path = dir.join(levels_file);
+            if path.exists() {
+                match self.load_from_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                        // Signal the caller to sync its mirror so other
+                        // editors see the freshly loaded data immediately.
+                        auto_loaded = true;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Auto-load failed: {}", e)];
                     }
                 }
-                // Clear regardless — don't retry every frame.
-                self.needs_initial_load = false;
             }
+            // Clear regardless — don't retry every frame.
+            self.needs_initial_load = false;
         }
 
         let inner_changed = match self.mode {
@@ -611,10 +611,9 @@ impl LevelsEditorState {
             if ui
                 .add_enabled(has_selection, egui::Button::new("✏ Edit"))
                 .clicked()
+                && let Some(idx) = self.selected_entry
             {
-                if let Some(idx) = self.selected_entry {
-                    self.start_edit_entry(idx);
-                }
+                self.start_edit_entry(idx);
             }
 
             if ui
@@ -626,31 +625,31 @@ impl LevelsEditorState {
 
             ui.separator();
 
-            if ui.button("💾 Save to File").clicked() {
-                if let Some(dir) = campaign_dir {
-                    let path = dir.join(levels_file);
-                    match self.save_to_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Save failed: {}", e)];
-                        }
+            if ui.button("💾 Save to File").clicked()
+                && let Some(dir) = campaign_dir
+            {
+                let path = dir.join(levels_file);
+                match self.save_to_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Save failed: {}", e)];
                     }
                 }
             }
 
-            if ui.button("📂 Load from File").clicked() {
-                if let Some(dir) = campaign_dir {
-                    let path = dir.join(levels_file);
-                    match self.load_from_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                            needs_save = true;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Load failed: {}", e)];
-                        }
+            if ui.button("📂 Load from File").clicked()
+                && let Some(dir) = campaign_dir
+            {
+                let path = dir.join(levels_file);
+                match self.load_from_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                        needs_save = true;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Load failed: {}", e)];
                     }
                 }
             }
@@ -1168,10 +1167,10 @@ impl LevelsEditorState {
                                             Some(self.levels.len().saturating_sub(1));
                                     }
                                     LevelsEditorMode::Edit => {
-                                        if let Some(idx) = self.selected_entry {
-                                            if idx < self.levels.len() {
-                                                self.levels[idx] = entry;
-                                            }
+                                        if let Some(idx) = self.selected_entry
+                                            && idx < self.levels.len()
+                                        {
+                                            self.levels[idx] = entry;
                                         }
                                     }
                                     LevelsEditorMode::List => {}

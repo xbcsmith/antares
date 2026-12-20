@@ -67,13 +67,13 @@ pub const WATER_SHADER_SOURCE: &str = include_str!("../../../assets/shaders/wate
 /// assert!(shaders.get(&WATER_SHADER_HANDLE).is_some());
 /// ```
 pub fn register_water_shader(shaders: &mut Assets<Shader>) {
-    if shaders.get(&WATER_SHADER_HANDLE).is_none() {
-        if let Err(err) = shaders.insert(
+    if shaders.get(&WATER_SHADER_HANDLE).is_none()
+        && let Err(err) = shaders.insert(
             WATER_SHADER_HANDLE.id(),
             Shader::from_wgsl(WATER_SHADER_SOURCE, "shaders/water.wgsl"),
-        ) {
-            tracing::warn!("Failed to register water shader: {}", err);
-        }
+        )
+    {
+        tracing::warn!("Failed to register water shader: {}", err);
     }
 }
 
@@ -331,11 +331,11 @@ fn build_repeat_normal_image(width: u32, height: u32, bytes: Vec<u8>) -> Image {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::resources::GameContent;
     use crate::application::GameState;
+    use crate::application::resources::GameContent;
     use crate::domain::types::Position;
-    use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GRASS, TERRAIN_WATER};
     use crate::domain::world::Map;
+    use crate::domain::world::terrain::{TERRAIN_GRASS, TERRAIN_WATER, builtin_terrain_db};
     use crate::game::components::terrain::{TerrainChunk, WaterChunk};
     use crate::game::resources::sprite_assets::SpriteAssets;
     use crate::game::resources::{GlobalState, TerrainMaterialCache};

@@ -15,8 +15,8 @@
 
 use eframe::egui;
 
-use crate::logging::{category, Logger};
 use crate::EditorTab;
+use crate::logging::{Logger, category};
 
 /// Fixed width of the editors sidebar, in points.
 ///

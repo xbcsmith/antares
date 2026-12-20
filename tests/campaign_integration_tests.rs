@@ -115,18 +115,18 @@ fn test_all_monsters_have_creature_id_mapping() {
     let mut monsters_with_visuals = 0;
 
     for monster_id in &monster_ids {
-        if let Some(monster) = content.monsters.get_monster(*monster_id) {
-            if let Some(creature_id) = monster.creature_id {
-                monsters_with_visuals += 1;
+        if let Some(monster) = content.monsters.get_monster(*monster_id)
+            && let Some(creature_id) = monster.creature_id
+        {
+            monsters_with_visuals += 1;
 
-                // Verify creature exists
-                assert!(
-                    content.creatures.has_creature(creature_id),
-                    "Monster '{}' references non-existent creature {}",
-                    monster.name,
-                    creature_id
-                );
-            }
+            // Verify creature exists
+            assert!(
+                content.creatures.has_creature(creature_id),
+                "Monster '{}' references non-existent creature {}",
+                monster.name,
+                creature_id
+            );
         }
     }
 
@@ -165,14 +165,14 @@ fn test_all_npcs_have_creature_id_mapping() {
     let mut invalid_creature_refs = Vec::new();
 
     for npc_id in &npc_ids {
-        if let Some(npc) = content.npcs.get_npc(npc_id) {
-            if let Some(creature_id) = npc.creature_id {
-                npcs_with_creatures += 1;
+        if let Some(npc) = content.npcs.get_npc(npc_id)
+            && let Some(creature_id) = npc.creature_id
+        {
+            npcs_with_creatures += 1;
 
-                // Verify creature exists
-                if !content.creatures.has_creature(creature_id) {
-                    invalid_creature_refs.push((npc.name.clone(), creature_id));
-                }
+            // Verify creature exists
+            if !content.creatures.has_creature(creature_id) {
+                invalid_creature_refs.push((npc.name.clone(), creature_id));
             }
         }
     }
@@ -207,30 +207,30 @@ fn test_creature_id_ranges_follow_convention() {
     // Check monster creature_id range (should be 1-50)
     let monster_ids = content.monsters.all_monsters();
     for monster_id in monster_ids {
-        if let Some(monster) = content.monsters.get_monster(monster_id) {
-            if let Some(creature_id) = monster.creature_id {
-                assert!(
-                    (1..=50).contains(&creature_id),
-                    "Monster '{}' has creature_id {} outside expected range 1-50",
-                    monster.name,
-                    creature_id
-                );
-            }
+        if let Some(monster) = content.monsters.get_monster(monster_id)
+            && let Some(creature_id) = monster.creature_id
+        {
+            assert!(
+                (1..=50).contains(&creature_id),
+                "Monster '{}' has creature_id {} outside expected range 1-50",
+                monster.name,
+                creature_id
+            );
         }
     }
 
     // Check NPC creature_id range (should be 51-200)
     let npc_ids = content.npcs.all_npcs();
     for npc_id in npc_ids {
-        if let Some(npc) = content.npcs.get_npc(&npc_id) {
-            if let Some(creature_id) = npc.creature_id {
-                assert!(
-                    creature_id >= 51,
-                    "NPC '{}' has creature_id {} outside expected range 51+",
-                    npc.name,
-                    creature_id
-                );
-            }
+        if let Some(npc) = content.npcs.get_npc(&npc_id)
+            && let Some(creature_id) = npc.creature_id
+        {
+            assert!(
+                creature_id >= 51,
+                "NPC '{}' has creature_id {} outside expected range 51+",
+                npc.name,
+                creature_id
+            );
         }
     }
 
@@ -456,30 +456,30 @@ fn test_campaign_integration_end_to_end() {
     // Assert: Cross-references are valid for monsters
     let monster_ids = content.monsters.all_monsters();
     for monster_id in monster_ids {
-        if let Some(monster) = content.monsters.get_monster(monster_id) {
-            if let Some(creature_id) = monster.creature_id {
-                assert!(
-                    content.creatures.has_creature(creature_id),
-                    "Monster '{}' references non-existent creature {}",
-                    monster.name,
-                    creature_id
-                );
-            }
+        if let Some(monster) = content.monsters.get_monster(monster_id)
+            && let Some(creature_id) = monster.creature_id
+        {
+            assert!(
+                content.creatures.has_creature(creature_id),
+                "Monster '{}' references non-existent creature {}",
+                monster.name,
+                creature_id
+            );
         }
     }
 
     // Assert: Cross-references are valid for NPCs
     let npc_ids = content.npcs.all_npcs();
     for npc_id in npc_ids {
-        if let Some(npc) = content.npcs.get_npc(&npc_id) {
-            if let Some(creature_id) = npc.creature_id {
-                assert!(
-                    content.creatures.has_creature(creature_id),
-                    "NPC '{}' references non-existent creature {}",
-                    npc.name,
-                    creature_id
-                );
-            }
+        if let Some(npc) = content.npcs.get_npc(&npc_id)
+            && let Some(creature_id) = npc.creature_id
+        {
+            assert!(
+                content.creatures.has_creature(creature_id),
+                "NPC '{}' references non-existent creature {}",
+                npc.name,
+                creature_id
+            );
         }
     }
 

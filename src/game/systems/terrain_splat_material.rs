@@ -12,8 +12,8 @@
 //! anti-tiling and triplanar cliff projection.
 
 use crate::domain::types::{Position, TerrainId};
-use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use crate::domain::world::Map;
+use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -65,13 +65,13 @@ pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.75;
 /// assert!(shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_some());
 /// ```
 pub fn register_terrain_splat_shader(shaders: &mut Assets<Shader>) {
-    if shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_none() {
-        if let Err(err) = shaders.insert(
+    if shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_none()
+        && let Err(err) = shaders.insert(
             TERRAIN_SPLAT_SHADER_HANDLE.id(),
             Shader::from_wgsl(TERRAIN_SPLAT_SHADER_SOURCE, "shaders/terrain_splat.wgsl"),
-        ) {
-            tracing::warn!("Failed to register terrain splat shader: {}", err);
-        }
+        )
+    {
+        tracing::warn!("Failed to register terrain splat shader: {}", err);
     }
 }
 
@@ -236,14 +236,14 @@ impl TerrainSplatAtlasCache {
         key.sort_unstable();
         key.truncate(MAX_TERRAIN_LAYERS);
 
-        if self.cached_key == key {
-            if let (Some(mapping), Some(albedo), Some(normal)) = (
+        if self.cached_key == key
+            && let (Some(mapping), Some(albedo), Some(normal)) = (
                 self.mapping.as_ref(),
                 self.albedo_array.as_ref(),
                 self.normal_array.as_ref(),
-            ) {
-                return (mapping.clone(), albedo.clone(), normal.clone());
-            }
+            )
+        {
+            return (mapping.clone(), albedo.clone(), normal.clone());
         }
 
         let (mapping, albedo_img, normal_img) =
@@ -566,7 +566,7 @@ pub fn build_rock_variant_metadata_map(map: &Map, terrain_db: &TerrainDatabase) 
                     };
                     let offset = ((tz * w + tx) * 4) as usize;
                     data[offset] = variant_byte; // R channel = rock_variant
-                                                 // G, B, A remain 0
+                    // G, B, A remain 0
                 }
             }
         }
@@ -661,10 +661,10 @@ fn load_or_synthesize_albedo_layer(
     texture_path: &str,
     fallback_color: [f32; 3],
 ) -> Vec<u8> {
-    if !texture_path.is_empty() {
-        if let Some(rgba) = load_resized_rgba8(campaign_root, texture_path) {
-            return rgba;
-        }
+    if !texture_path.is_empty()
+        && let Some(rgba) = load_resized_rgba8(campaign_root, texture_path)
+    {
+        return rgba;
     }
 
     synthesize_solid_rgba8_layer([
@@ -681,10 +681,10 @@ fn load_or_synthesize_normal_layer(
     normal_path: Option<&str>,
     fallback_roughness_u8: u8,
 ) -> Vec<u8> {
-    if let Some(path) = normal_path.filter(|p| !p.is_empty()) {
-        if let Some(rgba) = load_resized_rgba8(campaign_root, path) {
-            return rgba;
-        }
+    if let Some(path) = normal_path.filter(|p| !p.is_empty())
+        && let Some(rgba) = load_resized_rgba8(campaign_root, path)
+    {
+        return rgba;
     }
 
     synthesize_solid_rgba8_layer([128, 128, 255, fallback_roughness_u8])
@@ -740,7 +740,7 @@ fn synthesize_solid_rgba8_layer(pixel: [u8; 4]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_DIRT, TERRAIN_GRASS, TERRAIN_MOUNTAIN, TERRAIN_STONE,
+        TERRAIN_DIRT, TERRAIN_GRASS, TERRAIN_MOUNTAIN, TERRAIN_STONE, builtin_terrain_db,
     };
 
     #[test]
@@ -859,7 +859,7 @@ mod tests {
 
     #[test]
     fn test_mountain_terrain_maps_to_different_layer_than_ground() {
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        use crate::domain::world::terrain::{TERRAIN_GROUND, TERRAIN_MOUNTAIN, builtin_terrain_db};
         let db = builtin_terrain_db();
         let (mapping, _, _) = build_terrain_layer_atlas(None, &db);
         let ground_layer = mapping.layer_for(TERRAIN_GROUND);
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn test_build_rock_variant_metadata_map_mountain_tiles_encoded() {
         use crate::domain::types::Position;
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        use crate::domain::world::terrain::{TERRAIN_GROUND, TERRAIN_MOUNTAIN, builtin_terrain_db};
         use crate::domain::world::{Map, Tile, WallType};
 
         let db = builtin_terrain_db();

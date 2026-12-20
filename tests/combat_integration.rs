@@ -9,7 +9,7 @@
 use antares::application::GameState;
 use antares::domain::character::{Alignment, Character, Sex, Stats};
 use antares::domain::combat::database::MonsterDatabase;
-use antares::domain::combat::engine::{start_combat, CombatState, Combatant};
+use antares::domain::combat::engine::{CombatState, Combatant, start_combat};
 use antares::domain::combat::monster::{LootTable, Monster};
 use antares::domain::combat::types::{Attack, CombatStatus, Handicap};
 use antares::domain::conditions::ConditionDefinition;

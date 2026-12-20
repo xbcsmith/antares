@@ -54,14 +54,14 @@
 use crate::editor_context::EditorContext;
 use crate::mesh_bounds::PlacementContext;
 use crate::mesh_definition_editor::{
-    validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
+    MeshDefinitionEditorState, MeshPanelContext, validate_mesh_edit,
 };
-use crate::mesh_edit_screen::{show_mesh_panes, MeshPane};
+use crate::mesh_edit_screen::{MeshPane, show_mesh_panes};
 use crate::mesh_preview::{MeshPreview, PreviewRequest};
 use crate::mesh_store::{MeshEntry, MeshKind, MeshStore, MeshStoreError, SaveReport};
 use crate::ui_helpers::{
-    show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
-    ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, show_standard_list_item,
 };
 use antares::domain::visual::{CreatureDefinition, MaterialDefinition};
 use eframe::egui;
@@ -222,10 +222,10 @@ impl ObjectsEditorState {
         ctx: &mut EditorContext<'_>,
     ) {
         if self.needs_initial_load {
-            if let Some(dir) = ctx.campaign_dir {
-                if let Err(error) = self.reload_entries(dir, entries) {
-                    *ctx.status_message = format!("Failed to load objects: {error}");
-                }
+            if let Some(dir) = ctx.campaign_dir
+                && let Err(error) = self.reload_entries(dir, entries)
+            {
+                *ctx.status_message = format!("Failed to load objects: {error}");
             }
             self.needs_initial_load = false;
         }
@@ -433,37 +433,37 @@ impl ObjectsEditorState {
                 self.enter_edit(idx, entries);
             }
         }
-        if let Some(idx) = pending_delete {
-            if idx < entries.len() {
-                entries.remove(idx);
-                // Adjust the stored selection so it stays valid after removal.
-                // The on-disk registry is reconciled by `save_objects` (Phase
-                // 3), which rewrites it wholesale from the current `entries`
-                // — no immediate registry write is needed here.
-                match self.selected {
-                    Some(sel) if sel == idx => self.selected = None,
-                    Some(sel) if sel > idx => self.selected = Some(sel - 1),
-                    _ => {}
-                }
-                let _ = campaign_dir; // reserved for a future immediate-delete sync, if ever needed
-                *ctx.unsaved_changes = true;
-                ui.ctx().request_repaint();
+        if let Some(idx) = pending_delete
+            && idx < entries.len()
+        {
+            entries.remove(idx);
+            // Adjust the stored selection so it stays valid after removal.
+            // The on-disk registry is reconciled by `save_objects` (Phase
+            // 3), which rewrites it wholesale from the current `entries`
+            // — no immediate registry write is needed here.
+            match self.selected {
+                Some(sel) if sel == idx => self.selected = None,
+                Some(sel) if sel > idx => self.selected = Some(sel - 1),
+                _ => {}
             }
+            let _ = campaign_dir; // reserved for a future immediate-delete sync, if ever needed
+            *ctx.unsaved_changes = true;
+            ui.ctx().request_repaint();
         }
-        if let Some(idx) = pending_duplicate {
-            if idx < entries.len() {
-                let mut new_entry = entries[idx].clone();
-                new_entry.id = next_object_id(entries);
-                new_entry.name = format!("{} (Copy)", new_entry.name);
-                new_entry.definition.name = format!("{} (Copy)", new_entry.definition.name);
-                // The store allocates an unused path when the copy is saved.
-                new_entry.file_path = String::new();
-                let new_idx = entries.len();
-                entries.push(new_entry);
-                self.selected = Some(new_idx);
-                *ctx.unsaved_changes = true;
-                ui.ctx().request_repaint();
-            }
+        if let Some(idx) = pending_duplicate
+            && idx < entries.len()
+        {
+            let mut new_entry = entries[idx].clone();
+            new_entry.id = next_object_id(entries);
+            new_entry.name = format!("{} (Copy)", new_entry.name);
+            new_entry.definition.name = format!("{} (Copy)", new_entry.definition.name);
+            // The store allocates an unused path when the copy is saved.
+            new_entry.file_path = String::new();
+            let new_idx = entries.len();
+            entries.push(new_entry);
+            self.selected = Some(new_idx);
+            *ctx.unsaved_changes = true;
+            ui.ctx().request_repaint();
         }
     }
 
@@ -660,11 +660,9 @@ impl ObjectsEditorState {
             // codebase. obj_importer_ui.rs's per-mesh color editor solves
             // this exact problem (interactive per-mesh rows) with
             // push_id + group + horizontal_wrapped, which this mirrors.
-            let mesh_count = buf.meshes.len();
-            for i in 0..mesh_count {
+            for (i, mesh) in buf.meshes.iter_mut().enumerate() {
                 ui.push_id(i, |ui| {
                     ui.group(|ui| {
-                        let mesh = &mut buf.meshes[i];
                         // SDK plan note: MeshDefinition.material is
                         // Option<MaterialDefinition> — a raw OBJ import
                         // commonly leaves this None. Initialize it before

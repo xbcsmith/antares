@@ -206,18 +206,22 @@ fn test_party_member_conditions() {
         .add(Condition::PARALYZED);
 
     // Assert: Character has condition
-    assert!(game_state.party.members[0]
-        .conditions
-        .has(Condition::PARALYZED));
+    assert!(
+        game_state.party.members[0]
+            .conditions
+            .has(Condition::PARALYZED)
+    );
     assert!(!game_state.party.members[0].can_act());
 
     // Act: Clear condition
     game_state.party.members[0].conditions.clear();
 
     // Assert: Character recovered
-    assert!(!game_state.party.members[0]
-        .conditions
-        .has(Condition::PARALYZED));
+    assert!(
+        !game_state.party.members[0]
+            .conditions
+            .has(Condition::PARALYZED)
+    );
     assert!(game_state.party.members[0].can_act());
 }
 

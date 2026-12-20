@@ -6,8 +6,8 @@
 //! These tests verify that the Antares game engine can correctly load
 //! and play custom campaigns created with the Campaign Builder.
 
-use antares::application::save_game::{CampaignReference, SaveGame, SaveGameManager};
 use antares::application::GameState;
+use antares::application::save_game::{CampaignReference, SaveGame, SaveGameManager};
 use antares::domain::types::Position;
 use antares::sdk::campaign_loader::{Campaign, Difficulty};
 use tempfile::TempDir;

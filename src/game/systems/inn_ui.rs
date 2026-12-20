@@ -7,15 +7,15 @@
 //! party members when visiting an inn. This system is active when the game
 //! is in `GameMode::InnManagement` mode.
 
-use crate::application::resources::GameContent;
 use crate::application::GameMode;
+use crate::application::resources::GameContent;
 use crate::domain::character::{CharacterLocation, PARTY_MAX_SIZE};
 use crate::game::resources::GlobalState;
 use crate::game::systems::map::DespawnRecruitableVisual;
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::ui_helpers::{gated_button, title_bar_with_hints};
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 /// Inn mouse/keyboard parity audit
 ///
@@ -331,13 +331,13 @@ fn render_roster_member_card(
                         action = Some(InnRosterCardAction::Recruit(roster_idx));
                     }
 
-                    if let Some(party_idx) = swap_party_index {
-                        if ui.button("Swap").clicked() {
-                            action = Some(InnRosterCardAction::Swap {
-                                party_index: party_idx,
-                                roster_index: roster_idx,
-                            });
-                        }
+                    if let Some(party_idx) = swap_party_index
+                        && ui.button("Swap").clicked()
+                    {
+                        action = Some(InnRosterCardAction::Swap {
+                            party_index: party_idx,
+                            roster_index: roster_idx,
+                        });
                     }
                 });
             });
@@ -480,10 +480,9 @@ fn inn_ui_system(
         for (roster_idx, character) in global_state.0.roster.characters.iter().enumerate() {
             if let Some(CharacterLocation::AtInn(inn_id)) =
                 global_state.0.roster.character_locations.get(roster_idx)
+                && inn_id == &current_inn_id
             {
-                if inn_id == &current_inn_id {
-                    inn_characters.push((roster_idx, character));
-                }
+                inn_characters.push((roster_idx, character));
             }
         }
 
@@ -720,13 +719,13 @@ fn inn_action_system(
                     content.as_deref(),
                     despawn_writer.as_mut(),
                 );
-                if let Some(character) = global_state.0.roster.characters.get(event.roster_index) {
-                    if let Some(ref mut writer) = game_log_writer {
-                        writer.write(GameLogEvent {
-                            text: format!("{} joins the party.", character.name),
-                            category: LogCategory::Dialogue,
-                        });
-                    }
+                if let Some(character) = global_state.0.roster.characters.get(event.roster_index)
+                    && let Some(ref mut writer) = game_log_writer
+                {
+                    writer.write(GameLogEvent {
+                        text: format!("{} joins the party.", character.name),
+                        category: LogCategory::Dialogue,
+                    });
                 }
             }
             Err(e) => {
@@ -754,13 +753,13 @@ fn inn_action_system(
             .dismiss_character(event.party_index, current_inn_id.clone())
         {
             Ok(_) => {
-                if let Some(name) = dismissed_name {
-                    if let Some(ref mut writer) = game_log_writer {
-                        writer.write(GameLogEvent {
-                            text: format!("{} waits at the inn.", name),
-                            category: LogCategory::Dialogue,
-                        });
-                    }
+                if let Some(name) = dismissed_name
+                    && let Some(ref mut writer) = game_log_writer
+                {
+                    writer.write(GameLogEvent {
+                        text: format!("{} waits at the inn.", name),
+                        category: LogCategory::Dialogue,
+                    });
                 }
             }
             Err(e) => {
@@ -950,34 +949,32 @@ fn inn_input_system(
         }
 
         // Enter/Space to select/dismiss party member
-        if keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space) {
-            if let Some(party_idx) = nav_state.selected_party_index {
-                if party_idx < party_count {
-                    debug!(
-                        "inn_input_system: Enter/Space pressed -> selecting party idx={}",
-                        party_idx
-                    );
-                    // First select, then dismiss if already selected
-                    select_party_events.write(SelectPartyMember {
-                        party_index: party_idx,
-                    });
-                }
-            }
+        if (keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space))
+            && let Some(party_idx) = nav_state.selected_party_index
+            && party_idx < party_count
+        {
+            debug!(
+                "inn_input_system: Enter/Space pressed -> selecting party idx={}",
+                party_idx
+            );
+            // First select, then dismiss if already selected
+            select_party_events.write(SelectPartyMember {
+                party_index: party_idx,
+            });
         }
 
         // D key to dismiss selected party member
-        if keyboard.just_pressed(KeyCode::KeyD) {
-            if let Some(party_idx) = nav_state.selected_party_index {
-                if party_idx < party_count {
-                    debug!(
-                        "inn_input_system: D pressed -> dismiss party idx={}",
-                        party_idx
-                    );
-                    dismiss_events.write(InnDismissCharacter {
-                        party_index: party_idx,
-                    });
-                }
-            }
+        if keyboard.just_pressed(KeyCode::KeyD)
+            && let Some(party_idx) = nav_state.selected_party_index
+            && party_idx < party_count
+        {
+            debug!(
+                "inn_input_system: D pressed -> dismiss party idx={}",
+                party_idx
+            );
+            dismiss_events.write(InnDismissCharacter {
+                party_index: party_idx,
+            });
         }
     } else if nav_state.focus_on_exit {
         // Exit is focused: handled above (Enter/Space)
@@ -1015,31 +1012,30 @@ fn inn_input_system(
             }
 
             // Enter/Space to select roster character
-            if keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space) {
-                if let Some(roster_idx) = nav_state.selected_roster_index {
-                    debug!(
-                        "inn_input_system: Enter/Space pressed -> selecting roster idx={}",
-                        roster_idx
-                    );
-                    select_roster_events.write(SelectRosterMember {
-                        roster_index: roster_idx,
-                    });
-                }
+            if (keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space))
+                && let Some(roster_idx) = nav_state.selected_roster_index
+            {
+                debug!(
+                    "inn_input_system: Enter/Space pressed -> selecting roster idx={}",
+                    roster_idx
+                );
+                select_roster_events.write(SelectRosterMember {
+                    roster_index: roster_idx,
+                });
             }
 
             // R key to recruit selected roster character
-            if keyboard.just_pressed(KeyCode::KeyR) {
-                if let Some(roster_idx) = nav_state.selected_roster_index {
-                    if party_count < PARTY_MAX_SIZE {
-                        debug!(
-                            "inn_input_system: R pressed -> recruit roster idx={}",
-                            roster_idx
-                        );
-                        recruit_events.write(InnRecruitCharacter {
-                            roster_index: roster_idx,
-                        });
-                    }
-                }
+            if keyboard.just_pressed(KeyCode::KeyR)
+                && let Some(roster_idx) = nav_state.selected_roster_index
+                && party_count < PARTY_MAX_SIZE
+            {
+                debug!(
+                    "inn_input_system: R pressed -> recruit roster idx={}",
+                    roster_idx
+                );
+                recruit_events.write(InnRecruitCharacter {
+                    roster_index: roster_idx,
+                });
             }
 
             // S key to swap (if both party and roster characters selected)

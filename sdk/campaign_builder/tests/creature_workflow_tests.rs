@@ -1151,9 +1151,11 @@ fn test_keyboard_shortcuts_with_context_menus() {
     for item in menu {
         if item.id() == Some(MenuItemId::Undo) {
             undo_found = true;
-            assert!(shortcut_manager
-                .get_shortcut(ShortcutAction::Undo)
-                .is_some());
+            assert!(
+                shortcut_manager
+                    .get_shortcut(ShortcutAction::Undo)
+                    .is_some()
+            );
         }
     }
 

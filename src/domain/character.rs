@@ -1815,10 +1815,10 @@ impl Roster {
             .iter()
             .enumerate()
             .filter_map(|(idx, loc)| {
-                if let CharacterLocation::AtInn(ref id) = loc {
-                    if id == innkeeper_id {
-                        return self.characters.get(idx).map(|c| (idx, c));
-                    }
+                if let CharacterLocation::AtInn(id) = loc
+                    && id == innkeeper_id
+                {
+                    return self.characters.get(idx).map(|c| (idx, c));
                 }
                 None
             })

@@ -15,7 +15,7 @@ use crate::application::GameState;
 use crate::domain::campaign::CampaignConfig;
 use crate::domain::levels::LevelDatabase;
 use crate::domain::progression::{
-    check_level_up_with_db, level_up_and_grant_spells_with_level_db, ProgressionError,
+    ProgressionError, check_level_up_with_db, level_up_and_grant_spells_with_level_db,
 };
 use crate::domain::types::SpellId;
 use crate::domain::validation::ValidationError;

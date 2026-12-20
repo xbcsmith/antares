@@ -167,10 +167,10 @@ impl LodEditorState {
                                 ui.label(format!("  Vertices: {}", lod_mesh.vertices.len()));
                                 ui.label(format!("  Triangles: {}", lod_mesh.indices.len() / 3));
 
-                                if let Some(distances) = &mesh.lod_distances {
-                                    if let Some(distance) = distances.get(idx) {
-                                        ui.label(format!("  Distance: {:.1}", distance));
-                                    }
+                                if let Some(distances) = &mesh.lod_distances
+                                    && let Some(distance) = distances.get(idx)
+                                {
+                                    ui.label(format!("  Distance: {:.1}", distance));
                                 }
 
                                 ui.separator();
@@ -201,18 +201,18 @@ impl LodEditorState {
                                     ui.separator();
 
                                     // Distance threshold editor
-                                    if let Some(distances) = mesh.lod_distances.as_mut() {
-                                        if lod_idx < distances.len() {
-                                            ui.horizontal(|ui| {
-                                                ui.label("Switch Distance:");
-                                                ui.add(
-                                                    egui::DragValue::new(&mut distances[lod_idx])
-                                                        .speed(0.5)
-                                                        .range(0.0..=1000.0)
-                                                        .suffix(" units"),
-                                                );
-                                            });
-                                        }
+                                    if let Some(distances) = mesh.lod_distances.as_mut()
+                                        && lod_idx < distances.len()
+                                    {
+                                        ui.horizontal(|ui| {
+                                            ui.label("Switch Distance:");
+                                            ui.add(
+                                                egui::DragValue::new(&mut distances[lod_idx])
+                                                    .speed(0.5)
+                                                    .range(0.0..=1000.0)
+                                                    .suffix(" units"),
+                                            );
+                                        });
                                     }
 
                                     ui.separator();
@@ -253,11 +253,11 @@ impl LodEditorState {
         });
 
         // Generate LOD dialog
-        if self.show_generate_dialog {
-            if let Some(lod_action) = self.show_generate_dialog(ui.ctx()) {
-                action = Some(lod_action);
-                self.show_generate_dialog = false;
-            }
+        if self.show_generate_dialog
+            && let Some(lod_action) = self.show_generate_dialog(ui.ctx())
+        {
+            action = Some(lod_action);
+            self.show_generate_dialog = false;
         }
 
         action

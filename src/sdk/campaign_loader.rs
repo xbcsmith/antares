@@ -801,10 +801,10 @@ impl Campaign {
     ) -> Option<crate::domain::types::MapId> {
         let name_lower = name.to_lowercase();
         for map_id in db.maps.all_maps() {
-            if let Some(map) = db.maps.get_map(map_id) {
-                if map.name.to_lowercase() == name_lower {
-                    return Some(map_id);
-                }
+            if let Some(map) = db.maps.get_map(map_id)
+                && map.name.to_lowercase() == name_lower
+            {
+                return Some(map_id);
             }
         }
         None
@@ -895,19 +895,19 @@ impl CampaignLoader {
             let entry = entry?;
             let path = entry.path();
 
-            if path.is_dir() {
-                if let Ok(campaign) = Campaign::load(&path) {
-                    let errors = campaign.validate_structure();
-                    campaigns.push(CampaignInfo {
-                        id: campaign.id.clone(),
-                        name: campaign.name.clone(),
-                        version: campaign.version.clone(),
-                        author: campaign.author.clone(),
-                        description: campaign.description.clone(),
-                        is_valid: errors.is_empty(),
-                        path: path.clone(),
-                    });
-                }
+            if path.is_dir()
+                && let Ok(campaign) = Campaign::load(&path)
+            {
+                let errors = campaign.validate_structure();
+                campaigns.push(CampaignInfo {
+                    id: campaign.id.clone(),
+                    name: campaign.name.clone(),
+                    version: campaign.version.clone(),
+                    author: campaign.author.clone(),
+                    description: campaign.description.clone(),
+                    is_valid: errors.is_empty(),
+                    path: path.clone(),
+                });
             }
         }
 

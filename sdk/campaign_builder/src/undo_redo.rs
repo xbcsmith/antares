@@ -443,13 +443,14 @@ impl UndoRedoManager {
     ///
     /// The undone command is pushed to the redo stack so it can be re-applied.
     pub(crate) fn undo(&mut self, data: &mut CampaignData) -> Result<String, String> {
-        if let Some(command) = self.stack.pop_undo() {
-            let description = command.description();
-            command.undo(data).map_err(|e| e.to_string())?;
-            self.stack.push_to_redo(command);
-            Ok(description)
-        } else {
-            Err("Nothing to undo".to_string())
+        match self.stack.pop_undo() {
+            Some(command) => {
+                let description = command.description();
+                command.undo(data).map_err(|e| e.to_string())?;
+                self.stack.push_to_redo(command);
+                Ok(description)
+            }
+            _ => Err("Nothing to undo".to_string()),
         }
     }
 
@@ -457,13 +458,14 @@ impl UndoRedoManager {
     ///
     /// The redone command is pushed back to the undo stack.
     pub(crate) fn redo(&mut self, data: &mut CampaignData) -> Result<String, String> {
-        if let Some(command) = self.stack.pop_redo() {
-            let description = command.description();
-            command.execute(data).map_err(|e| e.to_string())?;
-            self.stack.push_to_undo(command);
-            Ok(description)
-        } else {
-            Err("Nothing to redo".to_string())
+        match self.stack.pop_redo() {
+            Some(command) => {
+                let description = command.description();
+                command.execute(data).map_err(|e| e.to_string())?;
+                self.stack.push_to_undo(command);
+                Ok(description)
+            }
+            _ => Err("Nothing to redo".to_string()),
         }
     }
 

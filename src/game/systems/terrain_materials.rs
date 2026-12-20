@@ -21,8 +21,8 @@
 use crate::application::resources::GameContent;
 use crate::domain::types::TerrainId;
 use crate::domain::world::terrain::{
-    builtin_terrain_db, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA,
-    TERRAIN_MOUNTAIN, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
+    TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER, builtin_terrain_db,
 };
 use crate::game::resources::TerrainMaterialCache;
 use bevy::prelude::*;
@@ -325,7 +325,7 @@ pub fn debug_terrain_texture_bindings_system(
             }
             350 => {
                 if let Ok(path) = std::env::var("ANTARES_DIAG_SCREENSHOT") {
-                    use bevy::render::view::screenshot::{save_to_disk, Screenshot};
+                    use bevy::render::view::screenshot::{Screenshot, save_to_disk};
                     commands
                         .spawn(Screenshot::primary_window())
                         .observe(save_to_disk(std::path::PathBuf::from(path)));

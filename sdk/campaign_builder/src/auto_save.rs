@@ -317,12 +317,12 @@ impl AutoSaveManager {
             let entry = entry?;
             let path = entry.path();
 
-            if let Some(filename) = path.file_name().and_then(|n| n.to_str()) {
-                if filename.starts_with(&prefix) && filename.ends_with(".ron") {
-                    if let Ok(recovery_file) = RecoveryFile::from_path(path) {
-                        backups.push(recovery_file);
-                    }
-                }
+            if let Some(filename) = path.file_name().and_then(|n| n.to_str())
+                && filename.starts_with(&prefix)
+                && filename.ends_with(".ron")
+                && let Ok(recovery_file) = RecoveryFile::from_path(path)
+            {
+                backups.push(recovery_file);
             }
         }
 
@@ -342,10 +342,10 @@ impl AutoSaveManager {
             let entry = entry?;
             let path = entry.path();
 
-            if path.extension().and_then(|e| e.to_str()) == Some("ron") {
-                if let Ok(recovery_file) = RecoveryFile::from_path(path) {
-                    recovery_files.push(recovery_file);
-                }
+            if path.extension().and_then(|e| e.to_str()) == Some("ron")
+                && let Ok(recovery_file) = RecoveryFile::from_path(path)
+            {
+                recovery_files.push(recovery_file);
             }
         }
 

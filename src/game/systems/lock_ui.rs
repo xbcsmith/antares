@@ -20,13 +20,13 @@ use crate::application::resources::GameContent;
 use crate::domain::character::Character;
 use crate::domain::classes::ClassDatabase;
 use crate::domain::types::Position;
-use crate::domain::world::lock::{try_bash, try_lockpick, LockState, UnlockOutcome};
 use crate::domain::world::MapEvent;
+use crate::domain::world::lock::{LockState, UnlockOutcome, try_bash, try_lockpick};
 use crate::game::resources::{GlobalState, LockInteractionPending};
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::ui_helpers::gated_button_selected;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Plugin
@@ -268,10 +268,8 @@ pub fn lock_prompt_input_system(
     if kb.just_pressed(KeyCode::Enter) || kb.just_pressed(KeyCode::Space) {
         match nav_state.focus {
             LockPromptFocus::PickLockButton => {
-                if can_lockpick {
-                    if let Some(party_index) = nav_state.selected_character {
-                        chosen_action = Some((LockAction::Lockpick, party_index));
-                    }
+                if can_lockpick && let Some(party_index) = nav_state.selected_character {
+                    chosen_action = Some((LockAction::Lockpick, party_index));
                 }
             }
             LockPromptFocus::BashButton => {
@@ -590,10 +588,10 @@ fn lock_action_system(
         );
 
         // Write the updated LockState back to the map.
-        if let Some(map) = global_state.0.world.get_current_map_mut() {
-            if let Some(ls) = map.lock_states.get_mut(lock_id.as_str()) {
-                *ls = lock_state;
-            }
+        if let Some(map) = global_state.0.world.get_current_map_mut()
+            && let Some(ls) = map.lock_states.get_mut(lock_id.as_str())
+        {
+            *ls = lock_state;
         }
 
         // Apply the outcome to world + party + log.
@@ -912,7 +910,7 @@ mod tests {
     use super::*;
     use crate::application::GameMode;
     use crate::domain::character::{Alignment, Character, Sex};
-    use crate::domain::world::lock::{LockState, UnlockOutcome, BASH_TRAP_INCREMENT};
+    use crate::domain::world::lock::{BASH_TRAP_INCREMENT, LockState, UnlockOutcome};
     use crate::domain::world::{Map, MapEvent, WallType};
     use rand::SeedableRng;
 
@@ -945,10 +943,10 @@ mod tests {
         map.add_event(position, event);
         map.lock_states
             .insert(lock_id.to_string(), LockState::new(lock_id));
-        if initial_trap_chance > 0 {
-            if let Some(ls) = map.lock_states.get_mut(lock_id) {
-                ls.trap_chance = initial_trap_chance;
-            }
+        if initial_trap_chance > 0
+            && let Some(ls) = map.lock_states.get_mut(lock_id)
+        {
+            ls.trap_chance = initial_trap_chance;
         }
         // Place a door tile so the door-opening logic has something to clear.
         if let Some(tile) = map.get_tile_mut(position) {
@@ -1326,12 +1324,13 @@ mod tests {
         let mut gs = make_game_state_with_event(position, event, lock_id, 0);
 
         // Confirm event exists before.
-        assert!(gs
-            .world
-            .get_current_map()
-            .unwrap()
-            .get_event(position)
-            .is_some());
+        assert!(
+            gs.world
+                .get_current_map()
+                .unwrap()
+                .get_event(position)
+                .is_some()
+        );
 
         apply_success(lock_id, position, &EventKind::Door, &mut gs);
 

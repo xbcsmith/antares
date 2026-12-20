@@ -30,8 +30,8 @@
 //! // state.show(ui, &mut creature, &variations);
 //! ```
 
-use antares::domain::visual::creature_variations::CreatureVariation;
 use antares::domain::visual::CreatureDefinition;
+use antares::domain::visual::creature_variations::CreatureVariation;
 use eframe::egui;
 
 /// State for the variation editor UI
@@ -220,11 +220,11 @@ impl VariationEditorState {
         });
 
         // Create variation dialog
-        if self.show_create_dialog {
-            if let Some(new_variation) = self.show_create_dialog(ui.ctx(), creature) {
-                action = Some(VariationAction::Create(new_variation));
-                self.show_create_dialog = false;
-            }
+        if self.show_create_dialog
+            && let Some(new_variation) = self.show_create_dialog(ui.ctx(), creature)
+        {
+            action = Some(VariationAction::Create(new_variation));
+            self.show_create_dialog = false;
         }
 
         action

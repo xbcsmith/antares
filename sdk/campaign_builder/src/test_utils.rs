@@ -264,10 +264,10 @@ pub fn scan_source_files(dir: impl AsRef<Path>) -> Vec<SourceFile> {
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
-            if path.extension().is_some_and(|ext| ext == "rs") {
-                if let Ok(content) = std::fs::read_to_string(&path) {
-                    files.push(SourceFile::new(path, content));
-                }
+            if path.extension().is_some_and(|ext| ext == "rs")
+                && let Ok(content) = std::fs::read_to_string(&path)
+            {
+                files.push(SourceFile::new(path, content));
             }
         }
     }

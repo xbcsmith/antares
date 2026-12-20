@@ -353,16 +353,16 @@ fn build_simplified_mesh(mesh: &MeshDefinition, triangle_indices: &[usize]) -> M
         vertex_map[old_idx] = new_idx;
         new_vertices.push(mesh.vertices[old_idx]);
 
-        if let Some(ref normals) = mesh.normals {
-            if old_idx < normals.len() {
-                new_normals.as_mut().unwrap().push(normals[old_idx]);
-            }
+        if let Some(ref normals) = mesh.normals
+            && old_idx < normals.len()
+        {
+            new_normals.as_mut().unwrap().push(normals[old_idx]);
         }
 
-        if let Some(ref uvs) = mesh.uvs {
-            if old_idx < uvs.len() {
-                new_uvs.as_mut().unwrap().push(uvs[old_idx]);
-            }
+        if let Some(ref uvs) = mesh.uvs
+            && old_idx < uvs.len()
+        {
+            new_uvs.as_mut().unwrap().push(uvs[old_idx]);
         }
     }
 

@@ -567,12 +567,12 @@ pub(super) fn show_npc_preview(
         .num_columns(2)
         .spacing([20.0, 4.0])
         .show(ui, |ui| {
-            if let Some(faction) = &npc.faction {
-                if !faction.trim().is_empty() {
-                    ui.label("Faction:");
-                    ui.label(faction.as_str());
-                    ui.end_row();
-                }
+            if let Some(faction) = &npc.faction
+                && !faction.trim().is_empty()
+            {
+                ui.label("Faction:");
+                ui.label(faction.as_str());
+                ui.end_row();
             }
 
             ui.label("Dialogue:");

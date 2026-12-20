@@ -10,13 +10,13 @@
 //! - Memory optimization strategies
 //! - Auto-tuning algorithms
 
-use antares::domain::visual::performance::{
-    analyze_batching, analyze_memory_usage, auto_tune_lod_distances, estimate_mesh_memory,
-    generate_lod_with_distances, BatchingConfig, LodGenerationConfig, MemoryOptimizationConfig,
-    MemoryStrategy,
-};
-use antares::domain::visual::texture_atlas::{estimate_atlas_size, generate_atlas, AtlasConfig};
 use antares::domain::visual::MeshDefinition;
+use antares::domain::visual::performance::{
+    BatchingConfig, LodGenerationConfig, MemoryOptimizationConfig, MemoryStrategy,
+    analyze_batching, analyze_memory_usage, auto_tune_lod_distances, estimate_mesh_memory,
+    generate_lod_with_distances,
+};
+use antares::domain::visual::texture_atlas::{AtlasConfig, estimate_atlas_size, generate_atlas};
 use std::collections::HashMap;
 
 /// Create a test mesh with specified complexity

@@ -349,39 +349,39 @@ pub fn export_mesh_to_obj_with_options(
     }
 
     // Write texture coordinates
-    if options.include_uvs {
-        if let Some(ref uvs) = mesh.uvs {
-            if options.include_comments {
-                writeln!(output, "# {} texture coordinates", uvs.len())?;
-            }
-            for uv in uvs {
-                writeln!(
-                    output,
-                    "vt {:.prec$} {:.prec$}",
-                    uv[0],
-                    uv[1],
-                    prec = options.float_precision
-                )?;
-            }
+    if options.include_uvs
+        && let Some(ref uvs) = mesh.uvs
+    {
+        if options.include_comments {
+            writeln!(output, "# {} texture coordinates", uvs.len())?;
+        }
+        for uv in uvs {
+            writeln!(
+                output,
+                "vt {:.prec$} {:.prec$}",
+                uv[0],
+                uv[1],
+                prec = options.float_precision
+            )?;
         }
     }
 
     // Write normals
-    if options.include_normals {
-        if let Some(ref normals) = mesh.normals {
-            if options.include_comments {
-                writeln!(output, "# {} normals", normals.len())?;
-            }
-            for normal in normals {
-                writeln!(
-                    output,
-                    "vn {:.prec$} {:.prec$} {:.prec$}",
-                    normal[0],
-                    normal[1],
-                    normal[2],
-                    prec = options.float_precision
-                )?;
-            }
+    if options.include_normals
+        && let Some(ref normals) = mesh.normals
+    {
+        if options.include_comments {
+            writeln!(output, "# {} normals", normals.len())?;
+        }
+        for normal in normals {
+            writeln!(
+                output,
+                "vn {:.prec$} {:.prec$} {:.prec$}",
+                normal[0],
+                normal[1],
+                normal[2],
+                prec = options.float_precision
+            )?;
         }
     }
 
@@ -954,12 +954,12 @@ fn parse_mtl_materials(
                 }
             }
             "map_Kd" => {
-                if let Some(material) = current_material.as_mut() {
-                    if let Some(texture_path) = parse_mtl_texture_reference(parts.as_slice()) {
-                        material.diffuse_texture_reference = Some(texture_path.clone());
-                        material.diffuse_texture_path =
-                            resolve_texture_path(source_path, &texture_path);
-                    }
+                if let Some(material) = current_material.as_mut()
+                    && let Some(texture_path) = parse_mtl_texture_reference(parts.as_slice())
+                {
+                    material.diffuse_texture_reference = Some(texture_path.clone());
+                    material.diffuse_texture_path =
+                        resolve_texture_path(source_path, &texture_path);
                 }
             }
             _ => {
@@ -1272,11 +1272,7 @@ fn derive_roughness(material: &ParsedMtlMaterial, metallic: f32) -> f32 {
         return (1.0 - normalized).clamp(0.04, 1.0);
     }
 
-    if metallic > 0.0 {
-        0.45
-    } else {
-        0.9
-    }
+    if metallic > 0.0 { 0.45 } else { 0.9 }
 }
 
 fn average_rgb(color: [f32; 3]) -> f32 {
@@ -1463,22 +1459,22 @@ fn validate_face_vertex_indices(
             )));
         }
 
-        if let Some(texture_index) = vertex_ref.texture_index {
-            if texture_index == 0 || texture_index > uv_count {
-                return Err(ObjError::InvalidIndex(format!(
-                    "Texture index {} out of range (1-{})",
-                    texture_index, uv_count
-                )));
-            }
+        if let Some(texture_index) = vertex_ref.texture_index
+            && (texture_index == 0 || texture_index > uv_count)
+        {
+            return Err(ObjError::InvalidIndex(format!(
+                "Texture index {} out of range (1-{})",
+                texture_index, uv_count
+            )));
         }
 
-        if let Some(normal_index) = vertex_ref.normal_index {
-            if normal_index == 0 || normal_index > normal_count {
-                return Err(ObjError::InvalidIndex(format!(
-                    "Normal index {} out of range (1-{})",
-                    normal_index, normal_count
-                )));
-            }
+        if let Some(normal_index) = vertex_ref.normal_index
+            && (normal_index == 0 || normal_index > normal_count)
+        {
+            return Err(ObjError::InvalidIndex(format!(
+                "Normal index {} out of range (1-{})",
+                normal_index, normal_count
+            )));
         }
     }
 

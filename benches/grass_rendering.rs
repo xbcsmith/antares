@@ -9,7 +9,7 @@
 use std::time::Instant;
 
 use antares::game::systems::advanced_grass::{
-    grass_distance_culling_system, grass_lod_system, GrassBlade, GrassCluster, GrassRenderConfig,
+    GrassBlade, GrassCluster, GrassRenderConfig, grass_distance_culling_system, grass_lod_system,
 };
 use bevy::prelude::*;
 

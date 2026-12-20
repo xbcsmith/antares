@@ -8,8 +8,8 @@
 //! normals across adjacent chunks.
 
 use crate::domain::types::Position;
-use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use crate::domain::world::Map;
+use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use crate::game::systems::terrain_height::TerrainHeightField;
 use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
@@ -371,7 +371,7 @@ fn tile_linear_rgb(map: &Map, terrain_db: &TerrainDatabase, tx: i32, tz: i32) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GRASS, TERRAIN_MOUNTAIN};
+    use crate::domain::world::terrain::{TERRAIN_GRASS, TERRAIN_MOUNTAIN, builtin_terrain_db};
     use crate::game::systems::terrain_height::DEFAULT_TERRAIN_SUBDIVISIONS;
     use bevy::mesh::VertexAttributeValues;
 

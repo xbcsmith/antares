@@ -5,10 +5,10 @@
 
 use antares::domain::campaign::LevelUpMode;
 use antares::domain::character::{AttributePair, AttributePair16, Stats};
+use antares::domain::combat::SpecialEffect;
 use antares::domain::combat::database::MonsterDefinition;
 use antares::domain::combat::monster::{LootTable, MonsterCondition, MonsterResistances};
 use antares::domain::combat::types::{Attack, AttackType};
-use antares::domain::combat::SpecialEffect;
 use antares::domain::conditions::ConditionDefinition;
 use antares::domain::dialogue::DialogueTree;
 use antares::domain::magic::types::{Spell, SpellContext, SpellSchool, SpellTarget};

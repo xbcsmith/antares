@@ -12,7 +12,7 @@
 //! See `docs/reference/architecture.md` Section 4 for core data structures.
 //! See `docs/explanation/engine_sdk_support_plan.md` for implementation details.
 
-use crate::domain::character::{Character, Equipment, EquipmentSlot, AC_DEFAULT, AC_MAX, AC_MIN};
+use crate::domain::character::{AC_DEFAULT, AC_MAX, AC_MIN, Character, Equipment, EquipmentSlot};
 use crate::domain::classes::ClassDatabase;
 use crate::domain::items::ItemDatabase;
 use crate::domain::proficiency::has_proficiency_union;
@@ -334,10 +334,10 @@ pub fn calculate_armor_class(equipment: &Equipment, item_db: &ItemDatabase) -> u
     .into_iter()
     .flatten()
     {
-        if let Some(item) = item_db.get_item(item_id) {
-            if let ItemType::Armor(data) = &item.item_type {
-                total = total.saturating_add(data.ac_bonus as u32);
-            }
+        if let Some(item) = item_db.get_item(item_id)
+            && let ItemType::Armor(data) = &item.item_type
+        {
+            total = total.saturating_add(data.ac_bonus as u32);
         }
     }
 

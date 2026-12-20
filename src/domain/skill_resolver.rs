@@ -61,8 +61,8 @@ use crate::domain::character::Character;
 use crate::domain::classes::ClassDatabase;
 use crate::domain::races::RaceDatabase;
 use crate::domain::skills::{
-    rank_for_level, CharacterSkillRanks, SkillBreakdown, SkillBreakdownEntry, SkillDatabase,
-    SkillError, SkillGrant, SkillGrantSource, SkillId, SkillRank,
+    CharacterSkillRanks, SkillBreakdown, SkillBreakdownEntry, SkillDatabase, SkillError,
+    SkillGrant, SkillGrantSource, SkillId, SkillRank, rank_for_level,
 };
 
 // ===== SkillResolverContext =====

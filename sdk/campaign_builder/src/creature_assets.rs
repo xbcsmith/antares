@@ -794,9 +794,11 @@ mod tests {
         let creatures = manager.load_all_creatures().unwrap();
         assert_eq!(creatures.len(), 3);
         assert!(creatures.iter().any(|c| c.id == 4 && c.name == "DireWolf"));
-        assert!(creatures
-            .iter()
-            .any(|c| c.id == 5 && c.name == "DireWolfLeader"));
+        assert!(
+            creatures
+                .iter()
+                .any(|c| c.id == 5 && c.name == "DireWolfLeader")
+        );
         assert!(creatures.iter().any(|c| c.id == 12 && c.name == "Wolf"));
     }
 

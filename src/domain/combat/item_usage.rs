@@ -306,42 +306,42 @@ pub fn execute_item_use_by_slot<R: Rng>(
             .get(inventory_index)
             .map(|s| s.item_id);
 
-        if let Some(iid) = slot_item_id {
-            if let Some(item) = content.items.get_item(iid) {
-                let is_spell_charged = item.spell_effect.is_some()
-                    && item.max_charges > 0
-                    && !matches!(item.item_type, ItemType::Consumable(_));
-                if is_spell_charged {
-                    use crate::application::ActiveSpells;
-                    // We need an ActiveSpells but the combat path doesn't carry
-                    // one; create a temporary one so the spell pipeline compiles.
-                    // Callers that want buff tracking must use
-                    // `execute_charged_item_spell` directly with their own
-                    // `ActiveSpells`.
-                    let mut temp_active = ActiveSpells::new();
-                    let spell_result =
-                        crate::domain::combat::spell_casting::execute_charged_item_spell(
-                            combat_state,
-                            user,
-                            inventory_index,
-                            target,
-                            &mut temp_active,
-                            content,
-                            rng,
-                        )
-                        .map_err(|e| ItemUseError::Other(e.to_string()))?;
+        if let Some(iid) = slot_item_id
+            && let Some(item) = content.items.get_item(iid)
+        {
+            let is_spell_charged = item.spell_effect.is_some()
+                && item.max_charges > 0
+                && !matches!(item.item_type, ItemType::Consumable(_));
+            if is_spell_charged {
+                use crate::application::ActiveSpells;
+                // We need an ActiveSpells but the combat path doesn't carry
+                // one; create a temporary one so the spell pipeline compiles.
+                // Callers that want buff tracking must use
+                // `execute_charged_item_spell` directly with their own
+                // `ActiveSpells`.
+                let mut temp_active = ActiveSpells::new();
+                let spell_result =
+                    crate::domain::combat::spell_casting::execute_charged_item_spell(
+                        combat_state,
+                        user,
+                        inventory_index,
+                        target,
+                        &mut temp_active,
+                        content,
+                        rng,
+                    )
+                    .map_err(|e| ItemUseError::Other(e.to_string()))?;
 
-                    let msg = spell_result.effect_message.clone();
-                    let res = ItemUseResult::success(msg);
-                    let final_res = if let Some(dmg) = spell_result.damage {
-                        res.with_damage(dmg, spell_result.affected_targets.clone())
-                    } else if let Some(hp) = spell_result.healing {
-                        res.with_healing(hp, spell_result.affected_targets.clone())
-                    } else {
-                        res
-                    };
-                    return Ok(final_res);
-                }
+                let msg = spell_result.effect_message.clone();
+                let res = ItemUseResult::success(msg);
+                let final_res = if let Some(dmg) = spell_result.damage {
+                    res.with_damage(dmg, spell_result.affected_targets.clone())
+                } else if let Some(hp) = spell_result.healing {
+                    res.with_healing(hp, spell_result.affected_targets.clone())
+                } else {
+                    res
+                };
+                return Ok(final_res);
             }
         }
     }

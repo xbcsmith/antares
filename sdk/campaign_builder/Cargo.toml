@@ -1,7 +1,7 @@
 [package]
 name = "campaign_builder"
 version = "0.1.0"
-edition = "2021"
+edition = "2024"
 authors = ["Antares Contributors"]
 description = "Campaign Builder - Visual editor for creating Antares campaigns"
 license = "MIT"

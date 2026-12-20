@@ -59,17 +59,17 @@
 use crate::creature_assets::CreatureAssetManager;
 use crate::dialogue_editor::{DialogueEditorState, MerchantDialogueUpdate};
 use crate::ui_helpers::{
-    autocomplete_creature_selector, autocomplete_portrait_selector, extract_portrait_candidates,
-    show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
-    ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, autocomplete_creature_selector, autocomplete_portrait_selector,
+    extract_portrait_candidates, show_standard_list_item,
 };
+use antares::domain::CreatureId;
 use antares::domain::dialogue::{DialogueAction, DialogueId, DialogueTree};
 use antares::domain::inventory::{NpcEconomySettings, ServiceCatalog};
 use antares::domain::quest::{Quest, QuestId};
 use antares::domain::skills::SkillDefinition;
 use antares::domain::world::npc_runtime::MerchantStockTemplate;
 use antares::domain::world::{NpcDefinition, SpriteReference};
-use antares::domain::CreatureId;
 use antares::sdk::tool_config::DisplayConfig;
 use eframe::egui;
 use serde::{Deserialize, Serialize};
@@ -545,33 +545,32 @@ impl NpcEditorState {
         let mut needs_save = false;
 
         // Show portrait grid picker popup if open
-        if self.portrait_picker_open {
-            if let Some(selected_id) =
+        if self.portrait_picker_open
+            && let Some(selected_id) =
                 self.show_portrait_grid_picker(ui.ctx(), npc_ctx.campaign_dir)
-            {
-                self.edit_buffer.portrait_id = selected_id;
-                needs_save = true;
-                // Persist the selected portrait into the autocomplete buffer so the input
-                // shows the new selection immediately (avoids stale typed text).
-                crate::ui_helpers::store_autocomplete_buffer(
-                    ui.ctx(),
-                    egui::Id::new("autocomplete:portrait:npc_edit_portrait".to_string()),
-                    &self.edit_buffer.portrait_id,
-                );
-            }
+        {
+            self.edit_buffer.portrait_id = selected_id;
+            needs_save = true;
+            // Persist the selected portrait into the autocomplete buffer so the input
+            // shows the new selection immediately (avoids stale typed text).
+            crate::ui_helpers::store_autocomplete_buffer(
+                ui.ctx(),
+                egui::Id::new("autocomplete:portrait:npc_edit_portrait".to_string()),
+                &self.edit_buffer.portrait_id,
+            );
         }
 
         // Show sprite sheet picker popup if open
-        if self.sprite_picker_open {
-            if let Some(selected) = self.show_sprite_sheet_picker(ui.ctx(), npc_ctx.campaign_dir) {
-                self.edit_buffer.sprite_sheet = selected;
-                needs_save = true;
-                crate::ui_helpers::store_autocomplete_buffer(
-                    ui.ctx(),
-                    egui::Id::new("autocomplete:sprite:npc_edit_sprite".to_string()),
-                    &self.edit_buffer.sprite_sheet,
-                );
-            }
+        if self.sprite_picker_open
+            && let Some(selected) = self.show_sprite_sheet_picker(ui.ctx(), npc_ctx.campaign_dir)
+        {
+            self.edit_buffer.sprite_sheet = selected;
+            needs_save = true;
+            crate::ui_helpers::store_autocomplete_buffer(
+                ui.ctx(),
+                egui::Id::new("autocomplete:sprite:npc_edit_sprite".to_string()),
+                &self.edit_buffer.sprite_sheet,
+            );
         }
 
         // Toolbar
@@ -912,15 +911,14 @@ impl NpcEditorState {
                                         .with_tooltip("Has dialogue tree"),
                                 );
                             }
-                            if let Some(faction) = npc.faction.as_deref() {
-                                if !faction.trim().is_empty() {
+                            if let Some(faction) = npc.faction.as_deref()
+                                && !faction.trim().is_empty() {
                                     badges.push(
                                         MetadataBadge::new(format!("Faction:{}", faction))
                                             .with_color(egui::Color32::from_rgb(170, 170, 200))
                                             .with_tooltip("NPC faction"),
                                     );
                                 }
-                            }
 
                             let config = StandardListItemConfig::new(&npc.name)
                                 .with_badges(badges)
@@ -996,14 +994,14 @@ impl NpcEditorState {
                     }
                 }
                 ItemAction::Export => {
-                    if idx < self.npcs.len() {
-                        if let Ok(ron_str) = ron::ser::to_string_pretty(
+                    if idx < self.npcs.len()
+                        && let Ok(ron_str) = ron::ser::to_string_pretty(
                             &self.npcs[idx],
                             ron::ser::PrettyConfig::default(),
-                        ) {
-                            self.import_buffer = ron_str;
-                            self.show_import_dialog = true;
-                        }
+                        )
+                    {
+                        self.import_buffer = ron_str;
+                        self.show_import_dialog = true;
                     }
                 }
                 ItemAction::None => {}
@@ -1486,8 +1484,7 @@ impl NpcEditorState {
                                 egui::Button::new("Open assigned dialogue"),
                             )
                             .clicked()
-                        {
-                            if let Ok(dialogue_id) =
+                            && let Ok(dialogue_id) =
                                 self.edit_buffer.dialogue_id.parse::<DialogueId>()
                             {
                                 self.requested_open_dialogue = Some(dialogue_id);
@@ -1496,7 +1493,6 @@ impl NpcEditorState {
                                     dialogue_id
                                 ));
                             }
-                        }
                     });
 
                     ui.small(
@@ -2267,16 +2263,15 @@ impl NpcEditorState {
                     }
                 }
                 NpcEditorMode::Edit => {
-                    if let Some(selected_idx) = self.selected_npc {
-                        if self
+                    if let Some(selected_idx) = self.selected_npc
+                        && self
                             .npcs
                             .iter()
                             .enumerate()
                             .any(|(idx, n)| idx != selected_idx && n.id == self.edit_buffer.id)
-                        {
-                            self.validation_errors
-                                .push(format!("ID '{}' already exists", self.edit_buffer.id));
-                        }
+                    {
+                        self.validation_errors
+                            .push(format!("ID '{}' already exists", self.edit_buffer.id));
                     }
                 }
                 _ => {}
@@ -2375,13 +2370,12 @@ impl NpcEditorState {
                         for skill_id in &self.edit_buffer.trainable_skill_ids {
                             if let Some(skill) =
                                 self.available_skills.iter().find(|s| s.id == *skill_id)
+                                && max_rank > skill.max_rank
                             {
-                                if max_rank > skill.max_rank {
-                                    self.validation_errors.push(format!(
-                                        "Skill training max rank {} exceeds skill '{}' max rank {}",
-                                        max_rank, skill_id, skill.max_rank
-                                    ));
-                                }
+                                self.validation_errors.push(format!(
+                                    "Skill training max rank {} exceeds skill '{}' max rank {}",
+                                    max_rank, skill_id, skill.max_rank
+                                ));
                             }
                         }
                     }
@@ -2700,17 +2694,15 @@ impl NpcEditorState {
         // externally in a previous session), clear the stale id so that
         // ensure_merchant_dialogue_for_npc creates a fresh tree instead of
         // returning an error such as "Assigned dialogue X was not found".
-        if !self.edit_buffer.dialogue_id.trim().is_empty() {
-            if let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>() {
-                if !self
-                    .merchant_dialogue_editor
-                    .dialogues
-                    .iter()
-                    .any(|d| d.id == stale_id)
-                {
-                    self.edit_buffer.dialogue_id.clear();
-                }
-            }
+        if !self.edit_buffer.dialogue_id.trim().is_empty()
+            && let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>()
+            && !self
+                .merchant_dialogue_editor
+                .dialogues
+                .iter()
+                .any(|d| d.id == stale_id)
+        {
+            self.edit_buffer.dialogue_id.clear();
         }
 
         let mut npc = NpcDefinition {
@@ -2828,18 +2820,13 @@ impl NpcEditorState {
                     {
                         for node in dialogue.nodes.values_mut() {
                             for action in &mut node.actions {
-                                if let DialogueAction::OpenMerchant {
-                                    npc_id: ref mut target,
-                                } = action
-                                {
+                                if let DialogueAction::OpenMerchant { npc_id: target } = action {
                                     *target = correct_npc_id.clone();
                                 }
                             }
                             for choice in &mut node.choices {
                                 for action in &mut choice.actions {
-                                    if let DialogueAction::OpenMerchant {
-                                        npc_id: ref mut target,
-                                    } = action
+                                    if let DialogueAction::OpenMerchant { npc_id: target } = action
                                     {
                                         *target = correct_npc_id.clone();
                                     }
@@ -3202,17 +3189,15 @@ impl NpcEditorState {
 
         // Clear a stale dialogue_id (tree no longer exists) so that
         // ensure_trainer_dialogue_for_npc creates a fresh tree instead.
-        if !self.edit_buffer.dialogue_id.trim().is_empty() {
-            if let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>() {
-                if !self
-                    .merchant_dialogue_editor
-                    .dialogues
-                    .iter()
-                    .any(|d| d.id == stale_id)
-                {
-                    self.edit_buffer.dialogue_id.clear();
-                }
-            }
+        if !self.edit_buffer.dialogue_id.trim().is_empty()
+            && let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>()
+            && !self
+                .merchant_dialogue_editor
+                .dialogues
+                .iter()
+                .any(|d| d.id == stale_id)
+        {
+            self.edit_buffer.dialogue_id.clear();
         }
 
         let mut npc = NpcDefinition {
@@ -3377,10 +3362,9 @@ impl NpcEditorState {
             MerchantDialogueUpdate::CreatedNew { dialogue_id } => {
                 format!("Created trainer dialogue {} for '{}'", dialogue_id, npc.id)
             }
-            MerchantDialogueUpdate::AugmentedExisting { dialogue_id } => format!(
-                "Repaired trainer dialogue {} for '{}'",
-                dialogue_id, npc.id
-            ),
+            MerchantDialogueUpdate::AugmentedExisting { dialogue_id } => {
+                format!("Repaired trainer dialogue {} for '{}'", dialogue_id, npc.id)
+            }
             MerchantDialogueUpdate::RemovedMerchantContent { dialogue_id } => format!(
                 "Removed SDK-managed trainer content from dialogue {} for '{}'; non-trainer dialogue content was preserved",
                 dialogue_id, npc.id
@@ -3540,17 +3524,15 @@ impl NpcEditorState {
 
         // Clear a stale dialogue_id (tree no longer exists) so that
         // ensure_skill_trainer_dialogue_for_npc creates a fresh tree instead.
-        if !self.edit_buffer.dialogue_id.trim().is_empty() {
-            if let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>() {
-                if !self
-                    .merchant_dialogue_editor
-                    .dialogues
-                    .iter()
-                    .any(|d| d.id == stale_id)
-                {
-                    self.edit_buffer.dialogue_id.clear();
-                }
-            }
+        if !self.edit_buffer.dialogue_id.trim().is_empty()
+            && let Ok(stale_id) = self.edit_buffer.dialogue_id.parse::<DialogueId>()
+            && !self
+                .merchant_dialogue_editor
+                .dialogues
+                .iter()
+                .any(|d| d.id == stale_id)
+        {
+            self.edit_buffer.dialogue_id.clear();
         }
 
         let mut npc = NpcDefinition {
@@ -4060,10 +4042,12 @@ mod tests {
         state.mode = NpcEditorMode::Add;
         state.edit_buffer.id = "123invalid".to_string();
         state.validate_edit_buffer();
-        assert!(state
-            .validation_errors
-            .iter()
-            .any(|e| e.contains("must start")));
+        assert!(
+            state
+                .validation_errors
+                .iter()
+                .any(|e| e.contains("must start"))
+        );
     }
 
     #[test]
@@ -5088,10 +5072,12 @@ mod tests {
         state.validate_edit_buffer();
 
         assert!(!state.validation_errors.is_empty());
-        assert!(state
-            .validation_errors
-            .iter()
-            .any(|e| e.contains("already exists")));
+        assert!(
+            state
+                .validation_errors
+                .iter()
+                .any(|e| e.contains("already exists"))
+        );
     }
 
     #[test]

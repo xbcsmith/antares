@@ -7,8 +7,8 @@
 //! in isolation from any mesh-editing types.
 
 use antares::domain::visual::MeshDefinition;
-use campaign_builder::mesh_obj_io::{export_mesh_to_obj, import_mesh_from_obj, ObjExportOptions};
-use campaign_builder::mesh_validation::{is_valid_mesh, validate_mesh, MeshError};
+use campaign_builder::mesh_obj_io::{ObjExportOptions, export_mesh_to_obj, import_mesh_from_obj};
+use campaign_builder::mesh_validation::{MeshError, is_valid_mesh, validate_mesh};
 
 // ============================================================================
 // Helper Functions
@@ -67,10 +67,12 @@ fn test_validation_no_vertices() {
     mesh.vertices.clear();
     let report = validate_mesh(&mesh);
     assert!(!report.is_valid());
-    assert!(report
-        .errors
-        .iter()
-        .any(|e| matches!(e, MeshError::NoVertices)));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| matches!(e, MeshError::NoVertices))
+    );
 }
 
 #[test]
@@ -79,10 +81,12 @@ fn test_validation_no_indices() {
     mesh.indices.clear();
     let report = validate_mesh(&mesh);
     assert!(!report.is_valid());
-    assert!(report
-        .errors
-        .iter()
-        .any(|e| matches!(e, MeshError::NoIndices)));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| matches!(e, MeshError::NoIndices))
+    );
 }
 
 #[test]
@@ -91,10 +95,12 @@ fn test_validation_invalid_index() {
     mesh.indices = vec![0, 1, 99]; // Index 99 out of range
     let report = validate_mesh(&mesh);
     assert!(!report.is_valid());
-    assert!(report
-        .errors
-        .iter()
-        .any(|e| matches!(e, MeshError::InvalidIndex { .. })));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| matches!(e, MeshError::InvalidIndex { .. }))
+    );
 }
 
 #[test]
@@ -103,10 +109,12 @@ fn test_validation_degenerate_triangle() {
     mesh.vertices = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
     let report = validate_mesh(&mesh);
     assert!(!report.is_valid());
-    assert!(report
-        .errors
-        .iter()
-        .any(|e| matches!(e, MeshError::DegenerateTriangle { .. })));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| matches!(e, MeshError::DegenerateTriangle { .. }))
+    );
 }
 
 #[test]
@@ -115,10 +123,12 @@ fn test_validation_mismatched_normals() {
     mesh.normals = Some(vec![[0.0, 1.0, 0.0]]); // Only 1 normal for 3 vertices
     let report = validate_mesh(&mesh);
     assert!(!report.is_valid());
-    assert!(report
-        .errors
-        .iter()
-        .any(|e| matches!(e, MeshError::MismatchedNormalCount { .. })));
+    assert!(
+        report
+            .errors
+            .iter()
+            .any(|e| matches!(e, MeshError::MismatchedNormalCount { .. }))
+    );
 }
 
 #[test]

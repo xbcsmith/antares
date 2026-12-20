@@ -18,7 +18,7 @@
 
 use antares::domain::classes::ClassDatabase;
 use antares::domain::items::{ArmorClassification, WeaponClassification};
-use antares::domain::proficiency::{has_proficiency_union, ProficiencyDatabase, ProficiencyId};
+use antares::domain::proficiency::{ProficiencyDatabase, ProficiencyId, has_proficiency_union};
 use antares::domain::races::RaceDatabase;
 use std::path::PathBuf;
 

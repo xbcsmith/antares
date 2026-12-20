@@ -1107,10 +1107,11 @@ mod tests {
         assert_eq!(saved[0].file_path, path);
         assert_eq!(saved[0].name, "Renamed Wolf");
         assert!(read(&dir, path).contains("Renamed Wolf"));
-        assert!(!dir
-            .path()
-            .join("assets/creatures/renamed_wolf.ron")
-            .exists());
+        assert!(
+            !dir.path()
+                .join("assets/creatures/renamed_wolf.ron")
+                .exists()
+        );
     }
 
     #[test]

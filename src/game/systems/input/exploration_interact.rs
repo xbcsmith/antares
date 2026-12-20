@@ -12,16 +12,16 @@
 //! returns `true` when the interaction was handled and the calling system should
 //! consume the frame.
 
+use crate::application::GameState;
 use crate::application::dialogue::{EventInteractionContext, RecruitmentContext};
 use crate::application::quests::QuestProgressEvent;
 use crate::application::resources::GameContent;
-use crate::application::GameState;
 use crate::domain::dialogue::DialogueId;
 use crate::domain::transactions::pickup_item;
 use crate::domain::types::{ItemId, Position};
 use crate::domain::world::{MapEvent, WallType};
-use crate::game::components::furniture::DoorState;
 use crate::game::components::FurnitureEntity;
+use crate::game::components::furniture::DoorState;
 use crate::game::resources::LockInteractionPending;
 use crate::game::systems::dialogue::{
     PendingEventInteractionContext, PendingRecruitmentContext, StartDialogue,
@@ -200,10 +200,10 @@ pub fn try_interact_furniture_door(
                 furniture_entity.blocking = false;
                 door_transform.rotation =
                     Quat::from_rotation_y(door_state.base_rotation_y + std::f32::consts::FRAC_PI_2);
-                if let Some(map) = game_state.world.get_current_map_mut() {
-                    if let Some(tile) = map.get_tile_mut(tile_coord.0) {
-                        tile.blocked = false;
-                    }
+                if let Some(map) = game_state.world.get_current_map_mut()
+                    && let Some(tile) = map.get_tile_mut(tile_coord.0)
+                {
+                    tile.blocked = false;
                 }
                 info!("Unlocked and opened furniture door at {:?}", target);
             } else {
@@ -222,10 +222,10 @@ pub fn try_interact_furniture_door(
             };
             door_transform.rotation = Quat::from_rotation_y(angle);
 
-            if let Some(map) = game_state.world.get_current_map_mut() {
-                if let Some(tile) = map.get_tile_mut(tile_coord.0) {
-                    tile.blocked = !door_state.is_open;
-                }
+            if let Some(map) = game_state.world.get_current_map_mut()
+                && let Some(tile) = map.get_tile_mut(tile_coord.0)
+            {
+                tile.blocked = !door_state.is_open;
             }
 
             info!(
@@ -294,11 +294,11 @@ pub fn try_interact_locked_door_event(
         });
 
     if !is_locked {
-        if let Some(map) = game_state.world.get_current_map_mut() {
-            if let Some(tile) = map.get_tile_mut(target) {
-                tile.wall_type = WallType::None;
-                tile.blocked = false;
-            }
+        if let Some(map) = game_state.world.get_current_map_mut()
+            && let Some(tile) = map.get_tile_mut(target)
+        {
+            tile.wall_type = WallType::None;
+            tile.blocked = false;
         }
         info!("Previously unlocked door at {:?} opened", target);
         return true;
@@ -877,81 +877,79 @@ pub fn try_interact_adjacent_world_events(
         return true;
     };
 
-    if let Some(event) = map.get_event(party_position) {
-        if let MapEvent::Encounter { .. } = event {
-            info!(
-                "Interacting with encounter at current position {:?}",
-                party_position
-            );
-            map_event_messages.write(MapEventTriggered {
-                event: event.clone(),
-                position: party_position,
-            });
-            return true;
-        }
+    if let Some(event) = map.get_event(party_position)
+        && let MapEvent::Encounter { .. } = event
+    {
+        info!(
+            "Interacting with encounter at current position {:?}",
+            party_position
+        );
+        map_event_messages.write(MapEventTriggered {
+            event: event.clone(),
+            position: party_position,
+        });
+        return true;
     }
 
-    if let Some(event) = map.get_event(party_position) {
-        if let MapEvent::Container {
+    if let Some(event) = map.get_event(party_position)
+        && let MapEvent::Container {
             id,
             name,
             dialogue_id,
             ..
         } = event
-        {
-            info!(
-                "Interacting with container '{}' ({}) at current position {:?}",
-                id, name, party_position
+    {
+        info!(
+            "Interacting with container '{}' ({}) at current position {:?}",
+            id, name, party_position
+        );
+        if let Some(dlg_id) = dialogue_id {
+            let dlg_id = *dlg_id;
+            let event_clone = event.clone();
+            open_dialogue_for_event(
+                game_state,
+                dlg_id,
+                party_position,
+                start_dialogue_writer,
+                pending_event_context,
             );
-            if let Some(dlg_id) = dialogue_id {
-                let dlg_id = *dlg_id;
-                let event_clone = event.clone();
-                open_dialogue_for_event(
-                    game_state,
-                    dlg_id,
-                    party_position,
-                    start_dialogue_writer,
-                    pending_event_context,
-                );
-                let _ = event_clone;
-            } else {
-                map_event_messages.write(MapEventTriggered {
-                    event: event.clone(),
-                    position: party_position,
-                });
-            }
-            return true;
+            let _ = event_clone;
+        } else {
+            map_event_messages.write(MapEventTriggered {
+                event: event.clone(),
+                position: party_position,
+            });
         }
+        return true;
     }
 
-    if let Some(event) = map.get_event(party_position) {
-        if let MapEvent::Treasure {
+    if let Some(event) = map.get_event(party_position)
+        && let MapEvent::Treasure {
             name, dialogue_id, ..
         } = event
-        {
-            info!(
-                "Interacting with treasure '{}' at current position {:?}",
-                name, party_position
+    {
+        info!(
+            "Interacting with treasure '{}' at current position {:?}",
+            name, party_position
+        );
+        if let Some(dlg_id) = dialogue_id {
+            let dlg_id = *dlg_id;
+            let event_clone = event.clone();
+            open_dialogue_for_event(
+                game_state,
+                dlg_id,
+                party_position,
+                start_dialogue_writer,
+                pending_event_context,
             );
-            if let Some(dlg_id) = dialogue_id {
-                let dlg_id = *dlg_id;
-                let event_clone = event.clone();
-                open_dialogue_for_event(
-                    game_state,
-                    dlg_id,
-                    party_position,
-                    start_dialogue_writer,
-                    pending_event_context,
-                );
-                let _ = event_clone;
-            } else {
-                map_event_messages.write(MapEventTriggered {
-                    event: event.clone(),
-                    position: party_position,
-                });
-            }
-            return true;
+            let _ = event_clone;
+        } else {
+            map_event_messages.write(MapEventTriggered {
+                event: event.clone(),
+                position: party_position,
+            });
         }
+        return true;
     }
 
     for position in adjacent_tiles {
@@ -1080,11 +1078,11 @@ pub fn try_interact_plain_tile_door(game_state: &mut GameState, target: Position
         .unwrap_or(false);
 
     if has_plain_door {
-        if let Some(map) = game_state.world.get_current_map_mut() {
-            if let Some(tile) = map.get_tile_mut(target) {
-                tile.wall_type = WallType::None;
-                tile.blocked = false;
-            }
+        if let Some(map) = game_state.world.get_current_map_mut()
+            && let Some(tile) = map.get_tile_mut(target)
+        {
+            tile.wall_type = WallType::None;
+            tile.blocked = false;
         }
         info!("Opened door at {:?}", target);
         return true;
@@ -1158,11 +1156,11 @@ mod tests {
     fn test_try_interact_plain_tile_door_opens_tile() {
         let mut game_state = build_game_state();
 
-        if let Some(map) = game_state.world.get_current_map_mut() {
-            if let Some(tile) = map.get_tile_mut(Position::new(5, 4)) {
-                tile.wall_type = WallType::Door;
-                tile.blocked = true;
-            }
+        if let Some(map) = game_state.world.get_current_map_mut()
+            && let Some(tile) = map.get_tile_mut(Position::new(5, 4))
+        {
+            tile.wall_type = WallType::Door;
+            tile.blocked = true;
         }
 
         let handled = try_interact_plain_tile_door(&mut game_state, Position::new(5, 4));
@@ -1598,11 +1596,13 @@ mod tests {
         assert_eq!(tile.wall_type, WallType::None);
         assert!(!tile.blocked);
         assert!(map.get_event(Position::new(5, 4)).is_none());
-        assert!(!game_state.party.members[0]
-            .inventory
-            .items
-            .iter()
-            .any(|slot| slot.item_id == DOOR_KEY_ID));
+        assert!(
+            !game_state.party.members[0]
+                .inventory
+                .items
+                .iter()
+                .any(|slot| slot.item_id == DOOR_KEY_ID)
+        );
         assert!(lock_pending.lock_id.is_none());
     }
 

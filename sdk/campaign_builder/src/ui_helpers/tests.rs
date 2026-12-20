@@ -764,7 +764,7 @@ fn autocomplete_monster_selector_preserves_passed_buffer() {
     egui::CentralPanel::default().show(&mut root, |ui| {
         use antares::domain::character::{AttributePair, AttributePair16, Stats};
         use antares::domain::combat::database::MonsterDefinition;
-        use antares::domain::combat::{monster::MonsterCondition, LootTable, MonsterResistances};
+        use antares::domain::combat::{LootTable, MonsterResistances, monster::MonsterCondition};
 
         let monsters = vec![MonsterDefinition {
             id: 1,
@@ -1756,8 +1756,8 @@ fn test_extract_map_candidates_empty() {
 #[test]
 fn test_extract_npc_candidates() {
     use antares::domain::types::Position;
-    use antares::domain::world::npc::NpcPlacement;
     use antares::domain::world::Map;
+    use antares::domain::world::npc::NpcPlacement;
 
     let mut map1 = Map::new(1, "Town".to_string(), "Desc".to_string(), 10, 10);
     map1.npc_placements.push(NpcPlacement {

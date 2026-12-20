@@ -15,8 +15,8 @@
 //! Card count is dynamic and matches party size (1-6 members).
 //! Each card displays portrait, HP bar with overlay text, and conditions.
 
-use crate::application::resources::GameContent;
 use crate::application::GameMode;
+use crate::application::resources::GameContent;
 use crate::domain::character::{Condition, PARTY_MAX_SIZE};
 use crate::domain::combat::types::CombatantId;
 use crate::domain::conditions::ActiveCondition;
@@ -24,13 +24,13 @@ use crate::domain::types::{Direction, Position};
 use crate::game::components::inventory::{CharacterEntity, PartyEntities};
 use crate::game::resources::{CampaignFontHandles, GlobalState};
 use crate::game::systems::combat::{
-    CombatResource, CombatTurnState, CombatTurnStateResource, GroupTargetPending, GroupTargetSide,
-    ENEMY_CARD_HIGHLIGHT_COLOR,
+    CombatResource, CombatTurnState, CombatTurnStateResource, ENEMY_CARD_HIGHLIGHT_COLOR,
+    GroupTargetPending, GroupTargetSide,
 };
 use crate::game::systems::mouse_input;
 use crate::game::systems::ui_helpers::{
-    create_blank_rgba_image, resolve_card_background, text_style, CardConditionTint,
-    BODY_FONT_SIZE, LABEL_FONT_SIZE, UI_FONT_SIZE_SM,
+    BODY_FONT_SIZE, CardConditionTint, LABEL_FONT_SIZE, UI_FONT_SIZE_SM, create_blank_rgba_image,
+    resolve_card_background, text_style,
 };
 use bevy::prelude::*;
 use bevy::render::render_resource::Extent3d;
@@ -1849,10 +1849,10 @@ fn update_portraits(
                     return false;
                 }
                 // If the asset exists in the Assets<Image> storage, treat it as loaded.
-                if let Some(imgs) = &images {
-                    if imgs.get(handle.id()).is_some() {
-                        return true;
-                    }
+                if let Some(imgs) = &images
+                    && imgs.get(handle.id()).is_some()
+                {
+                    return true;
                 }
                 // Otherwise, if an AssetServer is available, consult its load state.
                 if let Some(server) = &asset_server {
@@ -1867,49 +1867,43 @@ fn update_portraits(
             };
 
             // Lookup by explicit portrait_id key first (if provided)
-            if !portrait_key.is_empty() {
-                if let Some(handle) = portraits.handles_by_name.get(&portrait_key) {
+            if !portrait_key.is_empty()
+                && let Some(handle) = portraits.handles_by_name.get(&portrait_key)
+            {
+                debug!(
+                    "update_portraits: slot {} found handle for key '{}' (handle id={:?})",
+                    portrait.party_index,
+                    portrait_key,
+                    handle.id()
+                );
+                if is_handle_loaded(handle) {
                     debug!(
-                        "update_portraits: slot {} found handle for key '{}' (handle id={:?})",
+                        "update_portraits: slot {} applying loaded portrait '{}' (handle id={:?})",
                         portrait.party_index,
                         portrait_key,
                         handle.id()
                     );
-                    if is_handle_loaded(handle) {
-                        debug!(
-                            "update_portraits: slot {} applying loaded portrait '{}' (handle id={:?})",
-                            portrait.party_index,
-                            portrait_key,
-                            handle.id()
-                        );
-                        set_portrait_image(&mut image_node, handle.clone(), Color::WHITE);
-                        bg_color.set_if_neq(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)));
-                        slot_cache[idx] = PortraitSlotCache {
-                            signature,
-                            resolved: true,
-                        };
-                        continue;
-                    } else {
-                        debug!(
-                            "update_portraits: slot {} found portrait '{}' but not yet loaded; showing placeholder color",
-                            portrait.party_index,
-                            portrait_key
-                        );
-                        // Keep placeholder until asset is fully loaded
-                        set_portrait_image(
-                            &mut image_node,
-                            Handle::<Image>::default(),
-                            Color::WHITE,
-                        );
-                        bg_color
-                            .set_if_neq(BackgroundColor(get_portrait_color(portrait_key.as_str())));
-                        // Still loading -> resolved=false so we retry every frame until it lands
-                        slot_cache[idx] = PortraitSlotCache {
-                            signature,
-                            resolved: false,
-                        };
-                        continue;
-                    }
+                    set_portrait_image(&mut image_node, handle.clone(), Color::WHITE);
+                    bg_color.set_if_neq(BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.0)));
+                    slot_cache[idx] = PortraitSlotCache {
+                        signature,
+                        resolved: true,
+                    };
+                    continue;
+                } else {
+                    debug!(
+                        "update_portraits: slot {} found portrait '{}' but not yet loaded; showing placeholder color",
+                        portrait.party_index, portrait_key
+                    );
+                    // Keep placeholder until asset is fully loaded
+                    set_portrait_image(&mut image_node, Handle::<Image>::default(), Color::WHITE);
+                    bg_color.set_if_neq(BackgroundColor(get_portrait_color(portrait_key.as_str())));
+                    // Still loading -> resolved=false so we retry every frame until it lands
+                    slot_cache[idx] = PortraitSlotCache {
+                        signature,
+                        resolved: false,
+                    };
+                    continue;
                 }
             }
 
@@ -1917,7 +1911,9 @@ fn update_portraits(
             let resolved = if let Some(handle) = portraits.handles_by_name.get(&name_key) {
                 debug!(
                     "update_portraits: slot {} fallback found handle for name '{}' (handle id={:?})",
-                    portrait.party_index, name_key, handle.id()
+                    portrait.party_index,
+                    name_key,
+                    handle.id()
                 );
                 if is_handle_loaded(handle) {
                     debug!(
@@ -2008,21 +2004,28 @@ fn ensure_portraits_loaded(
     let asset_server = match asset_server {
         Some(a) => a,
         None => {
-            debug!("ensure_portraits_loaded: no AssetServer available; skipping portrait load for campaign {}", campaign.id);
+            debug!(
+                "ensure_portraits_loaded: no AssetServer available; skipping portrait load for campaign {}",
+                campaign.id
+            );
             return;
         }
     };
 
     // If we've already loaded portraits for this campaign, nothing to do
-    if let Some(loaded_id) = &portraits.loaded_for_campaign {
-        if loaded_id == &campaign.id {
-            return;
-        }
+    if let Some(loaded_id) = &portraits.loaded_for_campaign
+        && loaded_id == &campaign.id
+    {
+        return;
     }
 
     let portraits_dir = campaign.root_path.join("assets/portraits");
     if !portraits_dir.exists() {
-        debug!("ensure_portraits_loaded: portraits_dir '{}' does not exist for campaign '{}', marking as loaded", portraits_dir.display(), campaign.id);
+        debug!(
+            "ensure_portraits_loaded: portraits_dir '{}' does not exist for campaign '{}', marking as loaded",
+            portraits_dir.display(),
+            campaign.id
+        );
         portraits.loaded_for_campaign = Some(campaign.id.clone());
         return;
     }
@@ -2036,129 +2039,129 @@ fn ensure_portraits_loaded(
 
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 let ext = ext.to_lowercase();
-                if ext == "png" || ext == "jpg" || ext == "jpeg" {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        debug!(
-                            "ensure_portraits_loaded: found portrait file: {}",
-                            path.display()
-                        );
+                if (ext == "png" || ext == "jpg" || ext == "jpeg")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                {
+                    debug!(
+                        "ensure_portraits_loaded: found portrait file: {}",
+                        path.display()
+                    );
 
-                        // Compute the path relative to the campaign root and load it via the campaign's
-                        // named AssetSource (`<campaign_id>://...`). This keeps asset references relative
-                        // to the campaign directory while ensuring they are approved by the AssetServer.
-                        //
-                        // Cascade through three normalisation strategies before giving up:
-                        //   1. Direct strip_prefix (fast; works when both paths share the same form).
-                        //   2. Canonicalize only campaign.root_path, then strip (handles symlinks or
-                        //      relative root_path joined against an absolute fs::read_dir result).
-                        //   3. Canonicalize both paths (last resort).
-                        // If all three fail we skip this file with a warning rather than falling back
-                        // to path.file_name() — a bare filename drops the directory structure and
-                        // causes asset_server.load() to look in the wrong location.
-                        let maybe_relative = path
-                            .strip_prefix(&campaign.root_path)
-                            .ok()
-                            .map(|p| p.to_path_buf())
-                            .or_else(|| {
-                                std::fs::canonicalize(&campaign.root_path).ok().and_then(
-                                    |abs_root| {
-                                        path.strip_prefix(&abs_root).ok().map(|p| p.to_path_buf())
-                                    },
-                                )
-                            })
-                            .or_else(|| {
-                                let abs_path = std::fs::canonicalize(&path).ok()?;
-                                let abs_root = std::fs::canonicalize(&campaign.root_path).ok()?;
-                                abs_path
-                                    .strip_prefix(&abs_root)
-                                    .ok()
-                                    .map(|p| p.to_path_buf())
-                            });
+                    // Compute the path relative to the campaign root and load it via the campaign's
+                    // named AssetSource (`<campaign_id>://...`). This keeps asset references relative
+                    // to the campaign directory while ensuring they are approved by the AssetServer.
+                    //
+                    // Cascade through three normalisation strategies before giving up:
+                    //   1. Direct strip_prefix (fast; works when both paths share the same form).
+                    //   2. Canonicalize only campaign.root_path, then strip (handles symlinks or
+                    //      relative root_path joined against an absolute fs::read_dir result).
+                    //   3. Canonicalize both paths (last resort).
+                    // If all three fail we skip this file with a warning rather than falling back
+                    // to path.file_name() — a bare filename drops the directory structure and
+                    // causes asset_server.load() to look in the wrong location.
+                    let maybe_relative = path
+                        .strip_prefix(&campaign.root_path)
+                        .ok()
+                        .map(|p| p.to_path_buf())
+                        .or_else(|| {
+                            std::fs::canonicalize(&campaign.root_path)
+                                .ok()
+                                .and_then(|abs_root| {
+                                    path.strip_prefix(&abs_root).ok().map(|p| p.to_path_buf())
+                                })
+                        })
+                        .or_else(|| {
+                            let abs_path = std::fs::canonicalize(&path).ok()?;
+                            let abs_root = std::fs::canonicalize(&campaign.root_path).ok()?;
+                            abs_path
+                                .strip_prefix(&abs_root)
+                                .ok()
+                                .map(|p| p.to_path_buf())
+                        });
 
-                        let relative_path = match maybe_relative {
-                            Some(p) => p,
-                            None => {
-                                warn!(
-                                    "ensure_portraits_loaded: cannot compute campaign-relative \
-                                     path for '{}' (campaign_root='{}'); skipping",
-                                    path.display(),
-                                    campaign.root_path.display()
-                                );
-                                continue;
-                            }
-                        };
-
-                        // Normalize separators to '/' for AssetPath parsing
-                        let rel_str = relative_path
-                            .components()
-                            .map(|c| c.as_os_str().to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .join("/");
-
-                        // Load relative to the campaign (BEVY_ASSET_ROOT points to the campaign directory)
-                        debug!(
-                            "ensure_portraits_loaded: loading portrait via relative asset path '{}' (abs={})",
-                            rel_str,
-                            path.display()
-                        );
-
-                        // Attempt a normal load first.
-                        let mut handle: Handle<Image> = asset_server.load(rel_str.clone());
-
-                        // Log immediate handle id and load state for debugging
-                        debug!(
-                            "ensure_portraits_loaded: after load(): handle id={:?}, load_state={:?}",
-                            handle.id(),
-                            asset_server.get_load_state(handle.id())
-                        );
-
-                        if handle == Handle::default() {
+                    let relative_path = match maybe_relative {
+                        Some(p) => p,
+                        None => {
                             warn!(
-                                "ensure_portraits_loaded: AssetServer returned default handle when loading '{}' (likely unapproved path or missing loader); attempting load_override (campaign='{}')",
+                                "ensure_portraits_loaded: cannot compute campaign-relative \
+                                     path for '{}' (campaign_root='{}'); skipping",
+                                path.display(),
+                                campaign.root_path.display()
+                            );
+                            continue;
+                        }
+                    };
+
+                    // Normalize separators to '/' for AssetPath parsing
+                    let rel_str = relative_path
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+
+                    // Load relative to the campaign (BEVY_ASSET_ROOT points to the campaign directory)
+                    debug!(
+                        "ensure_portraits_loaded: loading portrait via relative asset path '{}' (abs={})",
+                        rel_str,
+                        path.display()
+                    );
+
+                    // Attempt a normal load first.
+                    let mut handle: Handle<Image> = asset_server.load(rel_str.clone());
+
+                    // Log immediate handle id and load state for debugging
+                    debug!(
+                        "ensure_portraits_loaded: after load(): handle id={:?}, load_state={:?}",
+                        handle.id(),
+                        asset_server.get_load_state(handle.id())
+                    );
+
+                    if handle == Handle::default() {
+                        warn!(
+                            "ensure_portraits_loaded: AssetServer returned default handle when loading '{}' (likely unapproved path or missing loader); attempting load_override (campaign='{}')",
+                            rel_str, campaign.id
+                        );
+                        let override_handle: Handle<Image> = asset_server
+                            .load_builder()
+                            .override_unapproved()
+                            .load(rel_str.clone());
+
+                        debug!(
+                            "ensure_portraits_loaded: after load_override(): handle id={:?}, load_state={:?}",
+                            override_handle.id(),
+                            asset_server.get_load_state(override_handle.id())
+                        );
+
+                        if override_handle != Handle::default() {
+                            handle = override_handle;
+                        } else {
+                            warn!(
+                                "ensure_portraits_loaded: failed to load portrait '{}' for campaign '{}' (unapproved path or missing loader); skipping",
                                 rel_str, campaign.id
                             );
-                            let override_handle: Handle<Image> = asset_server
-                                .load_builder()
-                                .override_unapproved()
-                                .load(rel_str.clone());
-
-                            debug!(
-                                "ensure_portraits_loaded: after load_override(): handle id={:?}, load_state={:?}",
-                                override_handle.id(),
-                                asset_server.get_load_state(override_handle.id())
-                            );
-
-                            if override_handle != Handle::default() {
-                                handle = override_handle;
-                            } else {
-                                warn!(
-                                    "ensure_portraits_loaded: failed to load portrait '{}' for campaign '{}' (unapproved path or missing loader); skipping",
-                                    rel_str, campaign.id
-                                );
-                                continue;
-                            }
+                            continue;
                         }
+                    }
 
-                        // Only index non-default handles so we don't store transparent-placeholder handles
-                        // which would prevent later attempts to resolve the asset.
-                        if handle != Handle::default() {
-                            let key = stem.to_lowercase().replace(' ', "_");
-                            portraits
-                                .handles_by_name
-                                .insert(key.clone(), handle.clone());
-                            debug!(
-                                "ensure_portraits_loaded: indexed '{}' as key '{}' (handle id={:?})",
-                                path.display(),
-                                key,
-                                handle.id()
-                            );
-                        } else {
-                            // Defensive: shouldn't normally happen because of checks above.
-                            warn!(
-                                "ensure_portraits_loaded: skipping indexing of portrait '{}' (default handle)",
-                                rel_str
-                            );
-                        }
+                    // Only index non-default handles so we don't store transparent-placeholder handles
+                    // which would prevent later attempts to resolve the asset.
+                    if handle != Handle::default() {
+                        let key = stem.to_lowercase().replace(' ', "_");
+                        portraits
+                            .handles_by_name
+                            .insert(key.clone(), handle.clone());
+                        debug!(
+                            "ensure_portraits_loaded: indexed '{}' as key '{}' (handle id={:?})",
+                            path.display(),
+                            key,
+                            handle.id()
+                        );
+                    } else {
+                        // Defensive: shouldn't normally happen because of checks above.
+                        warn!(
+                            "ensure_portraits_loaded: skipping indexing of portrait '{}' (default handle)",
+                            rel_str
+                        );
                     }
                 }
             }
@@ -2215,10 +2218,10 @@ fn ensure_full_portraits_loaded(
     };
 
     // If we've already loaded full portraits for this campaign, nothing to do
-    if let Some(loaded_id) = &full_portraits.loaded_for_campaign {
-        if loaded_id == &campaign.id {
-            return;
-        }
+    if let Some(loaded_id) = &full_portraits.loaded_for_campaign
+        && loaded_id == &campaign.id
+    {
+        return;
     }
 
     let portraits_dir = campaign.root_path.join("assets/portraits/full");
@@ -2243,115 +2246,115 @@ fn ensure_full_portraits_loaded(
 
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 let ext = ext.to_lowercase();
-                if ext == "png" || ext == "jpg" || ext == "jpeg" {
-                    if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                        debug!(
-                            "ensure_full_portraits_loaded: found full portrait file: {}",
-                            path.display()
-                        );
+                if (ext == "png" || ext == "jpg" || ext == "jpeg")
+                    && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                {
+                    debug!(
+                        "ensure_full_portraits_loaded: found full portrait file: {}",
+                        path.display()
+                    );
 
-                        // Same three-stage normalisation as ensure_portraits_loaded.
-                        // Skips this file with a warning if no campaign-relative path
-                        // can be computed — avoids bare-filename fallback that drops
-                        // the directory structure and causes silent load failures.
-                        let maybe_relative = path
-                            .strip_prefix(&campaign.root_path)
-                            .ok()
-                            .map(|p| p.to_path_buf())
-                            .or_else(|| {
-                                std::fs::canonicalize(&campaign.root_path).ok().and_then(
-                                    |abs_root| {
-                                        path.strip_prefix(&abs_root).ok().map(|p| p.to_path_buf())
-                                    },
-                                )
-                            })
-                            .or_else(|| {
-                                let abs_path = std::fs::canonicalize(&path).ok()?;
-                                let abs_root = std::fs::canonicalize(&campaign.root_path).ok()?;
-                                abs_path
-                                    .strip_prefix(&abs_root)
-                                    .ok()
-                                    .map(|p| p.to_path_buf())
-                            });
+                    // Same three-stage normalisation as ensure_portraits_loaded.
+                    // Skips this file with a warning if no campaign-relative path
+                    // can be computed — avoids bare-filename fallback that drops
+                    // the directory structure and causes silent load failures.
+                    let maybe_relative = path
+                        .strip_prefix(&campaign.root_path)
+                        .ok()
+                        .map(|p| p.to_path_buf())
+                        .or_else(|| {
+                            std::fs::canonicalize(&campaign.root_path)
+                                .ok()
+                                .and_then(|abs_root| {
+                                    path.strip_prefix(&abs_root).ok().map(|p| p.to_path_buf())
+                                })
+                        })
+                        .or_else(|| {
+                            let abs_path = std::fs::canonicalize(&path).ok()?;
+                            let abs_root = std::fs::canonicalize(&campaign.root_path).ok()?;
+                            abs_path
+                                .strip_prefix(&abs_root)
+                                .ok()
+                                .map(|p| p.to_path_buf())
+                        });
 
-                        let relative_path = match maybe_relative {
-                            Some(p) => p,
-                            None => {
-                                warn!(
-                                    "ensure_full_portraits_loaded: cannot compute \
+                    let relative_path = match maybe_relative {
+                        Some(p) => p,
+                        None => {
+                            warn!(
+                                "ensure_full_portraits_loaded: cannot compute \
                                      campaign-relative path for '{}' \
                                      (campaign_root='{}'); skipping",
-                                    path.display(),
-                                    campaign.root_path.display()
-                                );
-                                continue;
-                            }
-                        };
-
-                        let rel_str = relative_path
-                            .components()
-                            .map(|c| c.as_os_str().to_string_lossy())
-                            .collect::<Vec<_>>()
-                            .join("/");
-
-                        debug!(
-                            "ensure_full_portraits_loaded: loading via relative asset path '{}' (abs={})",
-                            rel_str,
-                            path.display()
-                        );
-
-                        let mut handle: Handle<Image> = asset_server.load(rel_str.clone());
-
-                        debug!(
-                            "ensure_full_portraits_loaded: after load(): handle id={:?}, load_state={:?}",
-                            handle.id(),
-                            asset_server.get_load_state(handle.id())
-                        );
-
-                        if handle == Handle::default() {
-                            warn!(
-                                "ensure_full_portraits_loaded: AssetServer returned default handle for '{}' (campaign='{}'); attempting load_override",
-                                rel_str, campaign.id
-                            );
-                            let override_handle: Handle<Image> = asset_server
-                                .load_builder()
-                                .override_unapproved()
-                                .load(rel_str.clone());
-
-                            debug!(
-                                "ensure_full_portraits_loaded: after load_override(): handle id={:?}, load_state={:?}",
-                                override_handle.id(),
-                                asset_server.get_load_state(override_handle.id())
-                            );
-
-                            if override_handle != Handle::default() {
-                                handle = override_handle;
-                            } else {
-                                warn!(
-                                    "ensure_full_portraits_loaded: failed to load full portrait '{}' for campaign '{}'; skipping",
-                                    rel_str, campaign.id
-                                );
-                                continue;
-                            }
-                        }
-
-                        if handle != Handle::default() {
-                            let key = stem.to_lowercase().replace(' ', "_");
-                            full_portraits
-                                .handles_by_name
-                                .insert(key.clone(), handle.clone());
-                            debug!(
-                                "ensure_full_portraits_loaded: indexed '{}' as key '{}' (handle id={:?})",
                                 path.display(),
-                                key,
-                                handle.id()
+                                campaign.root_path.display()
                             );
+                            continue;
+                        }
+                    };
+
+                    let rel_str = relative_path
+                        .components()
+                        .map(|c| c.as_os_str().to_string_lossy())
+                        .collect::<Vec<_>>()
+                        .join("/");
+
+                    debug!(
+                        "ensure_full_portraits_loaded: loading via relative asset path '{}' (abs={})",
+                        rel_str,
+                        path.display()
+                    );
+
+                    let mut handle: Handle<Image> = asset_server.load(rel_str.clone());
+
+                    debug!(
+                        "ensure_full_portraits_loaded: after load(): handle id={:?}, load_state={:?}",
+                        handle.id(),
+                        asset_server.get_load_state(handle.id())
+                    );
+
+                    if handle == Handle::default() {
+                        warn!(
+                            "ensure_full_portraits_loaded: AssetServer returned default handle for '{}' (campaign='{}'); attempting load_override",
+                            rel_str, campaign.id
+                        );
+                        let override_handle: Handle<Image> = asset_server
+                            .load_builder()
+                            .override_unapproved()
+                            .load(rel_str.clone());
+
+                        debug!(
+                            "ensure_full_portraits_loaded: after load_override(): handle id={:?}, load_state={:?}",
+                            override_handle.id(),
+                            asset_server.get_load_state(override_handle.id())
+                        );
+
+                        if override_handle != Handle::default() {
+                            handle = override_handle;
                         } else {
                             warn!(
-                                "ensure_full_portraits_loaded: skipping indexing of full portrait '{}' (default handle)",
-                                rel_str
+                                "ensure_full_portraits_loaded: failed to load full portrait '{}' for campaign '{}'; skipping",
+                                rel_str, campaign.id
                             );
+                            continue;
                         }
+                    }
+
+                    if handle != Handle::default() {
+                        let key = stem.to_lowercase().replace(' ', "_");
+                        full_portraits
+                            .handles_by_name
+                            .insert(key.clone(), handle.clone());
+                        debug!(
+                            "ensure_full_portraits_loaded: indexed '{}' as key '{}' (handle id={:?})",
+                            path.display(),
+                            key,
+                            handle.id()
+                        );
+                    } else {
+                        warn!(
+                            "ensure_full_portraits_loaded: skipping indexing of full portrait '{}' (default handle)",
+                            rel_str
+                        );
                     }
                 }
             }
@@ -2686,8 +2689,8 @@ pub fn automap_tile_color(
     tile: &crate::domain::world::Tile,
     terrain_db: Option<&crate::domain::world::terrain::TerrainDatabase>,
 ) -> [u8; 4] {
-    use crate::domain::world::terrain::{TerrainMeshStyle, TerrainVegetation};
     use crate::domain::world::WallType;
+    use crate::domain::world::terrain::{TerrainMeshStyle, TerrainVegetation};
 
     if !tile.visited {
         return AUTOMAP_UNVISITED;
@@ -3828,7 +3831,7 @@ mod tests {
 
     #[test]
     fn test_update_hud_handles_zero_base() {
-        use super::{GlobalState, HpBarFill, HudPlugin, HP_CRITICAL_COLOR};
+        use super::{GlobalState, HP_CRITICAL_COLOR, HpBarFill, HudPlugin};
         use crate::application::GameState;
         use crate::domain::character::{Alignment, AttributePair16, Character, Sex};
         use bevy::prelude::*;
@@ -4088,7 +4091,7 @@ mod tests {
     #[test]
     fn test_active_turn_card_highlight_and_revert() {
         use super::{
-            CharacterCard, GlobalState, HudPlugin, ACTIVE_TURN_CARD_COLOR, DEFAULT_CARD_COLOR,
+            ACTIVE_TURN_CARD_COLOR, CharacterCard, DEFAULT_CARD_COLOR, GlobalState, HudPlugin,
         };
         use crate::application::GameState;
         use crate::domain::character::{Alignment, Character, Sex};
@@ -4182,15 +4185,15 @@ mod tests {
     #[test]
     fn test_group_target_characters_card_highlight_and_revert() {
         use super::{
-            CharacterCard, GlobalState, HudPlugin, ACTIVE_TURN_CARD_COLOR, DEFAULT_CARD_COLOR,
+            ACTIVE_TURN_CARD_COLOR, CharacterCard, DEFAULT_CARD_COLOR, GlobalState, HudPlugin,
         };
         use crate::application::GameState;
         use crate::domain::character::{Alignment, Character, Sex};
         use crate::domain::combat::engine::{CombatState, Combatant};
         use crate::domain::combat::types::{CombatantId, Handicap};
         use crate::game::systems::combat::{
-            CombatPlugin, CombatResource, CombatTurnStateResource, GroupTargetPending,
-            GroupTargetSide, ENEMY_CARD_HIGHLIGHT_COLOR,
+            CombatPlugin, CombatResource, CombatTurnStateResource, ENEMY_CARD_HIGHLIGHT_COLOR,
+            GroupTargetPending, GroupTargetSide,
         };
         use bevy::prelude::*;
 
@@ -4283,7 +4286,7 @@ mod tests {
 
     #[test]
     fn test_update_portraits_skip_default_handle_shows_placeholder() {
-        use super::{get_portrait_color, GlobalState, HudPlugin, PortraitAssets};
+        use super::{GlobalState, HudPlugin, PortraitAssets, get_portrait_color};
         use crate::application::GameState;
         use crate::domain::character::{Alignment, Character, Sex};
         use bevy::prelude::*;
@@ -4602,12 +4605,12 @@ mod tests {
             if let Ok(entries) = std::fs::read_dir(dir) {
                 for entry in entries.filter_map(Result::ok) {
                     let path = entry.path();
-                    if path.is_file() {
-                        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                            let ext = ext.to_lowercase();
-                            if ext == "png" || ext == "jpg" || ext == "jpeg" {
-                                results.push(path);
-                            }
+                    if path.is_file()
+                        && let Some(ext) = path.extension().and_then(|e| e.to_str())
+                    {
+                        let ext = ext.to_lowercase();
+                        if ext == "png" || ext == "jpg" || ext == "jpeg" {
+                            results.push(path);
                         }
                     }
                 }
@@ -4907,8 +4910,8 @@ mod automap_tests {
     use super::*;
     use crate::application::GameState;
     use crate::domain::types::Position;
-    use crate::domain::world::terrain::TERRAIN_GROUND;
     use crate::domain::world::Map;
+    use crate::domain::world::terrain::TERRAIN_GROUND;
 
     fn setup_automap_test_app() -> App {
         let mut app = App::new();
@@ -4997,7 +5000,7 @@ mod automap_tests {
     #[test]
     fn test_automap_color_buckets_by_mesh_style_and_vegetation() {
         use crate::domain::world::terrain::{
-            builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_WATER,
+            TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_WATER, builtin_terrain_db,
         };
         use crate::domain::world::{Tile, WallType};
 
@@ -5740,15 +5743,15 @@ mod full_portrait_tests {
         if let Ok(entries) = std::fs::read_dir(dir) {
             for entry in entries.filter_map(Result::ok) {
                 let path = entry.path();
-                if path.is_file() {
-                    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                        let ext = ext.to_lowercase();
-                        if ext == "png" || ext == "jpg" || ext == "jpeg" {
-                            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                                let key = stem.to_lowercase().replace(' ', "_");
-                                results.push((key, path));
-                            }
-                        }
+                if path.is_file()
+                    && let Some(ext) = path.extension().and_then(|e| e.to_str())
+                {
+                    let ext = ext.to_lowercase();
+                    if (ext == "png" || ext == "jpg" || ext == "jpeg")
+                        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                    {
+                        let key = stem.to_lowercase().replace(' ', "_");
+                        results.push((key, path));
                     }
                 }
             }

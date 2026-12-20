@@ -37,9 +37,9 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    dispatch_list_action, handle_file_load, handle_file_save, handle_reload,
-    show_standard_list_item, DispatchActionState, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    DispatchActionState, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
+    ToolbarAction, TwoColumnLayout, dispatch_list_action, handle_file_load, handle_file_save,
+    handle_reload, show_standard_list_item,
 };
 use antares::domain::classes::ClassDefinition;
 use antares::domain::items::types::Item;
@@ -375,10 +375,10 @@ impl ProficienciesEditorState {
 
         // Check items for proficiency requirements
         for item in items {
-            if let Some(req_prof) = item.required_proficiency() {
-                if let Some(entry) = usage_map.get_mut(&req_prof) {
-                    entry.required_by_items.push(item.id.to_string());
-                }
+            if let Some(req_prof) = item.required_proficiency()
+                && let Some(entry) = usage_map.get_mut(&req_prof)
+            {
+                entry.required_by_items.push(item.id.to_string());
             }
         }
 
@@ -537,9 +537,11 @@ impl ProficienciesEditorState {
                                     }
                                 };
 
-                                let badges = vec![MetadataBadge::new(cat_label)
-                                    .with_color(cat_color)
-                                    .with_tooltip("Proficiency category")];
+                                let badges = vec![
+                                    MetadataBadge::new(cat_label)
+                                        .with_color(cat_color)
+                                        .with_tooltip("Proficiency category"),
+                                ];
 
                                 let config = StandardListItemConfig::new(&prof.name)
                                     .with_badges(badges)
@@ -617,14 +619,13 @@ impl ProficienciesEditorState {
                         }
 
                         if ui.button("🗑️ Delete").clicked() {
-                            if let Some(idx) = self.selected_proficiency {
-                                if idx < proficiencies.len() {
+                            if let Some(idx) = self.selected_proficiency
+                                && idx < proficiencies.len() {
                                     proficiencies.remove(idx);
                                     self.selected_proficiency = None;
                                     *unsaved_changes = true;
                                     *status_message = "Deleted proficiency".to_string();
                                 }
-                            }
                             self.confirm_delete_id = None;
                         }
                     });
@@ -843,11 +844,12 @@ impl ProficienciesEditorState {
                 ui.ctx().request_repaint();
             }
 
-            if self.mode == ProficienciesEditorMode::Edit && ui.button("🔄 Reset").clicked() {
-                if let Some(prof) = proficiencies.iter().find(|p| p.id == self.edit_buffer.id) {
-                    self.edit_buffer = prof.clone();
-                    *status_message = format!("Reset: {}", prof.id);
-                }
+            if self.mode == ProficienciesEditorMode::Edit
+                && ui.button("🔄 Reset").clicked()
+                && let Some(prof) = proficiencies.iter().find(|p| p.id == self.edit_buffer.id)
+            {
+                self.edit_buffer = prof.clone();
+                *status_message = format!("Reset: {}", prof.id);
             }
         });
     }
@@ -993,13 +995,12 @@ impl ProficienciesEditorState {
         if let Some(dir) = campaign_dir {
             let file_path = dir.join(proficiencies_file);
             // Ensure directory exists
-            if let Some(parent) = file_path.parent() {
-                if !parent.exists() {
-                    if let Err(e) = std::fs::create_dir_all(parent) {
-                        *status_message = format!("Failed to create directory: {}", e);
-                        return;
-                    }
-                }
+            if let Some(parent) = file_path.parent()
+                && !parent.exists()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create directory: {}", e);
+                return;
             }
 
             match ron::ser::to_string_pretty(proficiencies, Default::default()) {

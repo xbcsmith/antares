@@ -24,7 +24,7 @@ use crate::application::GameState;
 use crate::domain::character::Party;
 use crate::domain::items::ItemDatabase;
 use crate::domain::magic::casting::can_cast_spell;
-use crate::domain::magic::effect_dispatch::{apply_spell_effect, SpellEffectResult};
+use crate::domain::magic::effect_dispatch::{SpellEffectResult, apply_spell_effect};
 use crate::domain::magic::types::{Spell, SpellError, SpellTarget};
 use crate::domain::types::GameMode;
 use rand::Rng;
@@ -466,14 +466,14 @@ fn find_food_item_id(item_db: &ItemDatabase) -> Option<crate::domain::types::Ite
     let mut any_food: Option<crate::domain::types::ItemId> = None;
 
     for item in &all_items {
-        if let ItemType::Consumable(ref data) = item.item_type {
-            if let ConsumableEffect::IsFood(rations) = data.effect {
-                if rations == 1 && single_ration.is_none() {
-                    single_ration = Some(item.id);
-                }
-                if any_food.is_none() {
-                    any_food = Some(item.id);
-                }
+        if let ItemType::Consumable(ref data) = item.item_type
+            && let ConsumableEffect::IsFood(rations) = data.effect
+        {
+            if rations == 1 && single_ration.is_none() {
+                single_ration = Some(item.id);
+            }
+            if any_food.is_none() {
+                any_food = Some(item.id);
             }
         }
     }
@@ -488,8 +488,8 @@ mod tests {
     use super::*;
     use crate::application::GameState;
     use crate::domain::character::{Alignment, Character, Condition, Party, Sex};
-    use crate::domain::items::types::{ConsumableData, ConsumableEffect, Item, ItemType};
     use crate::domain::items::ItemDatabase;
+    use crate::domain::items::types::{ConsumableData, ConsumableEffect, Item, ItemType};
     use crate::domain::magic::types::{
         BuffField, Spell, SpellContext, SpellEffectType, SpellSchool, SpellTarget, UtilityType,
     };

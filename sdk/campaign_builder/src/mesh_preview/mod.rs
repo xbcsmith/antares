@@ -14,4 +14,4 @@ pub mod panel;
 pub mod raster;
 pub mod scene;
 
-pub use panel::{MeshPreview, PreviewRequest, ViewPreset, PREVIEW_SIZE};
+pub use panel::{MeshPreview, PREVIEW_SIZE, PreviewRequest, ViewPreset};

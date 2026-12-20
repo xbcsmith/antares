@@ -31,10 +31,10 @@ use antares::game::systems::hud::HudPlugin;
 use antares::game::systems::map::MapRenderingPlugin;
 use antares::sdk::campaign_loader::{Campaign, CampaignLoader};
 use antares::sdk::game_config::ShadowQuality;
-use bevy::asset::uuid::Uuid;
 use bevy::asset::RenderAssetUsages;
+use bevy::asset::uuid::Uuid;
 use bevy::core_pipeline::tonemapping::TonemappingLuts;
-use bevy::log::{BoxedFmtLayer, BoxedLayer, LogPlugin, DEFAULT_FILTER};
+use bevy::log::{BoxedFmtLayer, BoxedLayer, DEFAULT_FILTER, LogPlugin};
 use bevy::prelude::*;
 use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
@@ -50,7 +50,7 @@ use clap::Parser;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tracing::Level;
-use tracing_subscriber::{filter::FilterFn, Layer};
+use tracing_subscriber::{Layer, filter::FilterFn};
 
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
@@ -85,7 +85,8 @@ fn main() {
 
     if let Some(log_path) = &args.log {
         // Make log file path available to our LogPlugin custom layer
-        std::env::set_var("ANTARES_LOG_FILE", log_path.to_string_lossy().to_string());
+        // SAFETY: runs at the top of `main`, before Bevy or any other thread is spawned.
+        unsafe { std::env::set_var("ANTARES_LOG_FILE", log_path.to_string_lossy().to_string()) };
         eprintln!("Logging to file: {}", log_path.display());
     }
 
@@ -191,7 +192,8 @@ fn main() {
         }
     });
     let campaign_root_str = campaign_root_abs.to_string_lossy().to_string();
-    std::env::set_var("BEVY_ASSET_ROOT", &campaign_root_str);
+    // SAFETY: runs during startup in `main`, before the Bevy `App` spawns worker threads.
+    unsafe { std::env::set_var("BEVY_ASSET_ROOT", &campaign_root_str) };
 
     // Build the app and configure the AssetPlugin to use an empty file_path
     // so the effective asset root is BEVY_ASSET_ROOT with no subdirectory.
@@ -416,10 +418,10 @@ impl std::io::Write for ArcFileWriter {
 fn antares_file_custom_layer(_app: &mut App) -> Option<BoxedLayer> {
     if let Ok(path_str) = std::env::var("ANTARES_LOG_FILE") {
         let path = std::path::PathBuf::from(path_str);
-        if let Some(parent) = path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                tracing::warn!(?e, "failed to create save directory");
-            }
+        if let Some(parent) = path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            tracing::warn!(?e, "failed to create save directory");
         }
         match std::fs::OpenOptions::new()
             .create(true)
@@ -822,15 +824,18 @@ mod tests {
         // Lock to prevent races with other tests that modify the environment.
         let _guard = ENV_MUTEX.lock().unwrap();
         let original = std::env::var_os("ANTARES_LOG_FILE");
-        std::env::remove_var("ANTARES_LOG_FILE");
+        // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+        unsafe { std::env::remove_var("ANTARES_LOG_FILE") };
 
         let mut app = App::new();
         assert!(antares_file_custom_layer(&mut app).is_none());
 
         // Restore original env var state
         match original {
-            Some(val) => std::env::set_var("ANTARES_LOG_FILE", val),
-            None => std::env::remove_var("ANTARES_LOG_FILE"),
+            // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+            Some(val) => unsafe { std::env::set_var("ANTARES_LOG_FILE", val) },
+            // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+            None => unsafe { std::env::remove_var("ANTARES_LOG_FILE") },
         }
     }
 
@@ -842,15 +847,18 @@ mod tests {
         let original = std::env::var_os("ANTARES_LOG_FILE");
 
         let tmp = tempfile::NamedTempFile::new().expect("create tmp file");
-        std::env::set_var("ANTARES_LOG_FILE", tmp.path().to_string_lossy().to_string());
+        // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+        unsafe { std::env::set_var("ANTARES_LOG_FILE", tmp.path().to_string_lossy().to_string()) };
 
         let mut app = App::new();
         assert!(antares_file_custom_layer(&mut app).is_some());
 
         // Restore original env var state
         match original {
-            Some(val) => std::env::set_var("ANTARES_LOG_FILE", val),
-            None => std::env::remove_var("ANTARES_LOG_FILE"),
+            // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+            Some(val) => unsafe { std::env::set_var("ANTARES_LOG_FILE", val) },
+            // SAFETY: test-only; serialized by `ENV_MUTEX` and one process per test under nextest.
+            None => unsafe { std::env::remove_var("ANTARES_LOG_FILE") },
         }
     }
 }

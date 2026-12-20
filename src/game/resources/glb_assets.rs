@@ -89,9 +89,11 @@ mod tests {
             Handle::default(),
         );
         assert_eq!(cache.scenes.len(), 2);
-        assert!(cache
-            .scenes
-            .contains_key("assets/meshes/creatures/goblin.glb"));
+        assert!(
+            cache
+                .scenes
+                .contains_key("assets/meshes/creatures/goblin.glb")
+        );
         assert!(cache.scenes.contains_key("assets/meshes/items/sword.glb"));
     }
 }

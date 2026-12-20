@@ -22,7 +22,7 @@ use antares::domain::world::{
 fn test_material_base_color_wood() {
     let color = FurnitureMaterial::Wood.base_color();
     assert_eq!(color, [0.6, 0.4, 0.2]); // Brown
-                                        // Verify values are in valid range
+    // Verify values are in valid range
     assert!(color.iter().all(|&c| (0.0..=1.0).contains(&c)));
 }
 

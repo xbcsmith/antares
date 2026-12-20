@@ -295,10 +295,10 @@ impl ItemDatabase {
         prof_db: &ProficiencyDatabase,
     ) -> Result<(), ItemDatabaseError> {
         for (id, item) in &self.items {
-            if let Some(prof) = item.required_proficiency() {
-                if !prof_db.has(&prof) {
-                    return Err(ItemDatabaseError::InvalidProficiency(*id, prof.clone()));
-                }
+            if let Some(prof) = item.required_proficiency()
+                && !prof_db.has(&prof)
+            {
+                return Err(ItemDatabaseError::InvalidProficiency(*id, prof.clone()));
             }
         }
         Ok(())

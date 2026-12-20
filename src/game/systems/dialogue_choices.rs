@@ -402,8 +402,8 @@ mod tests {
 
     #[test]
     fn test_spawn_choice_ui_populates_choice_list() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::{ActiveDialogueUI, DialogueChoiceButton};
         use crate::game::resources::GlobalState;
@@ -477,8 +477,8 @@ mod tests {
 
     #[test]
     fn test_update_choice_visuals_applies_highlight() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::{ActiveDialogueUI, DialogueChoiceButton};
         use crate::game::resources::GlobalState;
@@ -557,8 +557,8 @@ mod tests {
 
     #[test]
     fn test_cleanup_choice_ui_despawns_choice_nodes() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::{ActiveDialogueUI, DialogueChoiceButton};
         use crate::game::resources::GlobalState;

@@ -3438,11 +3438,9 @@ impl Map {
             state.trap_chance = trap_chance;
             self.lock_states.insert(lock_id, state);
 
-            if is_door {
-                if let Some(tile) = self.get_tile_mut(position) {
-                    tile.blocked = true;
-                    tile.is_special = true;
-                }
+            if is_door && let Some(tile) = self.get_tile_mut(position) {
+                tile.blocked = true;
+                tile.is_special = true;
             }
         }
     }
@@ -3639,14 +3637,18 @@ mod map_landscape_placement_tests {
         let roundtrip: Map = ron::from_str(&ron).unwrap();
 
         assert_eq!(roundtrip.landscape_placements, map.landscape_placements);
-        assert!(roundtrip
-            .landscape_placements
-            .iter()
-            .any(|placement| placement.landscape_id == 1));
-        assert!(roundtrip
-            .landscape_placements
-            .iter()
-            .any(|placement| placement.landscape_id == 5));
+        assert!(
+            roundtrip
+                .landscape_placements
+                .iter()
+                .any(|placement| placement.landscape_id == 1)
+        );
+        assert!(
+            roundtrip
+                .landscape_placements
+                .iter()
+                .any(|placement| placement.landscape_id == 5)
+        );
     }
 
     #[test]
@@ -5037,7 +5039,7 @@ mod tests {
     use super::*;
     use crate::domain::world::dropped_items::DroppedItem;
     use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER,
+        TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER, builtin_terrain_db,
     };
 
     // ===== TileVisualMetadata Tests =====
@@ -6445,29 +6447,37 @@ mod tests {
 
     #[test]
     fn test_has_terrain_overrides_detects_all_fields() {
-        assert!(TileVisualMetadata {
-            grass_density: Some(GrassDensity::High),
-            ..TileVisualMetadata::default()
-        }
-        .has_terrain_overrides());
+        assert!(
+            TileVisualMetadata {
+                grass_density: Some(GrassDensity::High),
+                ..TileVisualMetadata::default()
+            }
+            .has_terrain_overrides()
+        );
 
-        assert!(TileVisualMetadata {
-            rock_variant: Some(RockVariant::Jagged),
-            ..TileVisualMetadata::default()
-        }
-        .has_terrain_overrides());
+        assert!(
+            TileVisualMetadata {
+                rock_variant: Some(RockVariant::Jagged),
+                ..TileVisualMetadata::default()
+            }
+            .has_terrain_overrides()
+        );
 
-        assert!(TileVisualMetadata {
-            foliage_density: Some(1.5),
-            ..TileVisualMetadata::default()
-        }
-        .has_terrain_overrides());
+        assert!(
+            TileVisualMetadata {
+                foliage_density: Some(1.5),
+                ..TileVisualMetadata::default()
+            }
+            .has_terrain_overrides()
+        );
 
-        assert!(TileVisualMetadata {
-            snow_coverage: Some(0.5),
-            ..TileVisualMetadata::default()
-        }
-        .has_terrain_overrides());
+        assert!(
+            TileVisualMetadata {
+                snow_coverage: Some(0.5),
+                ..TileVisualMetadata::default()
+            }
+            .has_terrain_overrides()
+        );
     }
 
     #[test]

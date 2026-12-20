@@ -12,8 +12,8 @@ use crate::mesh_bounds::PlacementContext;
 use crate::mesh_edit_screen::MeshCaller;
 use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
-    handle_reload, handle_toolbar_action, show_standard_list_item, EditorToolbar, ItemAction,
-    MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, handle_reload, handle_toolbar_action, show_standard_list_item,
 };
 use antares::domain::types::LandscapeId;
 use antares::domain::visual::{CreatureDefinition, CreatureReference};
@@ -312,12 +312,13 @@ impl LandscapeEditorState {
             self.requested_signal = Some(LandscapeEditorSignal::OpenInObjImporter);
             return;
         }
-        if action == ToolbarAction::Save && defs.is_empty() {
-            if let Some(error) = &self.load_error {
-                *ctx.status_message =
-                    format!("Not saving an empty list over a file that failed to load: {error}");
-                return;
-            }
+        if action == ToolbarAction::Save
+            && defs.is_empty()
+            && let Some(error) = &self.load_error
+        {
+            *ctx.status_message =
+                format!("Not saving an empty list over a file that failed to load: {error}");
+            return;
         }
 
         let edited = self.edit_buffer.as_ref().map(|buffer| buffer.id);
@@ -342,13 +343,13 @@ impl LandscapeEditorState {
         self.texture_validation_cache = None;
         self.mesh_scale_preview_cache = None;
 
-        if let Some(id) = edited {
-            if defs.iter().find(|def| def.id == id) != before.as_ref() {
-                self.close_edit();
-                ctx.status_message.push_str(&format!(
-                    " \u{2013} closed the edit form because definition #{id} changed"
-                ));
-            }
+        if let Some(id) = edited
+            && defs.iter().find(|def| def.id == id) != before.as_ref()
+        {
+            self.close_edit();
+            ctx.status_message.push_str(&format!(
+                " \u{2013} closed the edit form because definition #{id} changed"
+            ));
         }
     }
 
@@ -528,22 +529,22 @@ impl LandscapeEditorState {
             self.selected_landscape = Some(idx);
             self.enter_edit(idx, defs, campaign_dir);
         }
-        if let Some(idx) = pending_delete {
-            if idx < defs.len() {
-                let usage_count = count_landscape_placements(campaign_dir, defs[idx].id);
-                if usage_count == 0 {
-                    self.remove_landscape_definition(idx, defs, ctx);
-                    ui.ctx().request_repaint();
-                } else {
-                    // Still placed on at least one map — deleting now would leave
-                    // a dangling landscape_id behind and break campaign loading.
-                    // Defer to a confirmation dialog instead of deleting outright.
-                    self.pending_delete_confirm = Some(PendingDeleteConfirm {
-                        id: defs[idx].id,
-                        name: defs[idx].name.clone(),
-                        usage_count,
-                    });
-                }
+        if let Some(idx) = pending_delete
+            && idx < defs.len()
+        {
+            let usage_count = count_landscape_placements(campaign_dir, defs[idx].id);
+            if usage_count == 0 {
+                self.remove_landscape_definition(idx, defs, ctx);
+                ui.ctx().request_repaint();
+            } else {
+                // Still placed on at least one map — deleting now would leave
+                // a dangling landscape_id behind and break campaign loading.
+                // Defer to a confirmation dialog instead of deleting outright.
+                self.pending_delete_confirm = Some(PendingDeleteConfirm {
+                    id: defs[idx].id,
+                    name: defs[idx].name.clone(),
+                    usage_count,
+                });
             }
         }
 
@@ -1157,7 +1158,7 @@ fn remove_landscape_mesh_registry_entry(
             return Err(LandscapeFileError::Parse {
                 path,
                 message: error.to_string(),
-            })
+            });
         }
     };
     let before = refs.len();
@@ -1400,8 +1401,8 @@ mod tests {
     #[test]
     fn test_count_landscape_placements_counts_across_maps() {
         use antares::domain::types::Position;
-        use antares::domain::world::landscape::LandscapePlacement;
         use antares::domain::world::Map;
+        use antares::domain::world::landscape::LandscapePlacement;
         use std::fs;
         use tempfile::tempdir;
 
@@ -1957,9 +1958,11 @@ mod tests {
             state.remove_landscape_definition(0, &mut defs, ctx)
         });
 
-        assert!(load_available_meshes(Some(&root))
-            .iter()
-            .any(|mesh| mesh.id == MESH_A));
+        assert!(
+            load_available_meshes(Some(&root))
+                .iter()
+                .any(|mesh| mesh.id == MESH_A)
+        );
     }
 
     #[test]
@@ -1987,8 +1990,10 @@ mod tests {
         });
 
         assert!(status.contains("failed to write"), "{status}");
-        assert!(load_available_meshes(Some(&root))
-            .iter()
-            .any(|mesh| mesh.id == MESH_A));
+        assert!(
+            load_available_meshes(Some(&root))
+                .iter()
+                .any(|mesh| mesh.id == MESH_A)
+        );
     }
 }

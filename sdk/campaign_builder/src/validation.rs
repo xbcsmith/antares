@@ -1085,10 +1085,10 @@ pub fn validate_npc_dialogue_reference(
     dialogue_id: Option<u16>,
     available_dialogue_ids: &std::collections::HashSet<u16>,
 ) -> Result<(), NpcReferenceError> {
-    if let Some(id) = dialogue_id {
-        if !available_dialogue_ids.contains(&id) {
-            return Err(NpcReferenceError::UnknownDialogueId(id));
-        }
+    if let Some(id) = dialogue_id
+        && !available_dialogue_ids.contains(&id)
+    {
+        return Err(NpcReferenceError::UnknownDialogueId(id));
     }
     Ok(())
 }
@@ -1176,9 +1176,10 @@ pub fn validate_recruitable_character_references(
                 }
 
                 // Validate dialogue if specified
-                if let Some(dlg_id) = dialogue_id {
-                    if !dialogue_ids.contains(dlg_id) {
-                        results.push(
+                if let Some(dlg_id) = dialogue_id
+                    && !dialogue_ids.contains(dlg_id)
+                {
+                    results.push(
                             ValidationResult::error(
                                 ValidationCategory::Maps,
                                 format!(
@@ -1188,7 +1189,6 @@ pub fn validate_recruitable_character_references(
                             )
                             .with_file_path(format!("maps/map_{}.ron", map.id)),
                         );
-                    }
                 }
             }
         }
@@ -1306,16 +1306,16 @@ pub fn validate_item_spell_effects(
         spells.iter().map(|s| s.id).collect();
 
     for item in items {
-        if let Some(spell_id) = item.spell_effect {
-            if !spell_ids.contains(&spell_id) {
-                results.push(ValidationResult::error(
+        if let Some(spell_id) = item.spell_effect
+            && !spell_ids.contains(&spell_id)
+        {
+            results.push(ValidationResult::error(
                     ValidationCategory::Items,
                     format!(
                         "Item '{}' (ID: {}) has spell_effect ID {} which does not reference a known spell",
                         item.name, item.id, spell_id
                     ),
                 ));
-            }
         }
     }
 
@@ -1375,16 +1375,16 @@ pub fn validate_consumable_spell_effects(
                 _ => None,
             };
 
-            if let Some(spell_id) = spell_id_opt {
-                if !spell_ids.contains(&spell_id) {
-                    results.push(ValidationResult::error(
+            if let Some(spell_id) = spell_id_opt
+                && !spell_ids.contains(&spell_id)
+            {
+                results.push(ValidationResult::error(
                         ValidationCategory::Items,
                         format!(
                             "Item '{}' (ID: {}) has consumable spell effect ID {} which does not reference a known spell",
                             item.name, item.id, spell_id
                         ),
                     ));
-                }
             }
         }
     }
@@ -1442,32 +1442,32 @@ pub fn validate_dialogue_learn_spell_actions(
         for (node_id, node) in &dialogue.nodes {
             // Check node-level actions
             for action in &node.actions {
-                if let DialogueAction::LearnSpell { spell_id, .. } = action {
-                    if !spell_ids.contains(spell_id) {
-                        results.push(ValidationResult::error(
+                if let DialogueAction::LearnSpell { spell_id, .. } = action
+                    && !spell_ids.contains(spell_id)
+                {
+                    results.push(ValidationResult::error(
                             ValidationCategory::Dialogues,
                             format!(
                                 "Dialogue '{}' (ID: {}), node {}: LearnSpell action references unknown spell ID {}",
                                 dialogue.name, dialogue.id, node_id, spell_id
                             ),
                         ));
-                    }
                 }
             }
 
             // Check actions attached to each choice
             for choice in &node.choices {
                 for action in &choice.actions {
-                    if let DialogueAction::LearnSpell { spell_id, .. } = action {
-                        if !spell_ids.contains(spell_id) {
-                            results.push(ValidationResult::error(
+                    if let DialogueAction::LearnSpell { spell_id, .. } = action
+                        && !spell_ids.contains(spell_id)
+                    {
+                        results.push(ValidationResult::error(
                                 ValidationCategory::Dialogues,
                                 format!(
                                     "Dialogue '{}' (ID: {}), node {}: choice LearnSpell action references unknown spell ID {}",
                                     dialogue.name, dialogue.id, node_id, spell_id
                                 ),
                             ));
-                        }
                     }
                 }
             }
@@ -1524,16 +1524,16 @@ pub fn validate_quest_learn_spell_rewards(
 
     for quest in quests {
         for reward in &quest.rewards {
-            if let QuestReward::LearnSpell { spell_id } = reward {
-                if !spell_ids.contains(spell_id) {
-                    results.push(ValidationResult::error(
-                        ValidationCategory::Quests,
-                        format!(
-                            "Quest '{}' (ID: {}) has LearnSpell reward with unknown spell ID {}",
-                            quest.name, quest.id, spell_id
-                        ),
-                    ));
-                }
+            if let QuestReward::LearnSpell { spell_id } = reward
+                && !spell_ids.contains(spell_id)
+            {
+                results.push(ValidationResult::error(
+                    ValidationCategory::Quests,
+                    format!(
+                        "Quest '{}' (ID: {}) has LearnSpell reward with unknown spell ID {}",
+                        quest.name, quest.id, spell_id
+                    ),
+                ));
             }
         }
     }
@@ -1675,16 +1675,16 @@ pub fn validate_npc_stock_template_refs(
     let mut results = Vec::new();
 
     for npc in npcs {
-        if let Some(ref tmpl_id) = npc.stock_template {
-            if !known_ids.contains(tmpl_id.as_str()) {
-                results.push(ValidationResult::error(
-                    ValidationCategory::NPCs,
-                    format!(
-                        "NPC '{}' references unknown stock template '{}'",
-                        npc.id, tmpl_id
-                    ),
-                ));
-            }
+        if let Some(ref tmpl_id) = npc.stock_template
+            && !known_ids.contains(tmpl_id.as_str())
+        {
+            results.push(ValidationResult::error(
+                ValidationCategory::NPCs,
+                format!(
+                    "NPC '{}' references unknown stock template '{}'",
+                    npc.id, tmpl_id
+                ),
+            ));
         }
     }
 
@@ -1780,8 +1780,8 @@ pub fn validate_npc_skill_trainer_refs(
                         ),
                     )),
                     Some(skill) => {
-                        if let Some(max_rank) = npc.skill_training_max_rank {
-                            if max_rank > skill.max_rank {
+                        if let Some(max_rank) = npc.skill_training_max_rank
+                            && max_rank > skill.max_rank {
                                 results.push(ValidationResult::error(
                                     ValidationCategory::NPCs,
                                     format!(
@@ -1790,7 +1790,6 @@ pub fn validate_npc_skill_trainer_refs(
                                     ),
                                 ));
                             }
-                        }
                     }
                     None => results.push(ValidationResult::error(
                         ValidationCategory::NPCs,
@@ -1802,16 +1801,16 @@ pub fn validate_npc_skill_trainer_refs(
                 }
             }
 
-            if let Some(multiplier) = npc.skill_training_fee_multiplier {
-                if !multiplier.is_finite() || multiplier <= 0.0 {
-                    results.push(ValidationResult::error(
-                        ValidationCategory::NPCs,
-                        format!(
-                            "Skill trainer NPC '{}' has invalid skill training fee multiplier {}",
-                            npc.id, multiplier
-                        ),
-                    ));
-                }
+            if let Some(multiplier) = npc.skill_training_fee_multiplier
+                && (!multiplier.is_finite() || multiplier <= 0.0)
+            {
+                results.push(ValidationResult::error(
+                    ValidationCategory::NPCs,
+                    format!(
+                        "Skill trainer NPC '{}' has invalid skill training fee multiplier {}",
+                        npc.id, multiplier
+                    ),
+                ));
             }
 
             match npc.dialogue_id.and_then(|dialogue_id| dialogue_by_id.get(&dialogue_id)) {
@@ -1836,18 +1835,17 @@ pub fn validate_npc_skill_trainer_refs(
                     format!("Skill trainer NPC '{}' has no dialogue assigned", npc.id),
                 )),
             }
-        } else if let Some(dialogue_id) = npc.dialogue_id {
-            if let Some(dialogue) = dialogue_by_id.get(&dialogue_id) {
-                if dialogue.has_sdk_managed_skill_trainer_content() {
-                    results.push(ValidationResult::error(
+        } else if let Some(dialogue_id) = npc.dialogue_id
+            && let Some(dialogue) = dialogue_by_id.get(&dialogue_id)
+            && dialogue.has_sdk_managed_skill_trainer_content()
+        {
+            results.push(ValidationResult::error(
                         ValidationCategory::NPCs,
                         format!(
                             "Non-skill-trainer NPC '{}' still references dialogue {} with SDK-managed skill trainer content",
                             npc.id, dialogue.id
                         ),
                     ));
-                }
-            }
         }
     }
 
@@ -2516,10 +2514,12 @@ mod tests {
 
         let result = validate_npc_dialogue_reference(Some(99), &available);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("unknown dialogue ID"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("unknown dialogue ID")
+        );
     }
 
     #[test]
@@ -2541,10 +2541,12 @@ mod tests {
 
         let result = validate_npc_quest_references(&[1, 99], &available);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("unknown quest ID: 99"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("unknown quest ID: 99")
+        );
     }
 
     #[test]
@@ -3260,8 +3262,8 @@ mod tests {
     /// reference and emit only a Passed result.
     #[test]
     fn test_validation_known_stock_template_not_flagged() {
-        use antares::domain::world::npc_runtime::MerchantStockTemplate;
         use antares::domain::world::NpcDefinition;
+        use antares::domain::world::npc_runtime::MerchantStockTemplate;
 
         let template = MerchantStockTemplate {
             id: "basic_goods".to_string(),
@@ -3294,8 +3296,8 @@ mod tests {
     /// unknown template id.
     #[test]
     fn test_validation_unknown_stock_template_is_flagged() {
-        use antares::domain::world::npc_runtime::MerchantStockTemplate;
         use antares::domain::world::NpcDefinition;
+        use antares::domain::world::npc_runtime::MerchantStockTemplate;
 
         // The campaign only knows about "real_goods"; the NPC references
         // "missing_template" which is not in the collection.
@@ -3371,9 +3373,11 @@ mod tests {
         let (mut npc, dialogue, skill) = make_valid_skill_trainer_fixture();
         npc.trainable_skill_ids = vec!["missing_skill".to_string()];
         let results = validate_npc_skill_trainer_refs(&[npc], &[dialogue], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("missing_skill")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("missing_skill"))
+        );
     }
 
     #[test]
@@ -3381,9 +3385,11 @@ mod tests {
         let (npc, dialogue, mut skill) = make_valid_skill_trainer_fixture();
         skill.is_trainable = false;
         let results = validate_npc_skill_trainer_refs(&[npc], &[dialogue], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("not trainable")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("not trainable"))
+        );
     }
 
     #[test]
@@ -3391,9 +3397,11 @@ mod tests {
         let (mut npc, dialogue, skill) = make_valid_skill_trainer_fixture();
         npc.trainable_skill_ids.clear();
         let results = validate_npc_skill_trainer_refs(&[npc], &[dialogue], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("at least one")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("at least one"))
+        );
     }
 
     #[test]
@@ -3401,9 +3409,11 @@ mod tests {
         let (mut npc, dialogue, skill) = make_valid_skill_trainer_fixture();
         npc.skill_training_fee_multiplier = Some(0.0);
         let results = validate_npc_skill_trainer_refs(&[npc], &[dialogue], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("fee multiplier")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("fee multiplier"))
+        );
     }
 
     #[test]
@@ -3411,9 +3421,11 @@ mod tests {
         let (mut npc, dialogue, skill) = make_valid_skill_trainer_fixture();
         npc.skill_training_max_rank = Some(skill.max_rank + 1);
         let results = validate_npc_skill_trainer_refs(&[npc], &[dialogue], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("exceeds")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("exceeds"))
+        );
     }
 
     #[test]
@@ -3427,9 +3439,11 @@ mod tests {
         });
         tree.add_node(node);
         let results = validate_npc_skill_trainer_refs(&[], &[tree], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("unknown NPC")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("unknown NPC"))
+        );
     }
 
     #[test]
@@ -3444,8 +3458,10 @@ mod tests {
         });
         tree.add_node(node);
         let results = validate_npc_skill_trainer_refs(&[npc], &[tree], &[skill]);
-        assert!(results
-            .iter()
-            .any(|r| r.is_error() && r.message.contains("non-skill-trainer")));
+        assert!(
+            results
+                .iter()
+                .any(|r| r.is_error() && r.message.contains("non-skill-trainer"))
+        );
     }
 }

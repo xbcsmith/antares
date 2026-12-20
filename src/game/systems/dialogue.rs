@@ -23,9 +23,9 @@
 //!
 use bevy::prelude::*;
 
+use crate::application::GameMode;
 use crate::application::dialogue::{DialogueState, EventInteractionContext, RecruitmentContext};
 use crate::application::resources::GameContent;
-use crate::application::GameMode;
 use crate::game::components::dialogue::DialoguePanelRoot;
 use crate::game::resources::GlobalState;
 use crate::game::systems::mouse_input;
@@ -240,28 +240,24 @@ fn handle_start_dialogue(
                 // so the NPC turns to face the player at the start of dialogue.
                 // Recruitable character events may disable this when their imported
                 // 3D model's local forward axis needs an authored facing correction.
-                if ev.face_speaker_to_party {
-                    if let Some(ref mut writer) = facing_writer {
-                        if let Some(speaker_entity) = ev.speaker_entity {
-                            if let Ok(tile_coord) = tile_coord_query.get(speaker_entity) {
-                                let speaker_pos = tile_coord.0;
-                                let party_pos = global_state.0.world.party_position;
-                                let direction = crate::game::systems::facing::cardinal_toward(
-                                    speaker_pos,
-                                    party_pos,
-                                );
-                                writer.write(crate::game::systems::facing::SetFacing {
-                                    entity: speaker_entity,
-                                    direction,
-                                    instant: true,
-                                });
-                                info!(
-                                    "Dialogue start: NPC {:?} at {:?} facing {:?} toward party at {:?}",
-                                    speaker_entity, speaker_pos, direction, party_pos
-                                );
-                            }
-                        }
-                    }
+                if ev.face_speaker_to_party
+                    && let Some(ref mut writer) = facing_writer
+                    && let Some(speaker_entity) = ev.speaker_entity
+                    && let Ok(tile_coord) = tile_coord_query.get(speaker_entity)
+                {
+                    let speaker_pos = tile_coord.0;
+                    let party_pos = global_state.0.world.party_position;
+                    let direction =
+                        crate::game::systems::facing::cardinal_toward(speaker_pos, party_pos);
+                    writer.write(crate::game::systems::facing::SetFacing {
+                        entity: speaker_entity,
+                        direction,
+                        instant: true,
+                    });
+                    info!(
+                        "Dialogue start: NPC {:?} at {:?} facing {:?} toward party at {:?}",
+                        speaker_entity, speaker_pos, direction, party_pos
+                    );
                 }
 
                 // Execute any actions attached to the root node and log the text
@@ -855,16 +851,16 @@ fn execute_recruit_to_party(
                     _ => None,
                 });
 
-                if let Some(event_position) = event_position {
-                    if let Some(_removed_event) = current_map.remove_event(event_position) {
-                        info!("Removed recruitment event at {:?}", event_position);
-                        if let Some(writer) = despawn_recruitable_visuals.as_deref_mut() {
-                            writer.write(crate::game::systems::map::DespawnRecruitableVisual {
-                                map_id: current_map_id,
-                                position: event_position,
-                                character_id: character_id.to_string(),
-                            });
-                        }
+                if let Some(event_position) = event_position
+                    && let Some(_removed_event) = current_map.remove_event(event_position)
+                {
+                    info!("Removed recruitment event at {:?}", event_position);
+                    if let Some(writer) = despawn_recruitable_visuals.as_deref_mut() {
+                        writer.write(crate::game::systems::map::DespawnRecruitableVisual {
+                            map_id: current_map_id,
+                            position: event_position,
+                            character_id: character_id.to_string(),
+                        });
                     }
                 }
             }
@@ -1005,23 +1001,22 @@ fn execute_recruit_to_inn(
     }
 
     // Remove the map event so the visual entity is cleaned up this frame.
-    if let Some(dlg_state) = dialogue_state {
-        if let Some(ref recruitment_ctx) = dlg_state.recruitment_context {
-            if let Some(current_map) = game_state.world.get_current_map_mut() {
-                let current_map_id = current_map.id;
-                if let Some(_removed) = current_map.remove_event(recruitment_ctx.event_position) {
-                    info!(
-                        "Removed recruitment event at {:?}",
-                        recruitment_ctx.event_position
-                    );
-                    if let Some(writer) = despawn_recruitable_visuals.as_deref_mut() {
-                        writer.write(crate::game::systems::map::DespawnRecruitableVisual {
-                            map_id: current_map_id,
-                            position: recruitment_ctx.event_position,
-                            character_id: character_id.to_string(),
-                        });
-                    }
-                }
+    if let Some(dlg_state) = dialogue_state
+        && let Some(ref recruitment_ctx) = dlg_state.recruitment_context
+        && let Some(current_map) = game_state.world.get_current_map_mut()
+    {
+        let current_map_id = current_map.id;
+        if let Some(_removed) = current_map.remove_event(recruitment_ctx.event_position) {
+            info!(
+                "Removed recruitment event at {:?}",
+                recruitment_ctx.event_position
+            );
+            if let Some(writer) = despawn_recruitable_visuals.as_deref_mut() {
+                writer.write(crate::game::systems::map::DespawnRecruitableVisual {
+                    map_id: current_map_id,
+                    position: recruitment_ctx.event_position,
+                    character_id: character_id.to_string(),
+                });
             }
         }
     }
@@ -1182,7 +1177,9 @@ fn execute_action(
                         log.add_system("Opening party management...".to_string());
                     }
                 } else {
-                    warn!("TriggerEvent 'open_inn_party_management' called but no speaker_npc_id available in DialogueState");
+                    warn!(
+                        "TriggerEvent 'open_inn_party_management' called but no speaker_npc_id available in DialogueState"
+                    );
                 }
             }
 
@@ -1388,11 +1385,11 @@ fn execute_action(
                             .unwrap_or(true);
 
                         if !is_locked {
-                            if let Some(map) = game_state.world.get_map_mut(ctx.map_id) {
-                                if let Some(tile) = map.get_tile_mut(ctx.event_position) {
-                                    tile.wall_type = crate::domain::world::WallType::None;
-                                    tile.blocked = false;
-                                }
+                            if let Some(map) = game_state.world.get_map_mut(ctx.map_id)
+                                && let Some(tile) = map.get_tile_mut(ctx.event_position)
+                            {
+                                tile.wall_type = crate::domain::world::WallType::None;
+                                tile.blocked = false;
                             }
                             game_state.return_to_exploration();
                         } else {
@@ -2587,22 +2584,22 @@ mod tests {
             if let Some(tree) = db.dialogues.get_dialogue(3) {
                 let root = tree.root_node;
                 gs.0.mode = GameMode::Dialogue(DialogueState::start(3, root, None, None));
-                if let Some(node) = tree.get_node(root) {
-                    if let Some(choice) = node.choices.first() {
-                        for action in &choice.actions {
-                            let mut despawn_recruitable_visuals = None;
-                            execute_action(
-                                action,
-                                &mut gs.0,
-                                &db,
-                                None,
-                                None,
-                                None,
-                                None,
-                                &mut despawn_recruitable_visuals,
-                                &mut None,
-                            );
-                        }
+                if let Some(node) = tree.get_node(root)
+                    && let Some(choice) = node.choices.first()
+                {
+                    for action in &choice.actions {
+                        let mut despawn_recruitable_visuals = None;
+                        execute_action(
+                            action,
+                            &mut gs.0,
+                            &db,
+                            None,
+                            None,
+                            None,
+                            None,
+                            &mut despawn_recruitable_visuals,
+                            &mut None,
+                        );
                     }
                 }
             } else {

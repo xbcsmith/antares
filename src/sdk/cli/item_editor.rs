@@ -27,7 +27,7 @@ use crate::domain::items::{
 };
 use crate::domain::types::{DiceRoll, ItemId};
 use crate::sdk::cli::editor_helpers::{
-    filter_valid_tags, input_multistring_values, read_line, STANDARD_ITEM_TAGS,
+    STANDARD_ITEM_TAGS, filter_valid_tags, input_multistring_values, read_line,
 };
 use clap::Args;
 use std::fs;
@@ -1006,7 +1006,9 @@ impl ItemEditor {
                                 cons_data.effect = effect;
                                 cons_data.is_combat_usable = false;
                                 self.modified = true;
-                                println!("✅ Consumable effect updated (food items are not combat-usable)");
+                                println!(
+                                    "✅ Consumable effect updated (food items are not combat-usable)"
+                                );
                             }
                         } else if let ItemType::Consumable(ref mut cons_data) =
                             self.items[idx].item_type
@@ -1248,11 +1250,11 @@ impl ItemEditor {
         println!("\n💾 Saving to {}...", self.file_path.display());
 
         // Create parent directory if needed
-        if let Some(parent) = self.file_path.parent() {
-            if let Err(e) = fs::create_dir_all(parent) {
-                println!("❌ Failed to create directory: {}", e);
-                return false;
-            }
+        if let Some(parent) = self.file_path.parent()
+            && let Err(e) = fs::create_dir_all(parent)
+        {
+            println!("❌ Failed to create directory: {}", e);
+            return false;
         }
 
         let ron_config = ron::ser::PrettyConfig::new()
@@ -1631,11 +1633,11 @@ mod tests {
 
         // Simulate the edit_item_classification "5" branch logic.
         let new_effect = ConsumableEffect::IsFood(1);
-        if let ItemType::Consumable(ref mut cons_data) = item.item_type {
-            if matches!(new_effect, ConsumableEffect::IsFood(_)) {
-                cons_data.effect = new_effect;
-                cons_data.is_combat_usable = false;
-            }
+        if let ItemType::Consumable(ref mut cons_data) = item.item_type
+            && matches!(new_effect, ConsumableEffect::IsFood(_))
+        {
+            cons_data.effect = new_effect;
+            cons_data.is_combat_usable = false;
         }
 
         if let ItemType::Consumable(ref data) = item.item_type {

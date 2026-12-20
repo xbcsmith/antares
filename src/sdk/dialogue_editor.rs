@@ -274,13 +274,13 @@ pub fn validate_dialogue(
             }
 
             // Check choice target exists
-            if let Some(target) = choice.target_node {
-                if !dialogue.nodes.contains_key(&target) {
-                    errors.push(DialogueValidationError::InvalidChoiceTarget {
-                        source_node: *node_id,
-                        target_node: target,
-                    });
-                }
+            if let Some(target) = choice.target_node
+                && !dialogue.nodes.contains_key(&target)
+            {
+                errors.push(DialogueValidationError::InvalidChoiceTarget {
+                    source_node: *node_id,
+                    target_node: target,
+                });
             }
 
             // Validate choice conditions
@@ -394,10 +394,10 @@ fn get_reachable_nodes(dialogue: &DialogueTree) -> HashSet<NodeId> {
 
         if let Some(node) = dialogue.nodes.get(&node_id) {
             for choice in &node.choices {
-                if let Some(target) = choice.target_node {
-                    if !reachable.contains(&target) {
-                        to_visit.push_back(target);
-                    }
+                if let Some(target) = choice.target_node
+                    && !reachable.contains(&target)
+                {
+                    to_visit.push_back(target);
                 }
             }
         }
@@ -670,9 +670,11 @@ mod tests {
         dialogue.add_node(node);
 
         let errors = validate_dialogue(&dialogue, &db);
-        assert!(errors
-            .iter()
-            .any(|e| matches!(e, DialogueValidationError::EmptyNodeText { node_id: 1 })));
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, DialogueValidationError::EmptyNodeText { node_id: 1 }))
+        );
     }
 
     #[test]

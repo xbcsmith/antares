@@ -441,28 +441,28 @@ pub fn apply_consumable_effect_exploration(
 ) -> ConsumableApplyResult {
     use crate::domain::items::types::normalize_duration;
 
-    if let ConsumableEffect::BoostResistance(res_type, amount) = data.effect {
-        if let Some(minutes) = normalize_duration(data.duration_minutes) {
-            // Clamp to u8 range (overwrite semantics — last write wins).
-            let clamped = u16::min(minutes, u8::MAX as u16) as u8;
-            match res_type {
-                ResistanceType::Fire => active_spells.fire_protection = clamped,
-                ResistanceType::Cold => active_spells.cold_protection = clamped,
-                ResistanceType::Electricity => active_spells.electricity_protection = clamped,
-                ResistanceType::Energy => active_spells.magic_protection = clamped,
-                ResistanceType::Fear => active_spells.fear_protection = clamped,
-                ResistanceType::Physical => active_spells.magic_protection = clamped,
-                ResistanceType::Paralysis => active_spells.psychic_protection = clamped,
-                ResistanceType::Sleep => active_spells.psychic_protection = clamped,
-            }
-            return ConsumableApplyResult {
-                resistance_delta: amount as i16,
-                resistance_boost_is_timed: true,
-                ..Default::default()
-            };
+    if let ConsumableEffect::BoostResistance(res_type, amount) = data.effect
+        && let Some(minutes) = normalize_duration(data.duration_minutes)
+    {
+        // Clamp to u8 range (overwrite semantics — last write wins).
+        let clamped = u16::min(minutes, u8::MAX as u16) as u8;
+        match res_type {
+            ResistanceType::Fire => active_spells.fire_protection = clamped,
+            ResistanceType::Cold => active_spells.cold_protection = clamped,
+            ResistanceType::Electricity => active_spells.electricity_protection = clamped,
+            ResistanceType::Energy => active_spells.magic_protection = clamped,
+            ResistanceType::Fear => active_spells.fear_protection = clamped,
+            ResistanceType::Physical => active_spells.magic_protection = clamped,
+            ResistanceType::Paralysis => active_spells.psychic_protection = clamped,
+            ResistanceType::Sleep => active_spells.psychic_protection = clamped,
         }
-        // duration_minutes is None or Some(0) → fall through to permanent path
+        return ConsumableApplyResult {
+            resistance_delta: amount as i16,
+            resistance_boost_is_timed: true,
+            ..Default::default()
+        };
     }
+    // duration_minutes is None or Some(0) → fall through to permanent path
 
     // Delegate all other effects (and permanent BoostResistance) to the
     // shared combat helper.

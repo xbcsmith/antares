@@ -1194,7 +1194,7 @@ mod tests {
         let template = make_basic_template("shop", 7, 4);
         let mut state = NpcRuntimeState::new("vendor".to_string());
         state.stock = Some(MerchantStock::new()); // empty stock with no restock_template
-                                                  // Manually set restock_template so tick_restock can look up the template.
+        // Manually set restock_template so tick_restock can look up the template.
         state.stock.as_mut().unwrap().restock_template = Some("shop".to_string());
 
         state.restock_daily(&template);

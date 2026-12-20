@@ -16,15 +16,15 @@ use bevy::ecs::world::World;
 use bevy::prelude::*;
 use chrono::Local;
 
+use crate::application::GameMode;
 use crate::application::menu::{MenuState, MenuType, SaveGameInfo};
 use crate::application::save_game::SaveGameManager;
-use crate::application::GameMode;
 use crate::game::components::menu::*;
 use crate::game::resources::{CampaignFontHandles, GlobalState};
 use crate::game::systems::combat::CombatResource;
 use crate::game::systems::mouse_input;
 use crate::game::systems::ui::GameLog;
-use crate::game::systems::ui_helpers::{text_style_with_font, BODY_FONT_SIZE};
+use crate::game::systems::ui_helpers::{BODY_FONT_SIZE, text_style_with_font};
 
 /// Path to the Antares icon, relative to the Bevy asset root (campaign directory).
 /// Bevy resolves paths relative to `BEVY_ASSET_ROOT` (the campaign dir), so the
@@ -142,10 +142,10 @@ fn sync_save_manager_to_campaign(
     let campaign_saves_dir = campaign.root_path.join("saves");
 
     // Skip if the manager already points to the right directory.
-    if let Some(ref sm) = save_manager {
-        if sm.saves_dir() == campaign_saves_dir {
-            return;
-        }
+    if let Some(ref sm) = save_manager
+        && sm.saves_dir() == campaign_saves_dir
+    {
+        return;
     }
 
     match SaveGameManager::new(&campaign_saves_dir) {
@@ -2067,10 +2067,10 @@ fn handle_menu_keyboard(
 
     // Handle keyboard input
     if keyboard.just_pressed(KeyCode::Backspace) {
-        if let GameMode::Menu(menu_state) = &mut global_state.0.mode {
-            if menu_state.current_submenu != MenuType::Main {
-                menu_state.set_submenu(MenuType::Main);
-            }
+        if let GameMode::Menu(menu_state) = &mut global_state.0.mode
+            && menu_state.current_submenu != MenuType::Main
+        {
+            menu_state.set_submenu(MenuType::Main);
         }
         return;
     }

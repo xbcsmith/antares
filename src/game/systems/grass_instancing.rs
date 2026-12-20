@@ -35,7 +35,7 @@
 use bevy::core_pipeline::core_3d::{Opaque3d, Opaque3dBatchSetKey, Opaque3dBinKey};
 use bevy::ecs::{
     query::ROQueryItem,
-    system::{lifetimeless::*, SystemParamItem},
+    system::{SystemParamItem, lifetimeless::*},
 };
 use bevy::mesh::{MeshVertexBufferLayoutRef, VertexBufferLayout};
 use bevy::pbr::{
@@ -44,8 +44,9 @@ use bevy::pbr::{
 };
 use bevy::prelude::*;
 use bevy::render::{
+    Render, RenderApp, RenderStartup, RenderSystems,
     extract_component::{ExtractComponent, ExtractComponentPlugin},
-    mesh::{allocator::MeshAllocator, allocator::MeshSlabs, RenderMesh, RenderMeshBufferInfo},
+    mesh::{RenderMesh, RenderMeshBufferInfo, allocator::MeshAllocator, allocator::MeshSlabs},
     render_asset::RenderAssets,
     render_phase::{
         AddRenderCommand, BinnedRenderPhaseType, DrawFunctions, InputUniformIndex, PhaseItem,
@@ -64,7 +65,6 @@ use bevy::render::{
     sync_component::SyncComponent,
     sync_world::MainEntity,
     view::ExtractedView,
-    Render, RenderApp, RenderStartup, RenderSystems,
 };
 use bytemuck::{Pod, Zeroable};
 use std::num::NonZeroU64;
@@ -288,16 +288,16 @@ pub const GRASS_INSTANCED_SHADER_HANDLE: Handle<Shader> =
 /// Call this in any plugin `build` that runs before the render world starts
 /// so the shader is available when [`init_grass_instanced_pipeline`] runs.
 pub fn register_grass_instanced_shader(shaders: &mut Assets<Shader>) {
-    if shaders.get(&GRASS_INSTANCED_SHADER_HANDLE).is_none() {
-        if let Err(err) = shaders.insert(
+    if shaders.get(&GRASS_INSTANCED_SHADER_HANDLE).is_none()
+        && let Err(err) = shaders.insert(
             GRASS_INSTANCED_SHADER_HANDLE.id(),
             Shader::from_wgsl(
                 include_str!("../../../assets/shaders/grass_instanced.wgsl"),
                 "shaders/grass_instanced.wgsl",
             ),
-        ) {
-            tracing::warn!("Failed to register grass instanced shader: {}", err);
-        }
+        )
+    {
+        tracing::warn!("Failed to register grass instanced shader: {}", err);
     }
 }
 

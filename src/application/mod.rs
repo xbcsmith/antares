@@ -31,8 +31,8 @@ use crate::domain::campaign::CampaignConfig;
 use crate::domain::character::{Party, Roster};
 use crate::domain::party_manager::{PartyManagementError, PartyManager};
 use crate::domain::types::{GameTime, InnkeeperId, TimeOfDay};
-use crate::domain::world::npc_runtime::NpcRuntimeStore;
 use crate::domain::world::World;
+use crate::domain::world::npc_runtime::NpcRuntimeStore;
 use crate::sdk::campaign_loader::{Campaign, CampaignLoadError};
 use crate::sdk::database::ContentDatabase;
 use crate::sdk::game_config::GameConfig;
@@ -248,7 +248,7 @@ impl RestState {
     /// Prefer [`RestState::with_fraction`] for player-initiated rests so the
     /// chosen duration's heal rate is stored correctly.
     pub fn new(hours: u32) -> Self {
-        use crate::domain::resources::{RestDuration, HP_RESTORE_RATE};
+        use crate::domain::resources::{HP_RESTORE_RATE, RestDuration};
         // Use the correct fraction for known durations; fall back to the
         // full-rest rate for any other hour count.
         let fraction = RestDuration::from_hours(hours)
@@ -775,11 +775,7 @@ impl ActiveSpells {
             ResistanceType::Paralysis => self.psychic_protection > 0,
             ResistanceType::Sleep => self.psychic_protection > 0,
         };
-        if active {
-            ACTIVE_PROTECTION_BONUS
-        } else {
-            0
-        }
+        if active { ACTIVE_PROTECTION_BONUS } else { 0 }
     }
 
     /// Decrements all active spell durations by 1 (called each turn/minute)
@@ -1180,7 +1176,9 @@ pub enum RosterInitializationError {
     #[error("Character operation error: {0}")]
     CharacterError(#[from] crate::domain::character::CharacterError),
 
-    #[error("Too many starting party members: {count} characters have starts_in_party=true, but max party size is {max}")]
+    #[error(
+        "Too many starting party members: {count} characters have starts_in_party=true, but max party size is {max}"
+    )]
     TooManyStartingPartyMembers { count: usize, max: usize },
 }
 
@@ -1966,54 +1964,52 @@ impl GameState {
             .get_current_map()
             .and_then(|m| m.get_event(position))
             .is_none()
+            && let Some(encounter_group) = crate::domain::world::random_encounter(&self.world, rng)
         {
-            if let Some(encounter_group) = crate::domain::world::random_encounter(&self.world, rng)
-            {
-                // Determine handicap from encounter type: ambush gives monsters
-                // the initiative advantage for round 1.
-                let handicap = if encounter_group.combat_event_type.gives_monster_advantage() {
-                    crate::domain::combat::types::Handicap::MonsterAdvantage
-                } else {
-                    crate::domain::combat::types::Handicap::Even
-                };
-                let mut cs = crate::domain::combat::engine::CombatState::new(handicap);
+            // Determine handicap from encounter type: ambush gives monsters
+            // the initiative advantage for round 1.
+            let handicap = if encounter_group.combat_event_type.gives_monster_advantage() {
+                crate::domain::combat::types::Handicap::MonsterAdvantage
+            } else {
+                crate::domain::combat::types::Handicap::Even
+            };
+            let mut cs = crate::domain::combat::engine::CombatState::new(handicap);
 
-                // Copy campaign death-mode so apply_damage respects it.
-                cs.unconscious_before_death = self.campaign_config.unconscious_before_death;
+            // Copy campaign death-mode so apply_damage respects it.
+            cs.unconscious_before_death = self.campaign_config.unconscious_before_death;
 
-                // Suppress party actions during round 1 of an ambush.
-                cs.ambush_round_active = encounter_group.combat_event_type
-                    == crate::domain::combat::types::CombatEventType::Ambush;
+            // Suppress party actions during round 1 of an ambush.
+            cs.ambush_round_active = encounter_group.combat_event_type
+                == crate::domain::combat::types::CombatEventType::Ambush;
 
-                // Apply boss-fight mechanics when the encounter type calls for it.
-                if encounter_group.combat_event_type.applies_boss_mechanics() {
-                    cs.monsters_advance = true;
-                    cs.monsters_regenerate = true;
-                    cs.can_bribe = false;
-                    cs.can_surrender = false;
-                }
-
-                // Add party members BEFORE monsters so that initialize_combat_from_group
-                // calls start_combat with all participants and computes a correct
-                // turn order for the full encounter.
-                for character in &self.party.members {
-                    cs.add_player(character.clone());
-                }
-
-                crate::domain::combat::engine::initialize_combat_from_group(
-                    &mut cs,
-                    content,
-                    &encounter_group.monster_group,
-                )
-                .map_err(MoveHandleError::CombatInit)?;
-
-                // Enter combat with the fully-initialised state.
-                let _ = encounter_group.combat_event_type;
-                self.enter_combat_with_state(cs);
-
-                // Combat occurred instead of triggering a tile event; return early.
-                return Ok(());
+            // Apply boss-fight mechanics when the encounter type calls for it.
+            if encounter_group.combat_event_type.applies_boss_mechanics() {
+                cs.monsters_advance = true;
+                cs.monsters_regenerate = true;
+                cs.can_bribe = false;
+                cs.can_surrender = false;
             }
+
+            // Add party members BEFORE monsters so that initialize_combat_from_group
+            // calls start_combat with all participants and computes a correct
+            // turn order for the full encounter.
+            for character in &self.party.members {
+                cs.add_player(character.clone());
+            }
+
+            crate::domain::combat::engine::initialize_combat_from_group(
+                &mut cs,
+                content,
+                &encounter_group.monster_group,
+            )
+            .map_err(MoveHandleError::CombatInit)?;
+
+            // Enter combat with the fully-initialised state.
+            let _ = encounter_group.combat_event_type;
+            self.enter_combat_with_state(cs);
+
+            // Combat occurred instead of triggering a tile event; return early.
+            return Ok(());
         }
 
         // No random encounter (or a tile event exists) - handle tile event as before
@@ -2301,25 +2297,24 @@ impl GameState {
                 // happens regardless of which system triggers close_modal.
                 if let Some(map) = self.world.get_current_map_mut() {
                     let pos = map.events.iter().find_map(|(p, event)| {
-                        if let crate::domain::world::MapEvent::Container { id, .. } = event {
-                            if id == &container_state.container_event_id {
-                                return Some(*p);
-                            }
+                        if let crate::domain::world::MapEvent::Container { id, .. } = event
+                            && id == &container_state.container_event_id
+                        {
+                            return Some(*p);
                         }
                         None
                     });
-                    if let Some(pos) = pos {
-                        if let Some(crate::domain::world::MapEvent::Container {
-                            items: ref mut stored,
-                            gold: ref mut stored_gold,
-                            gems: ref mut stored_gems,
+                    if let Some(pos) = pos
+                        && let Some(crate::domain::world::MapEvent::Container {
+                            items: stored,
+                            gold: stored_gold,
+                            gems: stored_gems,
                             ..
                         }) = map.events.get_mut(&pos)
-                        {
-                            *stored = container_state.items.clone();
-                            *stored_gold = container_state.gold;
-                            *stored_gems = container_state.gems;
-                        }
+                    {
+                        *stored = container_state.items.clone();
+                        *stored_gold = container_state.gold;
+                        *stored_gems = container_state.gems;
                     }
                 }
                 self.mode = container_state.get_resume_mode();
@@ -3135,11 +3130,11 @@ impl GameState {
     pub fn ensure_npc_runtime_initialized(&mut self, content: &ContentDatabase) {
         for npc_id in content.npcs.all_npcs() {
             // Only initialise NPCs that do not yet have a runtime state.
-            if self.npc_runtime.get(&npc_id).is_none() {
-                if let Some(npc) = content.npcs.get_npc(&npc_id) {
-                    self.npc_runtime
-                        .initialize_merchant(npc, &content.npc_stock_templates);
-                }
+            if self.npc_runtime.get(&npc_id).is_none()
+                && let Some(npc) = content.npcs.get_npc(&npc_id)
+            {
+                self.npc_runtime
+                    .initialize_merchant(npc, &content.npc_stock_templates);
             }
         }
     }
@@ -3844,8 +3839,8 @@ mod tests {
 
     #[test]
     fn test_remove_recruitable_events_for_removes_matching_events_on_all_maps() {
-        use crate::domain::world::{Map, MapEvent};
         use crate::Position;
+        use crate::domain::world::{Map, MapEvent};
 
         let mut state = GameState::new();
         let make_event = |cid: &str| MapEvent::RecruitableCharacter {
@@ -3869,15 +3864,21 @@ mod tests {
 
         assert_eq!(removed.len(), 2);
         assert!(state.encountered_characters.contains("whisper"));
-        assert!(state.world.maps[&1]
-            .get_event(Position::new(1, 1))
-            .is_none());
-        assert!(state.world.maps[&2]
-            .get_event(Position::new(3, 3))
-            .is_none());
-        assert!(state.world.maps[&1]
-            .get_event(Position::new(2, 2))
-            .is_some());
+        assert!(
+            state.world.maps[&1]
+                .get_event(Position::new(1, 1))
+                .is_none()
+        );
+        assert!(
+            state.world.maps[&2]
+                .get_event(Position::new(3, 3))
+                .is_none()
+        );
+        assert!(
+            state.world.maps[&1]
+                .get_event(Position::new(2, 2))
+                .is_some()
+        );
     }
 
     #[test]
@@ -4953,9 +4954,11 @@ mod tests {
         );
 
         // Verify encounter tracking prevents re-recruitment
-        assert!(loaded_state
-            .encountered_characters
-            .contains("npc_recruited_archer"));
+        assert!(
+            loaded_state
+                .encountered_characters
+                .contains("npc_recruited_archer")
+        );
     }
 
     #[test]
@@ -5022,9 +5025,11 @@ mod tests {
         assert_eq!(loaded_state.party.members.len(), 6);
 
         // Verify encounter tracking
-        assert!(loaded_state
-            .encountered_characters
-            .contains("npc_dwarf_cleric"));
+        assert!(
+            loaded_state
+                .encountered_characters
+                .contains("npc_dwarf_cleric")
+        );
     }
 
     #[test]
@@ -6400,12 +6405,14 @@ mod tests {
         );
 
         // Treasure event should have been consumed by trigger_event (domain layer)
-        assert!(state
-            .world
-            .get_current_map()
-            .unwrap()
-            .get_event(treasure_pos)
-            .is_none());
+        assert!(
+            state
+                .world
+                .get_current_map()
+                .unwrap()
+                .get_event(treasure_pos)
+                .is_none()
+        );
     }
 
     #[test]

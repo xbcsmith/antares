@@ -134,9 +134,9 @@ impl TerrainMaterialCache {
 mod tests {
     use super::*;
     use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND,
-        TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE,
-        TERRAIN_SWAMP, TERRAIN_WATER,
+        TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA,
+        TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+        builtin_terrain_db,
     };
 
     /// All twelve built-in terrain IDs in a fixed order.
@@ -317,7 +317,7 @@ mod tests {
     #[test]
     fn test_is_fully_loaded_db_driven_custom_terrain() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
+            DEFAULT_TERRAIN_UV_SCALE, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
         };
 
         let mut custom_db = TerrainDatabase::new();

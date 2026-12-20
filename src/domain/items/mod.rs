@@ -40,13 +40,13 @@ pub mod types;
 
 // Re-export main types for convenience
 pub use consumable_usage::{
-    apply_consumable_effect, apply_consumable_effect_exploration, ConsumableApplyResult,
+    ConsumableApplyResult, apply_consumable_effect, apply_consumable_effect_exploration,
 };
 pub use database::{ItemDatabase, ItemDatabaseError, ItemMeshDatabase};
-pub use equipment_validation::{calculate_armor_class, can_equip_item, EquipError};
+pub use equipment_validation::{EquipError, calculate_armor_class, can_equip_item};
 pub use types::{
-    normalize_duration, AccessoryData, AccessorySlot, AlignmentRestriction, AmmoData, AmmoType,
-    ArmorClassification, ArmorData, AttributeType, Bonus, BonusAttribute, ConsumableData,
-    ConsumableEffect, Item, ItemType, MagicItemClassification, QuestData, ResistanceType,
-    WeaponClassification, WeaponData,
+    AccessoryData, AccessorySlot, AlignmentRestriction, AmmoData, AmmoType, ArmorClassification,
+    ArmorData, AttributeType, Bonus, BonusAttribute, ConsumableData, ConsumableEffect, Item,
+    ItemType, MagicItemClassification, QuestData, ResistanceType, WeaponClassification, WeaponData,
+    normalize_duration,
 };

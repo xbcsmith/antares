@@ -2578,8 +2578,8 @@ mod tests {
             ("Rogue", generate_humanoid_rogue),
             ("Archer", generate_humanoid_archer),
         ];
-        for (name, gen) in humanoids {
-            let creature = gen(name, 0);
+        for (name, r#gen) in humanoids {
+            let creature = r#gen(name, 0);
             assert!(
                 creature.validate().is_ok(),
                 "Humanoid variant '{}' failed validation",
@@ -2595,8 +2595,8 @@ mod tests {
             ("Zombie", generate_zombie_basic),
             ("Ghost", generate_ghost_basic),
         ];
-        for (name, gen) in undead {
-            let creature = gen(name, 0);
+        for (name, r#gen) in undead {
+            let creature = r#gen(name, 0);
             assert!(
                 creature.validate().is_ok(),
                 "Undead template '{}' failed validation",
@@ -2612,8 +2612,8 @@ mod tests {
             ("Robot Advanced", generate_robot_advanced),
             ("Robot Flying", generate_robot_flying),
         ];
-        for (name, gen) in robots {
-            let creature = gen(name, 0);
+        for (name, r#gen) in robots {
+            let creature = r#gen(name, 0);
             assert!(
                 creature.validate().is_ok(),
                 "Robot template '{}' failed validation",
@@ -2631,8 +2631,8 @@ mod tests {
             ("Cone", generate_primitive_cone),
             ("Pyramid", generate_primitive_pyramid),
         ];
-        for (name, gen) in primitives {
-            let creature = gen(name, 0);
+        for (name, r#gen) in primitives {
+            let creature = r#gen(name, 0);
             assert!(
                 creature.validate().is_ok(),
                 "Primitive template '{}' failed validation",

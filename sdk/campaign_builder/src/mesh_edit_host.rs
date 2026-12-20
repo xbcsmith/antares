@@ -4,12 +4,12 @@
 //! Connects the item, furniture and landscape mesh registries to the
 //! application: the campaign lifecycle and the mesh edit sub-screen.
 
+use crate::CampaignBuilderApp;
 use crate::editor_state::{CampaignData, EditorRegistry};
 use crate::logging::category;
 use crate::mesh_edit_screen::{MeshEditScreen, MeshScreenEnv, MeshScreenOutcome};
 use crate::mesh_library::{DefinitionRefs, MeshRegistries, Registry};
 use crate::mesh_store::{MeshEntry, MeshKind};
-use crate::CampaignBuilderApp;
 use eframe::egui;
 use std::path::Path;
 

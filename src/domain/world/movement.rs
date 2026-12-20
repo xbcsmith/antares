@@ -265,8 +265,8 @@ pub fn check_tile_blocked(map: &Map, position: Position) -> Result<bool, Movemen
 mod tests {
     use super::*;
     use crate::application::save_game::SaveGame;
-    use crate::domain::world::terrain::TERRAIN_WATER;
     use crate::domain::world::WallType;
+    use crate::domain::world::terrain::TERRAIN_WATER;
 
     #[test]
     fn test_mark_visible_area_marks_radius() {

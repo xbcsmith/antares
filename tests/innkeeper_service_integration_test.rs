@@ -22,7 +22,7 @@ use antares::application::save_game::SaveGameManager;
 use antares::application::{GameMode, GameState, InnManagementState};
 use antares::domain::character::{Alignment, Character, CharacterLocation, Sex};
 use antares::domain::inventory::{ServiceCatalog, ServiceEntry};
-use antares::domain::transactions::{consume_service, TransactionError};
+use antares::domain::transactions::{TransactionError, consume_service};
 use antares::domain::world::npc::NpcDefinition;
 use antares::domain::world::npc_runtime::NpcRuntimeState;
 use tempfile::TempDir;

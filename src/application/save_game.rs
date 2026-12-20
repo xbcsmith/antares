@@ -474,10 +474,10 @@ impl SaveGameManager {
             let entry = entry?;
             let path = entry.path();
 
-            if path.extension().and_then(|s| s.to_str()) == Some("ron") {
-                if let Some(name) = path.file_stem().and_then(|s| s.to_str()) {
-                    saves.push(name.to_string());
-                }
+            if path.extension().and_then(|s| s.to_str()) == Some("ron")
+                && let Some(name) = path.file_stem().and_then(|s| s.to_str())
+            {
+                saves.push(name.to_string());
             }
         }
 
@@ -1121,9 +1121,11 @@ mod tests {
         assert_eq!(loaded_state.party.members[0].name, "RecruitedNPC");
 
         // Verify encounter tracking
-        assert!(loaded_state
-            .encountered_characters
-            .contains("npc_recruited"));
+        assert!(
+            loaded_state
+                .encountered_characters
+                .contains("npc_recruited")
+        );
     }
 
     #[test]

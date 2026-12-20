@@ -8,7 +8,7 @@
 
 use antares::domain::types::Position;
 use antares::domain::world::terrain::{
-    builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_MOUNTAIN,
+    TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_MOUNTAIN, builtin_terrain_db,
 };
 use antares::domain::world::{Map, Tile, WallType};
 

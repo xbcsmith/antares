@@ -43,8 +43,8 @@
 //! ```
 
 use crate::domain::types::Direction;
-use crate::domain::visual::animation::AnimationDefinition;
 use crate::domain::visual::CreatureDefinition;
+use crate::domain::visual::animation::AnimationDefinition;
 use crate::game::components::creature::{
     CreatureAnimation, CreatureVisual, FacingComponent, LodState, MeshPart,
 };

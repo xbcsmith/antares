@@ -9,14 +9,14 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    dispatch_list_action, handle_file_load, handle_file_save, handle_reload,
-    show_standard_list_item, DispatchActionState, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    DispatchActionState, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
+    ToolbarAction, TwoColumnLayout, dispatch_list_action, handle_file_load, handle_file_save,
+    handle_reload, show_standard_list_item,
 };
 use antares::domain::classes::ClassDefinition;
 use antares::domain::races::RaceDefinition;
 use antares::domain::skills::{
-    validate_skill_id, SkillCategory, SkillDefinition, SkillId, SkillRank, SkillScalingMode,
+    SkillCategory, SkillDefinition, SkillId, SkillRank, SkillScalingMode, validate_skill_id,
 };
 use eframe::egui;
 use std::collections::HashMap;
@@ -614,16 +614,16 @@ impl SkillsEditorState {
             .resizable(false)
             .collapsible(false)
             .show(ui.ctx(), |dialog_ui| {
-                if let Some(usage) = self.usage_cache.get(&skill_id) {
-                    if usage.is_used() {
-                        dialog_ui.colored_label(
-                            egui::Color32::YELLOW,
-                            format!(
-                                "Skill '{skill_id}' is referenced {} time(s).",
-                                usage.total_count()
-                            ),
-                        );
-                    }
+                if let Some(usage) = self.usage_cache.get(&skill_id)
+                    && usage.is_used()
+                {
+                    dialog_ui.colored_label(
+                        egui::Color32::YELLOW,
+                        format!(
+                            "Skill '{skill_id}' is referenced {} time(s).",
+                            usage.total_count()
+                        ),
+                    );
                 }
                 dialog_ui.label(format!("Delete skill '{skill_id}'?"));
                 dialog_ui.separator();
@@ -819,10 +819,9 @@ impl SkillsEditorState {
                     if ui
                         .text_edit_singleline(&mut self.table_ranks_buffer)
                         .changed()
+                        && let Ok(parsed) = Self::parse_table_ranks(&self.table_ranks_buffer)
                     {
-                        if let Ok(parsed) = Self::parse_table_ranks(&self.table_ranks_buffer) {
-                            *ranks_by_level = parsed;
-                        }
+                        *ranks_by_level = parsed;
                     }
                     if let Err(err) = Self::parse_table_ranks(&self.table_ranks_buffer) {
                         ui.colored_label(egui::Color32::YELLOW, err);
@@ -953,11 +952,11 @@ impl SkillsEditorState {
     ) {
         if let Some(dir) = campaign_dir {
             let path = dir.join(skills_file);
-            if let Some(parent) = path.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    *status_message = format!("Failed to create skills directory: {e}");
-                    return;
-                }
+            if let Some(parent) = path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create skills directory: {e}");
+                return;
             }
             let mut sorted = skills.to_vec();
             sorted.sort_by(|a, b| a.id.cmp(&b.id));

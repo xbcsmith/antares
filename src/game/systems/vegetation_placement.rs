@@ -585,8 +585,8 @@ fn mix_u64(mut value: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_FOREST};
     use crate::domain::world::WallType;
+    use crate::domain::world::terrain::{TERRAIN_FOREST, builtin_terrain_db};
 
     fn forest_tile() -> Tile {
         let db = builtin_terrain_db();
@@ -830,7 +830,7 @@ mod tests {
     #[test]
     fn test_vegetation_plan_uses_terrain_definition_for_forest_detection() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, DEFAULT_TERRAIN_UV_SCALE, TERRAIN_GROUND,
+            DEFAULT_TERRAIN_UV_SCALE, TERRAIN_GROUND, TerrainDefinition, TerrainMeshStyle,
         };
 
         // Custom terrain with Forest vegetation (not the built-in TERRAIN_FOREST ID)

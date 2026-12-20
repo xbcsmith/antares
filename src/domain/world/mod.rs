@@ -42,7 +42,7 @@ pub mod wind;
 pub use blueprint::MapBlueprint;
 pub use creature_binding::CreatureBound;
 pub use dropped_items::DroppedItem;
-pub use events::{random_encounter, trigger_event, EventError, EventResult, UnlockMethod};
+pub use events::{EventError, EventResult, UnlockMethod, random_encounter, trigger_event};
 pub use furniture::{
     FurnitureDatabase, FurnitureDatabaseError, FurnitureDefinition, FurnitureMeshDatabase,
 };
@@ -51,11 +51,11 @@ pub use landscape::{
     LandscapeFlags, LandscapeMeshDatabase, LandscapePlacement,
 };
 pub use lock::{
-    try_bash, try_lockpick, try_unlock, LockState, UnlockOutcome, BASH_TRAP_INCREMENT,
-    LOCKPICK_FAIL_TRAP_INCREMENT, TRAP_CHANCE_MAX,
+    BASH_TRAP_INCREMENT, LOCKPICK_FAIL_TRAP_INCREMENT, LockState, TRAP_CHANCE_MAX, UnlockOutcome,
+    try_bash, try_lockpick, try_unlock,
 };
 pub use movement::{
-    check_tile_blocked, mark_visible_area, move_party, MovementError, VISIBILITY_RADIUS,
+    MovementError, VISIBILITY_RADIUS, check_tile_blocked, mark_visible_area, move_party,
 };
 pub use npc::{NpcDefinition, NpcId, NpcPlacement};
 pub use npc_runtime::{
@@ -63,10 +63,10 @@ pub use npc_runtime::{
 };
 pub use object_mesh::{ObjectMeshDatabase, ObjectMeshError};
 pub use terrain::{
-    builtin_terrain_db, builtin_terrain_definitions, TerrainDatabase, TerrainDatabaseError,
-    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE, TERRAIN_DIRT,
-    TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
-    TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    DEFAULT_TERRAIN_UV_SCALE, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND,
+    TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE,
+    TERRAIN_SWAMP, TERRAIN_WATER, TerrainDatabase, TerrainDatabaseError, TerrainDefinition,
+    TerrainMeshStyle, TerrainVegetation, builtin_terrain_db, builtin_terrain_definitions,
 };
 pub use types::DEFAULT_WALL_HEIGHT;
 pub use types::{

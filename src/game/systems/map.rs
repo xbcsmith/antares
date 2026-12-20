@@ -2,22 +2,22 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::advanced_grass::{GrassMaterial, GrassWindUniform, WindNoiseTexture};
-use super::water_material::{build_water_material, register_water_shader, WaterMaterial};
+use super::water_material::{WaterMaterial, build_water_material, register_water_shader};
 use crate::domain::types;
 use crate::domain::world;
-use crate::domain::world::mark_visible_area;
 use crate::domain::world::CreatureBound;
 use crate::domain::world::SpriteReference;
+use crate::domain::world::mark_visible_area;
 use crate::game::components::creature::{CreatureVisual, LodState};
 use crate::game::components::furniture::{FurnitureEntity, Interactable, InteractionType};
 use crate::game::components::sprite::{ActorType, AnimatedSprite, TileSprite};
 use crate::game::components::terrain::{TerrainChunk, WaterChunk};
-use crate::game::resources::sprite_assets::SpriteAssets;
 use crate::game::resources::GlbHandleCache;
 use crate::game::resources::GlobalState;
 use crate::game::resources::TerrainMaterialCache;
 use crate::game::resources::WindConfig;
-use crate::game::systems::actor::{spawn_actor_sprite, ActorSpawnParams};
+use crate::game::resources::sprite_assets::SpriteAssets;
+use crate::game::systems::actor::{ActorSpawnParams, spawn_actor_sprite};
 use crate::game::systems::creature_meshes::{
     create_material_from_color, create_material_with_texture, material_definition_to_bevy,
     mesh_definition_to_bevy,
@@ -29,15 +29,15 @@ use crate::game::systems::furniture_rendering::{
 use crate::game::systems::glb_model::attach_glb_model;
 use crate::game::systems::glb_scene_loader::glb_scene_loader_system;
 use crate::game::systems::terrain_chunks::{
-    build_terrain_chunk_mesh, build_water_chunk_mesh, TERRAIN_CHUNK_SIZE,
+    TERRAIN_CHUNK_SIZE, build_terrain_chunk_mesh, build_water_chunk_mesh,
 };
 use crate::game::systems::terrain_height::{
-    clamped_surface_tilt_quat, TerrainHeightField, MAX_TERRAIN_SUBDIVISIONS, MAX_TREE_TILT_RADIANS,
-    MAX_VEGETATION_TILT_RADIANS, MIN_TERRAIN_SUBDIVISIONS,
+    MAX_TERRAIN_SUBDIVISIONS, MAX_TREE_TILT_RADIANS, MAX_VEGETATION_TILT_RADIANS,
+    MIN_TERRAIN_SUBDIVISIONS, TerrainHeightField, clamped_surface_tilt_quat,
 };
 use crate::game::systems::terrain_splat_material::{
-    build_splat_control_and_weight_maps, register_terrain_splat_shader, TerrainSplatAtlasCache,
-    TerrainSplatExtension, TerrainSplatMaterial, TerrainSplatUniform,
+    TerrainSplatAtlasCache, TerrainSplatExtension, TerrainSplatMaterial, TerrainSplatUniform,
+    build_splat_control_and_weight_maps, register_terrain_splat_shader,
 };
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
 use crate::game::systems::{procedural_meshes, vegetation_placement};
@@ -45,7 +45,7 @@ use bevy::ecs::system::SystemParam;
 
 const DEFAULT_NPC_SPRITE_PATH: &str = "sprites/placeholders/npc_placeholder.png";
 use crate::domain::world::terrain::{
-    TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_WATER,
+    TERRAIN_WATER, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
 };
 use bevy::gltf::GltfAssetLabel;
 use bevy::prelude::*;
@@ -962,10 +962,10 @@ fn resolve_encounter_creature_id(
     content: &crate::application::resources::GameContent,
 ) -> Option<types::CreatureId> {
     for monster_id in monster_group {
-        if let Some(monster_def) = content.0.monsters.get_monster(*monster_id) {
-            if let Some(creature_id) = monster_def.creature_id() {
-                return Some(creature_id);
-            }
+        if let Some(monster_def) = content.0.monsters.get_monster(*monster_id)
+            && let Some(creature_id) = monster_def.creature_id()
+        {
+            return Some(creature_id);
         }
     }
 
@@ -2559,24 +2559,22 @@ fn spawn_map(
 
                             // Always spawn grass ground cover for these terrains, avoiding known
                             // tree and shrub exclusion zones from the deterministic vegetation plan.
-                            if should_spawn_procedural {
-                                if let Some(ref mut gm) = grass_materials {
-                                    super::advanced_grass::spawn_grass_cached_with_exclusions(
-                                        &mut commands,
-                                        gm,
-                                        &mut meshes,
-                                        &asset_server,
-                                        grass_cache,
-                                        &vegetation_plan.grass_exclusion_zones,
-                                        pos,
-                                        map.id,
-                                        Some(&tile.visual),
-                                        tile.visual.color_tint,
-                                        &quality_settings,
-                                        render_mode,
-                                        Some(&height_field),
-                                    );
-                                }
+                            if should_spawn_procedural && let Some(ref mut gm) = grass_materials {
+                                super::advanced_grass::spawn_grass_cached_with_exclusions(
+                                    &mut commands,
+                                    gm,
+                                    &mut meshes,
+                                    &asset_server,
+                                    grass_cache,
+                                    &vegetation_plan.grass_exclusion_zones,
+                                    pos,
+                                    map.id,
+                                    Some(&tile.visual),
+                                    tile.visual.color_tint,
+                                    &quality_settings,
+                                    render_mode,
+                                    Some(&height_field),
+                                );
                             }
                         }
                         TerrainMeshStyle::Flat => {}
@@ -2824,24 +2822,24 @@ fn spawn_map(
             // save/reload cycles.
             if let Some(npc_def) = content.0.npcs.get_npc(&resolved_npc.npc_id) {
                 // Combat-switch guard: NPC was defeated or the fight is already pending.
-                if let Some(ref switch) = npc_def.combat_switch {
-                    if game_state.global_flags.get(&switch.trigger_flag) {
-                        debug!(
-                            "Suppressing NPC spawn for '{}': combat trigger flag '{}' is set",
-                            resolved_npc.npc_id, switch.trigger_flag
-                        );
-                        continue;
-                    }
+                if let Some(ref switch) = npc_def.combat_switch
+                    && game_state.global_flags.get(&switch.trigger_flag)
+                {
+                    debug!(
+                        "Suppressing NPC spawn for '{}': combat trigger flag '{}' is set",
+                        resolved_npc.npc_id, switch.trigger_flag
+                    );
+                    continue;
                 }
                 // Peaceful-exit guard: NPC departed without combat.
-                if let Some(ref flag) = npc_def.suppress_flag {
-                    if game_state.global_flags.get(flag) {
-                        debug!(
-                            "Suppressing NPC spawn for '{}': suppress flag '{}' is set",
-                            resolved_npc.npc_id, flag
-                        );
-                        continue;
-                    }
+                if let Some(ref flag) = npc_def.suppress_flag
+                    && game_state.global_flags.get(flag)
+                {
+                    debug!(
+                        "Suppressing NPC spawn for '{}': suppress flag '{}' is set",
+                        resolved_npc.npc_id, flag
+                    );
+                    continue;
                 }
             }
 
@@ -3113,48 +3111,47 @@ fn spawn_map(
                 } => {
                     if let Some(creature_id) =
                         resolve_encounter_creature_id(monster_group, &content)
+                        && let Some(creature_def) = content.0.creatures.get_creature(creature_id)
                     {
-                        if let Some(creature_def) = content.0.creatures.get_creature(creature_id) {
-                            let entity = spawn_creature(
-                                &mut commands,
-                                creature_def,
-                                &mut meshes,
-                                &mut materials,
-                                &asset_server,
-                                Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz),
-                                None,
-                                None,
-                                *facing, // wire Encounter.facing
-                                Some(&*glb_cache),
+                        let entity = spawn_creature(
+                            &mut commands,
+                            creature_def,
+                            &mut meshes,
+                            &mut materials,
+                            &asset_server,
+                            Vec3::new(wx, ground_y + creature_def.foot_ground_offset(), wz),
+                            None,
+                            None,
+                            *facing, // wire Encounter.facing
+                            Some(&*glb_cache),
+                        );
+
+                        commands.entity(entity).insert((
+                            CreatureVisual {
+                                creature_id,
+                                scale_override: None,
+                            },
+                            MapEntity(map.id),
+                            TileCoord(*position),
+                            EncounterVisualMarker {
+                                map_id: map.id,
+                                position: *position,
+                            },
+                            Visibility::default(),
+                        ));
+
+                        // Insert ProximityFacing when the event flag is set,
+                        // forwarding rotation_speed for smooth rotation support.
+                        if *proximity_facing {
+                            commands.entity(entity).insert(
+                                crate::game::systems::facing::ProximityFacing {
+                                    trigger_distance: 2,
+                                    rotation_speed: *rotation_speed,
+                                },
                             );
-
-                            commands.entity(entity).insert((
-                                CreatureVisual {
-                                    creature_id,
-                                    scale_override: None,
-                                },
-                                MapEntity(map.id),
-                                TileCoord(*position),
-                                EncounterVisualMarker {
-                                    map_id: map.id,
-                                    position: *position,
-                                },
-                                Visibility::default(),
-                            ));
-
-                            // Insert ProximityFacing when the event flag is set,
-                            // forwarding rotation_speed for smooth rotation support.
-                            if *proximity_facing {
-                                commands.entity(entity).insert(
-                                    crate::game::systems::facing::ProximityFacing {
-                                        trigger_distance: 2,
-                                        rotation_speed: *rotation_speed,
-                                    },
-                                );
-                            }
-
-                            continue;
                         }
+
+                        continue;
                     }
 
                     warn!(
@@ -3519,12 +3516,12 @@ pub fn spawn_event_marker(
 mod tests {
     use super::*;
     use crate::domain::types::Position;
-    use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND,
-        TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE,
-        TERRAIN_SWAMP, TERRAIN_WATER,
-    };
     use crate::domain::world::SpriteAnimation;
+    use crate::domain::world::terrain::{
+        TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA,
+        TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+        builtin_terrain_db,
+    };
     use crate::game::components::dialogue::NpcDialogue;
     use crate::game::resources::GlobalState;
 
@@ -4436,9 +4433,11 @@ mod tests {
         assert_eq!(actor_sprite.sprite_index, 42);
 
         // Ensure no AnimatedSprite component was added (since animation was None)
-        assert!(world_ref
-            .get::<crate::game::components::sprite::AnimatedSprite>(entity)
-            .is_none());
+        assert!(
+            world_ref
+                .get::<crate::game::components::sprite::AnimatedSprite>(entity)
+                .is_none()
+        );
     }
 
     #[test]
@@ -4718,7 +4717,7 @@ mod tests {
             let results: Vec<_> = query.iter(&*world_ref).collect();
             assert_eq!(results.len(), 1);
             assert_eq!(results[0].0.character_id, "old_gareth");
-            assert_eq!(results[0].1 .0, recruitable_pos);
+            assert_eq!(results[0].1.0, recruitable_pos);
         }
 
         // Remove the recruitable event from map data.
@@ -4794,8 +4793,8 @@ mod tests {
             "Exactly one non-target recruitable visual should remain after explicit despawn",
         );
         assert_eq!(results[0].0.character_id, "old_gareth");
-        assert_eq!(results[0].1 .0, other_pos);
-        assert_eq!(results[0].2 .0, 1);
+        assert_eq!(results[0].1.0, other_pos);
+        assert_eq!(results[0].2.0, 1);
     }
 
     /// T4-E4: Spawn an `EncounterVisualMarker` entity, remove the backing event,
@@ -4979,12 +4978,12 @@ mod tests {
 
         // If registry was successfully loaded during the test run, verify the
         // placeholder sheet is registered and has expected properties.
-        if let Some(sa) = sprite_assets {
-            if let Some(cfg) = sa.get_config("placeholders") {
-                assert_eq!(cfg.texture_path, "sprites/placeholders/npc_placeholder.png");
-                assert_eq!(cfg.columns, 1);
-                assert_eq!(cfg.rows, 1);
-            }
+        if let Some(sa) = sprite_assets
+            && let Some(cfg) = sa.get_config("placeholders")
+        {
+            assert_eq!(cfg.texture_path, "sprites/placeholders/npc_placeholder.png");
+            assert_eq!(cfg.columns, 1);
+            assert_eq!(cfg.rows, 1);
         }
     }
 
@@ -5262,24 +5261,28 @@ mod tests {
             2,
             "fixture map should render two authored landscape placements on tile (6, 6)"
         );
-        assert!(authored_on_tile
-            .iter()
-            .any(|(entity, _, _, children, world_asset_root)| {
-                entity.landscape_id == 1
-                    && entity.mesh_id == Some(11001)
-                    && entity.placement_index == Some(0)
-                    && (world_asset_root.is_some()
-                        || children.is_some_and(|children| !children.is_empty()))
-            }));
-        assert!(authored_on_tile
-            .iter()
-            .any(|(entity, _, _, children, world_asset_root)| {
-                entity.landscape_id == 5
-                    && entity.mesh_id == Some(11005)
-                    && entity.placement_index == Some(1)
-                    && (world_asset_root.is_some()
-                        || children.is_some_and(|children| !children.is_empty()))
-            }));
+        assert!(
+            authored_on_tile
+                .iter()
+                .any(|(entity, _, _, children, world_asset_root)| {
+                    entity.landscape_id == 1
+                        && entity.mesh_id == Some(11001)
+                        && entity.placement_index == Some(0)
+                        && (world_asset_root.is_some()
+                            || children.is_some_and(|children| !children.is_empty()))
+                })
+        );
+        assert!(
+            authored_on_tile
+                .iter()
+                .any(|(entity, _, _, children, world_asset_root)| {
+                    entity.landscape_id == 5
+                        && entity.mesh_id == Some(11005)
+                        && entity.placement_index == Some(1)
+                        && (world_asset_root.is_some()
+                            || children.is_some_and(|children| !children.is_empty()))
+                })
+        );
         for (_, hints, _, _, _) in authored_on_tile {
             assert!(hints.mesh_part_count > 0 || hints.cull_distance.is_some());
         }
@@ -6001,7 +6004,7 @@ mod tests {
         let results: Vec<_> = query.iter(&*world_ref).collect();
         assert_eq!(results.len(), 1, "expected one CreatureVisual spawned");
         assert_eq!(results[0].0.creature_id, 42);
-        assert_eq!(results[0].1 .0, rc_pos);
+        assert_eq!(results[0].1.0, rc_pos);
     }
 
     /// Regression test for a load-game bug: a character already recruited
@@ -6128,7 +6131,7 @@ mod tests {
         let mut rv_query = world_ref.query::<(&RecruitableVisualMarker, &TileCoord)>();
         let rv_results: Vec<_> = rv_query.iter(&*world_ref).collect();
         assert_eq!(rv_results.len(), 1, "expected sprite fallback entity");
-        assert_eq!(rv_results[0].1 .0, rc_pos);
+        assert_eq!(rv_results[0].1.0, rc_pos);
     }
 
     // ===== Runtime Facing Change System tests =====
@@ -6282,7 +6285,7 @@ mod tests {
     #[test]
     fn test_proximity_facing_npc_inserted_when_flag_set() {
         use crate::domain::types::Position;
-        use crate::domain::world::{npc::NpcDefinition, MapEvent};
+        use crate::domain::world::{MapEvent, npc::NpcDefinition};
         use crate::game::systems::facing::ProximityFacing;
 
         let mut db = crate::sdk::database::ContentDatabase::new();
@@ -6615,7 +6618,7 @@ mod tests {
     #[test]
     fn test_proximity_facing_rotation_speed_forwarded_on_npc_dialogue() {
         use crate::domain::types::Position;
-        use crate::domain::world::{npc::NpcDefinition, MapEvent};
+        use crate::domain::world::{MapEvent, npc::NpcDefinition};
         use crate::game::systems::facing::ProximityFacing;
 
         let mut db = crate::sdk::database::ContentDatabase::new();
@@ -7104,7 +7107,7 @@ mod tests {
             "Expected exactly one LockedDoorMarker entity"
         );
         assert_eq!(results[0].0.lock_id, "castle_gate");
-        assert_eq!(results[0].1 .0, door_pos);
+        assert_eq!(results[0].1.0, door_pos);
     }
 
     /// T4-LD2: Verify `cleanup_locked_door_markers` despawns the marker once the
@@ -8006,7 +8009,7 @@ mod tests {
             "Expected exactly one EventMeshMarker entity for Treasure with mesh_id"
         );
         assert_eq!(results[0].0.map_id, map_id);
-        assert_eq!(results[0].1 .0, treasure_pos);
+        assert_eq!(results[0].1.0, treasure_pos);
     }
 
     /// P2-EM2: An event without mesh_id must not produce an EventMeshMarker entity.
@@ -8729,7 +8732,7 @@ mod event_mesh_rotation_tests {
 
 #[cfg(test)]
 mod imported_furniture_scale_tests {
-    use super::{spawn_imported_furniture_mesh, GlbHandleCache};
+    use super::{GlbHandleCache, spawn_imported_furniture_mesh};
     use crate::domain::types::Position;
     use crate::domain::visual::CreatureDefinition;
     use crate::domain::world::{FurnitureFlags, FurnitureType};
@@ -8795,8 +8798,8 @@ mod glb_model_spawn_site_tests {
     //! transform at each of them.
 
     use super::{
-        spawn_event_meshes, spawn_imported_furniture_mesh, spawn_imported_landscape_mesh,
-        GlbHandleCache, TerrainHeightField,
+        GlbHandleCache, TerrainHeightField, spawn_event_meshes, spawn_imported_furniture_mesh,
+        spawn_imported_landscape_mesh,
     };
     use crate::domain::types::Position;
     use crate::domain::visual::CreatureDefinition;

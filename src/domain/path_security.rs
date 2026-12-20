@@ -127,13 +127,12 @@ pub fn validate_campaign_relative_path(
     // the lexical checks above already guarantee containment.
     if let (Ok(canonical_base), Ok(canonical_resolved)) =
         (base.canonicalize(), resolved.canonicalize())
+        && !canonical_resolved.starts_with(&canonical_base)
     {
-        if !canonical_resolved.starts_with(&canonical_base) {
-            return Err(PathSecurityError::Escapes {
-                base: canonical_base.display().to_string(),
-                resolved: canonical_resolved.display().to_string(),
-            });
-        }
+        return Err(PathSecurityError::Escapes {
+            base: canonical_base.display().to_string(),
+            resolved: canonical_resolved.display().to_string(),
+        });
     }
 
     Ok(resolved)

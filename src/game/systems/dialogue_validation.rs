@@ -64,13 +64,13 @@ pub fn validate_dialogue_tree(tree: &DialogueTree) -> ValidationResult {
     // Check 2: All choice targets exist
     for (node_id, node) in &tree.nodes {
         for (choice_idx, choice) in node.choices.iter().enumerate() {
-            if let Some(target_node) = choice.target_node {
-                if tree.get_node(target_node).is_none() {
-                    return Err(ValidationError::MissingReference(format!(
-                        "Choice {} in node {} references non-existent target node {}",
-                        choice_idx, node_id, target_node
-                    )));
-                }
+            if let Some(target_node) = choice.target_node
+                && tree.get_node(target_node).is_none()
+            {
+                return Err(ValidationError::MissingReference(format!(
+                    "Choice {} in node {} references non-existent target node {}",
+                    choice_idx, node_id, target_node
+                )));
             }
         }
     }
@@ -104,17 +104,17 @@ fn detect_cycles(tree: &DialogueTree) -> ValidationResult {
 
     // Iterate over configured nodes; `.copied()` to avoid dealing with references
     for node_id in tree.nodes.keys().copied() {
-        if !visited.contains(&node_id) {
-            if let Some(cycle_node) = dfs_find_cycle(tree, node_id, &mut visited, &mut rec_stack) {
-                // If the cycle has no reachable termination, it's an error.
-                if !reachable_to_termination(tree, cycle_node) {
-                    return Err(ValidationError::Structural(format!(
-                        "Circular reference detected in dialogue tree {} starting from node {}",
-                        tree.id, cycle_node
-                    )));
-                }
-                // Otherwise, cycle is escapable; continue checking remaining nodes.
+        if !visited.contains(&node_id)
+            && let Some(cycle_node) = dfs_find_cycle(tree, node_id, &mut visited, &mut rec_stack)
+        {
+            // If the cycle has no reachable termination, it's an error.
+            if !reachable_to_termination(tree, cycle_node) {
+                return Err(ValidationError::Structural(format!(
+                    "Circular reference detected in dialogue tree {} starting from node {}",
+                    tree.id, cycle_node
+                )));
             }
+            // Otherwise, cycle is escapable; continue checking remaining nodes.
         }
     }
 
@@ -178,11 +178,11 @@ fn reachable_to_termination(tree: &DialogueTree, start: NodeId) -> bool {
                 if choice.ends_dialogue || choice.target_node.is_none() {
                     return true;
                 }
-                if let Some(target_id) = choice.target_node {
-                    if !visited.contains(&target_id) {
-                        visited.insert(target_id);
-                        queue.push_back(target_id);
-                    }
+                if let Some(target_id) = choice.target_node
+                    && !visited.contains(&target_id)
+                {
+                    visited.insert(target_id);
+                    queue.push_back(target_id);
                 }
             }
         }
@@ -202,11 +202,11 @@ fn find_reachable_nodes(tree: &DialogueTree) -> HashSet<NodeId> {
     while let Some(node_id) = queue.pop_front() {
         if let Some(node) = tree.get_node(node_id) {
             for choice in &node.choices {
-                if let Some(target_id) = choice.target_node {
-                    if !reachable.contains(&target_id) {
-                        reachable.insert(target_id);
-                        queue.push_back(target_id);
-                    }
+                if let Some(target_id) = choice.target_node
+                    && !reachable.contains(&target_id)
+                {
+                    reachable.insert(target_id);
+                    queue.push_back(target_id);
                 }
             }
         }
@@ -225,10 +225,12 @@ mod tests {
         let tree = DialogueTree::new(1, "Test", 999); // Root node 999 doesn't exist
         let result = validate_dialogue_tree(&tree);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Root node 999 not found"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Root node 999 not found")
+        );
     }
 
     #[test]
@@ -247,10 +249,12 @@ mod tests {
 
         let result = validate_dialogue_tree(&tree);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("non-existent target node 999"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("non-existent target node 999")
+        );
     }
 
     #[test]
@@ -324,10 +328,12 @@ mod tests {
 
         let result = validate_dialogue_tree(&tree);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Circular reference"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Circular reference")
+        );
     }
 
     #[test]

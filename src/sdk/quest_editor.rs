@@ -300,10 +300,10 @@ pub fn validate_quest(quest: &Quest, db: &ContentDatabase) -> Vec<QuestValidatio
     }
 
     // Check level requirements
-    if let (Some(min), Some(max)) = (quest.min_level, quest.max_level) {
-        if min > max {
-            errors.push(QuestValidationError::InvalidLevelRequirements { min, max });
-        }
+    if let (Some(min), Some(max)) = (quest.min_level, quest.max_level)
+        && min > max
+    {
+        errors.push(QuestValidationError::InvalidLevelRequirements { min, max });
     }
 
     // Check stage numbers are sequential and unique
@@ -573,9 +573,11 @@ mod tests {
         quest.add_stage(stage3);
 
         let errors = validate_quest(&quest, &db);
-        assert!(errors
-            .iter()
-            .any(|e| matches!(e, QuestValidationError::NonSequentialStages)));
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, QuestValidationError::NonSequentialStages))
+        );
     }
 
     #[test]
@@ -619,9 +621,11 @@ mod tests {
         quest.add_stage(stage);
 
         let errors = validate_quest(&quest, &db);
-        assert!(errors
-            .iter()
-            .any(|e| matches!(e, QuestValidationError::CircularDependency { quest_id: 1 })));
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, QuestValidationError::CircularDependency { quest_id: 1 }))
+        );
     }
 
     #[test]

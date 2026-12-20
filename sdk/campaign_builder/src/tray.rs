@@ -56,11 +56,11 @@
 //! }
 //! ```
 
-use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, SyncSender};
 use tray_icon::{
-    menu::{Menu, MenuItem},
     Icon, TrayIconBuilder,
+    menu::{Menu, MenuItem},
 };
 
 // ── Embedded assets ──────────────────────────────────────────────────────────

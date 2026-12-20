@@ -459,11 +459,11 @@ impl ClassEditor {
         print!("💾 Saving to {}... ", self.file_path.display());
         io::stdout().flush().unwrap();
 
-        if let Some(parent) = self.file_path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                println!("\n❌ Failed to create directory: {}", e);
-                return false;
-            }
+        if let Some(parent) = self.file_path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            println!("\n❌ Failed to create directory: {}", e);
+            return false;
         }
 
         let ron_config = ron::ser::PrettyConfig::new()
@@ -546,28 +546,28 @@ impl ClassEditor {
                         Some(SpellSchool::Cleric),
                         true,
                         Some(SpellStat::Personality),
-                    )
+                    );
                 }
                 "3" => {
                     return (
                         Some(SpellSchool::Sorcerer),
                         true,
                         Some(SpellStat::Intellect),
-                    )
+                    );
                 }
                 "4" => {
                     return (
                         Some(SpellSchool::Cleric),
                         false,
                         Some(SpellStat::Personality),
-                    )
+                    );
                 }
                 "5" => {
                     return (
                         Some(SpellSchool::Sorcerer),
                         false,
                         Some(SpellStat::Intellect),
-                    )
+                    );
                 }
                 _ => println!("❌ Invalid choice. Please enter 1-5."),
             }

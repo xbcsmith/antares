@@ -69,16 +69,16 @@
 //! ```
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 use crate::application::{GameMode, GameState};
 use crate::domain::resources::{
-    consume_food, count_food_in_party, food_needed_to_rest, rest_party_hour, RestDuration,
+    RestDuration, consume_food, count_food_in_party, food_needed_to_rest, rest_party_hour,
 };
 use crate::domain::world::random_encounter;
 use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
-use crate::game::systems::ui_helpers::{gated_button, title_bar_with_hints, UI_HINT_COLOR};
+use crate::game::systems::ui_helpers::{UI_HINT_COLOR, gated_button, title_bar_with_hints};
 
 // ---------------------------------------------------------------------------
 // Events
@@ -598,62 +598,62 @@ pub fn process_rest(
         }
     }
 
-    if let Some(event) = initiate_event {
-        if matches!(game_state.mode, GameMode::Exploration) {
-            // Check food upfront — 1 ration per party member required.
-            // If the party can't pay, refuse rest entirely: no food consumed,
-            // no HP/SP restored, no mode change.
-            //
-            // Food is tracked as IsFood inventory items.  We use an
-            // empty ItemDatabase as a fallback so the food check passes
-            // gracefully when no campaign content is loaded (e.g. unit tests
-            // that don't set up GameContent).
-            let empty_item_db = crate::domain::items::ItemDatabase::new();
-            let item_db = content
-                .as_ref()
-                .map(|c| &c.db().items)
-                .unwrap_or(&empty_item_db);
+    if let Some(event) = initiate_event
+        && matches!(game_state.mode, GameMode::Exploration)
+    {
+        // Check food upfront — 1 ration per party member required.
+        // If the party can't pay, refuse rest entirely: no food consumed,
+        // no HP/SP restored, no mode change.
+        //
+        // Food is tracked as IsFood inventory items.  We use an
+        // empty ItemDatabase as a fallback so the food check passes
+        // gracefully when no campaign content is loaded (e.g. unit tests
+        // that don't set up GameContent).
+        let empty_item_db = crate::domain::items::ItemDatabase::new();
+        let item_db = content
+            .as_ref()
+            .map(|c| &c.db().items)
+            .unwrap_or(&empty_item_db);
 
-            let needed = food_needed_to_rest(&game_state.party);
-            let available = count_food_in_party(&game_state.party, item_db);
-            if available < needed {
-                warn!(
-                    "Rest refused: party needs {} food ration(s) but has {} in inventories — \
+        let needed = food_needed_to_rest(&game_state.party);
+        let available = count_food_in_party(&game_state.party, item_db);
+        if available < needed {
+            warn!(
+                "Rest refused: party needs {} food ration(s) but has {} in inventories — \
                      cannot rest while hungry",
-                    needed, available
-                );
-                return;
-            }
-
-            // Consume food now (from inventories), before the first healing tick.
-            // SAFETY: we already verified available >= needed above, so this
-            // cannot fail.  The unwrap is intentional.
-            consume_food(
-                &mut game_state.party,
-                item_db,
-                crate::domain::resources::FOOD_PER_REST,
-            )
-            .expect("consume_food must succeed after food check passed");
-
-            info!(
-                "Rest initiated: {} hours requested ({:.0}% HP/SP)",
-                event.hours,
-                event.restore_fraction_per_hour * event.hours as f32 * 100.0
+                needed, available
             );
-
-            // Reset the tick timer so the first hour doesn't fire immediately.
-            if let Some(ref mut timer) = tick_timer {
-                timer.0.reset();
-            }
-
-            game_state.mode = GameMode::Resting(crate::application::RestState::with_fraction(
-                event.hours,
-                event.restore_fraction_per_hour,
-            ));
-            // The rest begins next frame so that the UI has one frame to show
-            // the overlay before healing starts.
             return;
         }
+
+        // Consume food now (from inventories), before the first healing tick.
+        // SAFETY: we already verified available >= needed above, so this
+        // cannot fail.  The unwrap is intentional.
+        consume_food(
+            &mut game_state.party,
+            item_db,
+            crate::domain::resources::FOOD_PER_REST,
+        )
+        .expect("consume_food must succeed after food check passed");
+
+        info!(
+            "Rest initiated: {} hours requested ({:.0}% HP/SP)",
+            event.hours,
+            event.restore_fraction_per_hour * event.hours as f32 * 100.0
+        );
+
+        // Reset the tick timer so the first hour doesn't fire immediately.
+        if let Some(ref mut timer) = tick_timer {
+            timer.0.reset();
+        }
+
+        game_state.mode = GameMode::Resting(crate::application::RestState::with_fraction(
+            event.hours,
+            event.restore_fraction_per_hour,
+        ));
+        // The rest begins next frame so that the UI has one frame to show
+        // the overlay before healing starts.
+        return;
     }
 
     // ── Step 2: advance the rest one hour if currently resting ─────────────
@@ -917,7 +917,7 @@ mod tests {
     use super::*;
     use crate::application::RestState;
     use crate::domain::character::{Alignment, Character, Sex};
-    use crate::domain::resources::{RestDuration, REST_DURATION_HOURS};
+    use crate::domain::resources::{REST_DURATION_HOURS, RestDuration};
     use crate::sdk::game_config::RestConfig;
 
     // ── helpers ──────────────────────────────────────────────────────────────

@@ -45,23 +45,23 @@
 //! [`GameMode::Exploration`]. Confirming a training session updates the
 //! character's skill rank and status message while remaining on the screen.
 
+use crate::application::GameMode;
 use crate::application::resources::GameContent;
 use crate::application::skill_training::{
-    perform_skill_training_service, SKILL_TRAINING_FEE_BASE_DEFAULT,
-    SKILL_TRAINING_FEE_MULTIPLIER_DEFAULT,
+    SKILL_TRAINING_FEE_BASE_DEFAULT, SKILL_TRAINING_FEE_MULTIPLIER_DEFAULT,
+    perform_skill_training_service,
 };
 use crate::application::skill_training_state::SkillTrainingState;
-use crate::application::GameMode;
 use crate::domain::character::{Character, Party};
 use crate::domain::skill_resolver::SkillResolver;
 use crate::domain::skills::{SkillId, SkillRank};
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
 use crate::game::systems::ui_helpers::{
-    gated_button, selectable_row, three_column, title_bar_with_hints, RowHighlight, UI_HINT_COLOR,
+    RowHighlight, UI_HINT_COLOR, gated_button, selectable_row, three_column, title_bar_with_hints,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -875,18 +875,13 @@ fn skill_training_ui_system(
                                 eligible_skill_training_members(&st, &global_state.0.party);
                             if let (Some(member_list_idx), Some(skill_list_idx)) =
                                 (st.selected_member_index, st.selected_skill_index)
+                                && let Some(&(party_idx, _)) = visible_members.get(member_list_idx)
+                                && let Some(skill_id) = st.available_skill_ids.get(skill_list_idx)
                             {
-                                if let Some(&(party_idx, _)) = visible_members.get(member_list_idx)
-                                {
-                                    if let Some(skill_id) =
-                                        st.available_skill_ids.get(skill_list_idx)
-                                    {
-                                        train_events.write(TrainSkill {
-                                            party_index: party_idx,
-                                            skill_id: skill_id.clone(),
-                                        });
-                                    }
-                                }
+                                train_events.write(TrainSkill {
+                                    party_index: party_idx,
+                                    skill_id: skill_id.clone(),
+                                });
                             }
                         }
 
@@ -1124,19 +1119,16 @@ fn skill_training_input_system(
     }
 
     // Enter → confirm training when both member and skill are selected.
-    if keyboard.just_pressed(KeyCode::Enter) {
-        if let (Some(member_list_idx), Some(skill_list_idx)) =
+    if keyboard.just_pressed(KeyCode::Enter)
+        && let (Some(member_list_idx), Some(skill_list_idx)) =
             (st.selected_member_index, st.selected_skill_index)
-        {
-            if let Some(&(party_idx, _)) = visible_members.get(member_list_idx) {
-                if let Some(skill_id) = st.available_skill_ids.get(skill_list_idx) {
-                    train_events.write(TrainSkill {
-                        party_index: party_idx,
-                        skill_id: skill_id.clone(),
-                    });
-                }
-            }
-        }
+        && let Some(&(party_idx, _)) = visible_members.get(member_list_idx)
+        && let Some(skill_id) = st.available_skill_ids.get(skill_list_idx)
+    {
+        train_events.write(TrainSkill {
+            party_index: party_idx,
+            skill_id: skill_id.clone(),
+        });
     }
 }
 
@@ -1298,12 +1290,16 @@ mod tests {
         );
 
         assert_eq!(state.available_skill_ids.len(), 2);
-        assert!(state
-            .available_skill_ids
-            .contains(&"perception".to_string()));
-        assert!(state
-            .available_skill_ids
-            .contains(&"disarm_traps".to_string()));
+        assert!(
+            state
+                .available_skill_ids
+                .contains(&"perception".to_string())
+        );
+        assert!(
+            state
+                .available_skill_ids
+                .contains(&"disarm_traps".to_string())
+        );
         // "diplomacy" was not offered by this NPC and must be absent.
         assert!(!state.available_skill_ids.contains(&"diplomacy".to_string()));
     }

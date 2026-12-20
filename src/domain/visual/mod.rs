@@ -951,11 +951,13 @@ mod tests {
         };
 
         assert!(creature.validate().is_err());
-        assert!(creature
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("at least one mesh"));
+        assert!(
+            creature
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("at least one mesh")
+        );
     }
 
     #[test]
@@ -976,11 +978,13 @@ mod tests {
         };
 
         assert!(creature.validate().is_err());
-        assert!(creature
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("must match"));
+        assert!(
+            creature
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("must match")
+        );
     }
 
     #[test]
@@ -1001,11 +1005,13 @@ mod tests {
         };
 
         assert!(creature.validate().is_err());
-        assert!(creature
-            .validate()
-            .unwrap_err()
-            .to_string()
-            .contains("must be positive"));
+        assert!(
+            creature
+                .validate()
+                .unwrap_err()
+                .to_string()
+                .contains("must be positive")
+        );
     }
 
     #[test]

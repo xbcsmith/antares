@@ -328,13 +328,13 @@ pub fn validate_mesh(mesh: &MeshDefinition) -> MeshValidationReport {
     }
 
     // Validate UVs if present
-    if let Some(ref uvs) = mesh.uvs {
-        if uvs.len() != mesh.vertices.len() {
-            report.errors.push(MeshError::MismatchedUvCount {
-                vertices: mesh.vertices.len(),
-                uvs: uvs.len(),
-            });
-        }
+    if let Some(ref uvs) = mesh.uvs
+        && uvs.len() != mesh.vertices.len()
+    {
+        report.errors.push(MeshError::MismatchedUvCount {
+            vertices: mesh.vertices.len(),
+            uvs: uvs.len(),
+        });
     }
 
     // Calculate bounding box
@@ -638,32 +638,42 @@ mod tests {
         mesh.vertices.push([5.0, 5.0, 5.0]); // Extra vertex not referenced
         let report = validate_mesh(&mesh);
         assert!(report.is_valid());
-        assert!(report
-            .warnings
-            .iter()
-            .any(|w| matches!(w, MeshWarning::UnusedVertex { .. })));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, MeshWarning::UnusedVertex { .. }))
+        );
     }
 
     #[test]
     fn test_info_fields_populated() {
         let mesh = create_test_mesh();
         let report = validate_mesh(&mesh);
-        assert!(report
-            .info
-            .iter()
-            .any(|i| matches!(i, MeshInfo::VertexCount(_))));
-        assert!(report
-            .info
-            .iter()
-            .any(|i| matches!(i, MeshInfo::TriangleCount(_))));
-        assert!(report
-            .info
-            .iter()
-            .any(|i| matches!(i, MeshInfo::BoundingBox { .. })));
-        assert!(report
-            .info
-            .iter()
-            .any(|i| matches!(i, MeshInfo::SurfaceArea(_))));
+        assert!(
+            report
+                .info
+                .iter()
+                .any(|i| matches!(i, MeshInfo::VertexCount(_)))
+        );
+        assert!(
+            report
+                .info
+                .iter()
+                .any(|i| matches!(i, MeshInfo::TriangleCount(_)))
+        );
+        assert!(
+            report
+                .info
+                .iter()
+                .any(|i| matches!(i, MeshInfo::BoundingBox { .. }))
+        );
+        assert!(
+            report
+                .info
+                .iter()
+                .any(|i| matches!(i, MeshInfo::SurfaceArea(_)))
+        );
     }
 
     #[test]
@@ -700,10 +710,12 @@ mod tests {
         };
         let report = validate_mesh(&mesh);
         assert!(!report.is_valid());
-        assert!(report
-            .errors
-            .iter()
-            .any(|e| matches!(e, MeshError::NonManifoldEdge { .. })));
+        assert!(
+            report
+                .errors
+                .iter()
+                .any(|e| matches!(e, MeshError::NonManifoldEdge { .. }))
+        );
     }
 
     #[test]
@@ -713,10 +725,12 @@ mod tests {
         mesh.indices = vec![0, 1, 2];
         let report = validate_mesh(&mesh);
         assert!(report.is_valid());
-        assert!(report
-            .warnings
-            .iter()
-            .any(|w| matches!(w, MeshWarning::ExtremVertex { .. })));
+        assert!(
+            report
+                .warnings
+                .iter()
+                .any(|w| matches!(w, MeshWarning::ExtremVertex { .. }))
+        );
     }
 
     #[test]

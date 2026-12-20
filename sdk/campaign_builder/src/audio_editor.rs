@@ -423,10 +423,10 @@ impl AudioEditorState {
                     .and_then(|e| e.to_str())
                     .map(|e| e.to_lowercase())
                     .unwrap_or_default();
-                if matches!(ext.as_str(), "ogg" | "mp3" | "wav" | "flac") {
-                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                        self.imported_files.push(name.to_string());
-                    }
+                if matches!(ext.as_str(), "ogg" | "mp3" | "wav" | "flac")
+                    && let Some(name) = path.file_name().and_then(|n| n.to_str())
+                {
+                    self.imported_files.push(name.to_string());
                 }
             }
         }

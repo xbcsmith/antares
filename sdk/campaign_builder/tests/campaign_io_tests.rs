@@ -4,7 +4,7 @@
 //! Campaign I/O tests – load/save/validate methods, merchant dialogue,
 //! NPC validation, ID uniqueness checks.
 
-use antares::domain::character::{Alignment, Sex, FOOD_MAX};
+use antares::domain::character::{Alignment, FOOD_MAX, Sex};
 use antares::domain::character_definition::CharacterDefinition;
 use antares::domain::classes::ClassDefinition;
 use antares::domain::conditions::ConditionDefinition;
@@ -67,11 +67,12 @@ fn test_handle_maps_open_npc_request_success() {
     );
     assert_eq!(app.editor_registry.npc_editor_state.selected_npc, Some(0));
     assert!(app.ui_state.status_message.contains("Opening NPC editor"));
-    assert!(app
-        .editor_registry
-        .maps_editor_state
-        .requested_open_npc
-        .is_none());
+    assert!(
+        app.editor_registry
+            .maps_editor_state
+            .requested_open_npc
+            .is_none()
+    );
 }
 
 #[test]
@@ -86,11 +87,12 @@ fn test_handle_maps_open_npc_request_not_found() {
 
     // Should not switch tabs and should clear the request with an informative message
     assert_eq!(app.ui_state.active_tab, EditorTab::Metadata);
-    assert!(app
-        .editor_registry
-        .maps_editor_state
-        .requested_open_npc
-        .is_none());
+    assert!(
+        app.editor_registry
+            .maps_editor_state
+            .requested_open_npc
+            .is_none()
+    );
     assert!(app.ui_state.status_message.contains("missing_npc"));
 }
 
@@ -389,7 +391,9 @@ fn test_repair_merchant_dialogue_validation_issues_creates_missing_dialogue() {
         app.editor_registry.npc_editor_state.npcs[0].dialogue_id,
         Some(1)
     );
-    assert!(app.campaign_data.dialogues[0].contains_open_merchant_for_npc("merchant_repair_create"));
+    assert!(
+        app.campaign_data.dialogues[0].contains_open_merchant_for_npc("merchant_repair_create")
+    );
 }
 
 #[test]
@@ -595,16 +599,18 @@ fn test_do_new_campaign_clears_loaded_data() {
     assert!(app.editor_registry.npc_editor_state.npcs.is_empty());
 
     // Editor states reset
-    assert!(app
-        .editor_registry
-        .items_editor_state
-        .search_query
-        .is_empty());
-    assert!(app
-        .editor_registry
-        .spells_editor_state
-        .search_query
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .items_editor_state
+            .search_query
+            .is_empty()
+    );
+    assert!(
+        app.editor_registry
+            .spells_editor_state
+            .search_query
+            .is_empty()
+    );
     assert_eq!(
         app.editor_registry.monsters_editor_state.edit_buffer.name,
         MonstersEditorState::new().edit_buffer.name,
@@ -1805,9 +1811,11 @@ fn test_condition_id_uniqueness_validation() {
         errors[0].category,
         validation::ValidationCategory::Conditions
     );
-    assert!(errors[0]
-        .message
-        .contains("Duplicate condition ID: dup_test"));
+    assert!(
+        errors[0]
+            .message
+            .contains("Duplicate condition ID: dup_test")
+    );
 }
 
 #[test]

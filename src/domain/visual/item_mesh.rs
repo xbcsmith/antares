@@ -418,10 +418,10 @@ impl ItemMeshDescriptor {
         // ── Derive accent color from BonusAttribute ──────────────────────────
         // Only apply when the item has not been cursed (cursed takes over
         // primary color entirely, making accent irrelevant).
-        if !item.is_cursed {
-            if let Some(accent) = Self::accent_color_from_item(item) {
-                desc.accent_color = accent;
-            }
+        if !item.is_cursed
+            && let Some(accent) = Self::accent_color_from_item(item)
+        {
+            desc.accent_color = accent;
         }
 
         // ── Metallic / roughness driven by is_magical() ─────────────────────
@@ -458,10 +458,10 @@ impl ItemMeshDescriptor {
             if let Some(c) = ov.accent_color {
                 desc.accent_color = c;
             }
-            if let Some(s) = ov.scale {
-                if s > 0.0 {
-                    desc.scale = s;
-                }
+            if let Some(s) = ov.scale
+                && s > 0.0
+            {
+                desc.scale = s;
             }
             if let Some(e) = ov.emissive {
                 // A non-zero emissive override enables the flag

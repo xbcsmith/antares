@@ -35,11 +35,11 @@ use crate::game::resources::WindConfig;
 use crate::game::resources::{
     GrassPerformanceLevel, GrassQualitySettings, VegetationQualityLevel, VegetationQualitySettings,
 };
-use crate::game::systems::grass_instancing::{GrassRenderMode, GRASS_INSTANCE_NEUTRAL_TINT};
+use crate::game::systems::grass_instancing::{GRASS_INSTANCE_NEUTRAL_TINT, GrassRenderMode};
 use crate::game::systems::map::{MapEntity, TileCoord};
 use crate::game::systems::terrain_height::{
-    clamped_surface_normal, clamped_surface_tilt_quat, TerrainHeightField,
-    MAX_VEGETATION_TILT_RADIANS,
+    MAX_VEGETATION_TILT_RADIANS, TerrainHeightField, clamped_surface_normal,
+    clamped_surface_tilt_quat,
 };
 use crate::game::systems::vegetation_placement::VegetationExclusionZone;
 use bevy::asset::RenderAssetUsages;

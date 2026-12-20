@@ -5,14 +5,14 @@
 //! and creature template tests.
 
 use antares::domain::character::{AttributePair, AttributePair16, Stats};
+use antares::domain::combat::SpecialEffect;
 use antares::domain::combat::database::MonsterDefinition;
 use antares::domain::combat::monster::{LootTable, MonsterCondition, MonsterResistances};
 use antares::domain::combat::types::{Attack, AttackType};
-use antares::domain::combat::SpecialEffect;
 use antares::domain::conditions::ConditionDefinition;
 use antares::domain::dialogue::DialogueTree;
-use antares::domain::items::types::{ItemType, WeaponClassification, WeaponData};
 use antares::domain::items::ArmorClassification;
+use antares::domain::items::types::{ItemType, WeaponClassification, WeaponData};
 use antares::domain::magic::types::{Spell, SpellContext, SpellSchool, SpellTarget};
 use antares::domain::quest::{Quest, QuestStage};
 use antares::domain::types::DiceRoll;
@@ -1074,7 +1074,7 @@ fn test_apply_condition_edits_validation_and_effect_types() {
 #[test]
 fn test_validate_effect_edit_buffer() {
     use antares::domain::types::DiceRoll;
-    use campaign_builder::conditions_editor::{validate_effect_edit_buffer, EffectEditBuffer};
+    use campaign_builder::conditions_editor::{EffectEditBuffer, validate_effect_edit_buffer};
 
     // Attribute modifier - empty attribute fails
     let mut buf = EffectEditBuffer {
@@ -2422,11 +2422,12 @@ fn test_quest_editor_state_initialization() {
         app.editor_registry.quest_editor_state.mode,
         quest_editor::QuestEditorMode::List
     );
-    assert!(app
-        .editor_registry
-        .quest_editor_state
-        .search_filter
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .quest_editor_state
+            .search_filter
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2599,27 +2600,30 @@ fn test_dialogue_editor_state_initialization() {
     let app = CampaignBuilderApp::default();
 
     assert!(app.campaign_data.dialogues.is_empty());
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .dialogues
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .dialogues
+            .is_empty()
+    );
     assert_eq!(
         app.editor_registry.dialogue_editor_state.mode,
         dialogue_editor::DialogueEditorMode::List
     );
     // Search filter and import state are managed by DialogueEditorState
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .search_filter
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .search_filter
+            .is_empty()
+    );
     assert!(!app.editor_registry.dialogue_editor_state.show_preview);
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .import_buffer
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .import_buffer
+            .is_empty()
+    );
     assert!(!app.editor_registry.dialogue_editor_state.show_import_dialog);
 }
 
@@ -2699,23 +2703,26 @@ fn test_dialogue_start_new() {
         app.editor_registry.dialogue_editor_state.mode,
         dialogue_editor::DialogueEditorMode::Creating
     );
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .dialogue_buffer
-        .id
-        .is_empty());
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .dialogue_buffer
-        .name
-        .is_empty());
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .validation_errors
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .dialogue_buffer
+            .id
+            .is_empty()
+    );
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .dialogue_buffer
+            .name
+            .is_empty()
+    );
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .validation_errors
+            .is_empty()
+    );
 }
 
 #[test]
@@ -2843,17 +2850,19 @@ fn test_dialogue_cancel_edit() {
         app.editor_registry.dialogue_editor_state.mode,
         dialogue_editor::DialogueEditorMode::List
     );
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .dialogue_buffer
-        .name
-        .is_empty());
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .selected_dialogue
-        .is_none());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .dialogue_buffer
+            .name
+            .is_empty()
+    );
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .selected_dialogue
+            .is_none()
+    );
 }
 
 #[test]
@@ -2889,9 +2898,11 @@ fn test_dialogue_add_node() {
             .len(),
         2
     );
-    assert!(app.editor_registry.dialogue_editor_state.dialogues[0]
-        .nodes
-        .contains_key(&2));
+    assert!(
+        app.editor_registry.dialogue_editor_state.dialogues[0]
+            .nodes
+            .contains_key(&2)
+    );
 }
 
 #[test]
@@ -3078,11 +3089,12 @@ fn test_dialogue_repeatable_flag() {
 fn test_dialogue_import_buffer() {
     let app = CampaignBuilderApp::default();
     // Import buffer and dialog state are managed by DialogueEditorState
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .import_buffer
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .import_buffer
+            .is_empty()
+    );
     assert!(!app.editor_registry.dialogue_editor_state.show_import_dialog);
 }
 
@@ -3094,20 +3106,22 @@ fn test_dialogue_validation_errors_cleared() {
         .dialogue_editor_state
         .validation_errors
         .push("Test error".to_string());
-    assert!(!app
-        .editor_registry
-        .dialogue_editor_state
-        .validation_errors
-        .is_empty());
+    assert!(
+        !app.editor_registry
+            .dialogue_editor_state
+            .validation_errors
+            .is_empty()
+    );
 
     app.editor_registry
         .dialogue_editor_state
         .start_new_dialogue();
-    assert!(app
-        .editor_registry
-        .dialogue_editor_state
-        .validation_errors
-        .is_empty());
+    assert!(
+        app.editor_registry
+            .dialogue_editor_state
+            .validation_errors
+            .is_empty()
+    );
 }
 
 // ===== Conditions Editor QoL Tests =====
@@ -3420,7 +3434,7 @@ fn test_something() {}
 
 #[test]
 fn test_editor_compliance_check_detects_issues() {
-    use campaign_builder::test_utils::{check_editor_compliance, SourceFile};
+    use campaign_builder::test_utils::{SourceFile, check_editor_compliance};
 
     // Editor with from_label violation
     let bad_content = r#"
@@ -3442,7 +3456,7 @@ pub fn show(&mut self, ui: &mut egui::Ui) {
 
 #[test]
 fn test_editor_compliance_check_passes_good_editor() {
-    use campaign_builder::test_utils::{check_editor_compliance, SourceFile};
+    use campaign_builder::test_utils::{SourceFile, check_editor_compliance};
 
     let good_content = r#"
 pub struct GoodEditorState {
@@ -3520,7 +3534,7 @@ fn test_compliance_score_calculation() {
 
 #[test]
 fn test_collect_combobox_id_salts() {
-    use campaign_builder::test_utils::{collect_combobox_id_salts, SourceFile};
+    use campaign_builder::test_utils::{SourceFile, collect_combobox_id_salts};
 
     let content = r#"
 egui::ComboBox::from_id_salt("difficulty_combo")
@@ -3542,7 +3556,7 @@ egui::ComboBox::from_id_salt("wall_combo")
 
 #[test]
 fn test_find_duplicate_combobox_ids_detects_conflicts() {
-    use campaign_builder::test_utils::{find_duplicate_combobox_ids, SourceFile};
+    use campaign_builder::test_utils::{SourceFile, find_duplicate_combobox_ids};
 
     let file1 = SourceFile::new(
         "editor1.rs",
@@ -3841,16 +3855,18 @@ fn test_sync_creature_id_manager_from_creatures_tracks_current_registry() {
 
     app.sync_creature_id_manager_from_creatures();
 
-    assert!(app
-        .editor_registry
-        .creatures_editor_state
-        .id_manager
-        .is_id_used(1));
-    assert!(app
-        .editor_registry
-        .creatures_editor_state
-        .id_manager
-        .is_id_used(2));
+    assert!(
+        app.editor_registry
+            .creatures_editor_state
+            .id_manager
+            .is_id_used(1)
+    );
+    assert!(
+        app.editor_registry
+            .creatures_editor_state
+            .id_manager
+            .is_id_used(2)
+    );
 }
 
 #[test]
@@ -3919,8 +3935,8 @@ fn test_validate_npc_ids_detects_unknown_stock_template() {
 
 #[test]
 fn test_validate_npc_ids_valid_stock_template_passes() {
-    use antares::domain::world::npc_runtime::MerchantStockTemplate;
     use antares::domain::world::NpcDefinition;
+    use antares::domain::world::npc_runtime::MerchantStockTemplate;
 
     let mut app = CampaignBuilderApp::default();
 

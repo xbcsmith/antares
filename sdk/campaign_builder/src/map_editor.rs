@@ -38,9 +38,9 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_item_list_selector, autocomplete_monster_list_selector, show_standard_list_item,
     EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
-    TwoColumnLayout,
+    TwoColumnLayout, autocomplete_item_list_selector, autocomplete_monster_list_selector,
+    show_standard_list_item,
 };
 use antares::domain::combat::database::MonsterDefinition;
 use antares::domain::combat::types::CombatEventType;
@@ -51,7 +51,7 @@ use antares::domain::types::{
 use antares::domain::world::landscape::{LandscapeDefinition, LandscapePlacement};
 use antares::domain::world::npc::{NpcDefinition, NpcPlacement};
 use antares::domain::world::terrain::{
-    TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation, TERRAIN_GROUND,
+    TERRAIN_GROUND, TerrainDatabase, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
 };
 use antares::domain::world::{
     FurnitureMaterial, FurnitureType, GrassBladeConfig, GrassDensity, LayeredSprite, Map, MapEvent,
@@ -1898,20 +1898,20 @@ impl MapEditorState {
             return;
         }
 
-        if let Some(old_tile) = self.map.get_tile(pos).cloned() {
-            if let Some(tile_mut) = self.map.get_tile_mut(pos) {
-                let new_tile = tile.clone();
-                *tile_mut = tile;
-                self.sync_editor_visual_metadata(pos, &new_tile.visual);
+        if let Some(old_tile) = self.map.get_tile(pos).cloned()
+            && let Some(tile_mut) = self.map.get_tile_mut(pos)
+        {
+            let new_tile = tile.clone();
+            *tile_mut = tile;
+            self.sync_editor_visual_metadata(pos, &new_tile.visual);
 
-                self.undo_stack.push(EditorAction::TileChanged {
-                    position: pos,
-                    old_tile: Box::new(old_tile),
-                    new_tile: Box::new(new_tile),
-                });
+            self.undo_stack.push(EditorAction::TileChanged {
+                position: pos,
+                old_tile: Box::new(old_tile),
+                new_tile: Box::new(new_tile),
+            });
 
-                self.has_changes = true;
-            }
+            self.has_changes = true;
         }
     }
 
@@ -2004,24 +2004,24 @@ impl MapEditorState {
     /// - the position has changed since the last load (prevents every-frame
     ///   snap-back that makes manual DragValue edits impossible).
     pub fn maybe_load_visual_from_selected_position(&mut self) {
-        if let Some(pos) = self.selected_position {
-            if !self.multi_select_mode && Some(pos) != self.last_loaded_visual_position {
-                if let Some(tile) = self.map.get_tile(pos) {
-                    self.visual_editor.load_from_tile(tile);
-                    // Only reload terrain state when the selected position
-                    // actually changes to a different tile — NOT on a visual
-                    // Apply "confirmation reload" (where last_loaded_visual_position
-                    // is set to None at the same position).  Reloading terrain on
-                    // every visual confirm reload would silently discard staged
-                    // terrain changes the user hasn't yet applied.
-                    if Some(pos) != self.last_loaded_terrain_position {
-                        let tile_visual = tile.visual.clone();
-                        self.terrain_editor_state = TerrainEditorState::from_metadata(&tile_visual);
-                        self.last_loaded_terrain_position = Some(pos);
-                    }
-                    self.last_loaded_visual_position = Some(pos);
-                }
+        if let Some(pos) = self.selected_position
+            && !self.multi_select_mode
+            && Some(pos) != self.last_loaded_visual_position
+            && let Some(tile) = self.map.get_tile(pos)
+        {
+            self.visual_editor.load_from_tile(tile);
+            // Only reload terrain state when the selected position
+            // actually changes to a different tile — NOT on a visual
+            // Apply "confirmation reload" (where last_loaded_visual_position
+            // is set to None at the same position).  Reloading terrain on
+            // every visual confirm reload would silently discard staged
+            // terrain changes the user hasn't yet applied.
+            if Some(pos) != self.last_loaded_terrain_position {
+                let tile_visual = tile.visual.clone();
+                self.terrain_editor_state = TerrainEditorState::from_metadata(&tile_visual);
+                self.last_loaded_terrain_position = Some(pos);
             }
+            self.last_loaded_visual_position = Some(pos);
         }
     }
 
@@ -4041,41 +4041,41 @@ impl<'a> Widget for MapGridWidget<'a> {
                         }
 
                         // Draw landscape placement marker without obscuring event/NPC colors.
-                        if self.state.show_landscapes {
-                            if let Some(count) = landscape_counts.get(&pos) {
-                                let indicator_pos = rect.min + Vec2::new(self.tile_size - 5.0, 5.0);
-                                painter.circle_filled(
-                                    indicator_pos,
-                                    3.0,
-                                    Color32::from_rgb(30, 180, 70),
+                        if self.state.show_landscapes
+                            && let Some(count) = landscape_counts.get(&pos)
+                        {
+                            let indicator_pos = rect.min + Vec2::new(self.tile_size - 5.0, 5.0);
+                            painter.circle_filled(
+                                indicator_pos,
+                                3.0,
+                                Color32::from_rgb(30, 180, 70),
+                            );
+                            if *count > 1 {
+                                painter.text(
+                                    rect.min + Vec2::new(self.tile_size - 12.0, 10.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    count.to_string(),
+                                    egui::FontId::monospace(9.0),
+                                    Color32::WHITE,
                                 );
-                                if *count > 1 {
-                                    painter.text(
-                                        rect.min + Vec2::new(self.tile_size - 12.0, 10.0),
-                                        egui::Align2::CENTER_CENTER,
-                                        count.to_string(),
-                                        egui::FontId::monospace(9.0),
-                                        Color32::WHITE,
-                                    );
-                                }
                             }
                         }
 
                         // Highlight event being edited (distinct from selection highlights)
-                        if let Some(ref editor) = self.state.event_editor {
-                            if editor.position == pos {
-                                // Draw a thicker green border to make edit state clearly visible
-                                painter.rect_stroke(
-                                    rect,
-                                    0.0,
-                                    Stroke::new(3.0_f32, Color32::LIGHT_GREEN),
-                                    egui::StrokeKind::Outside,
-                                );
+                        if let Some(ref editor) = self.state.event_editor
+                            && editor.position == pos
+                        {
+                            // Draw a thicker green border to make edit state clearly visible
+                            painter.rect_stroke(
+                                rect,
+                                0.0,
+                                Stroke::new(3.0_f32, Color32::LIGHT_GREEN),
+                                egui::StrokeKind::Outside,
+                            );
 
-                                // Draw a small green circle in the top-left corner as visual indicator
-                                let indicator_pos = rect.min + Vec2::new(4.0, 4.0);
-                                painter.circle_filled(indicator_pos, 3.0, Color32::LIGHT_GREEN);
-                            }
+                            // Draw a small green circle in the top-left corner as visual indicator
+                            let indicator_pos = rect.min + Vec2::new(4.0, 4.0);
+                            painter.circle_filled(indicator_pos, 3.0, Color32::LIGHT_GREEN);
                         }
                     }
                 }
@@ -4083,115 +4083,116 @@ impl<'a> Widget for MapGridWidget<'a> {
         }
 
         // Handle clicks
-        if response.clicked() {
-            if let Some(click_pos) = response.interact_pointer_pos() {
-                // Transform the click point into the map-local coordinates by subtracting the painter min and the
-                // grid offset to account for centering. This ensures we calculate the correct tile indices.
-                let local_pos = click_pos - response.rect.min - grid_offset;
-                let x = (local_pos.x / self.tile_size) as i32;
-                let y = (local_pos.y / self.tile_size) as i32;
-                let pos = Position::new(x, y);
+        if response.clicked()
+            && let Some(click_pos) = response.interact_pointer_pos()
+        {
+            // Transform the click point into the map-local coordinates by subtracting the painter min and the
+            // grid offset to account for centering. This ensures we calculate the correct tile indices.
+            let local_pos = click_pos - response.rect.min - grid_offset;
+            let x = (local_pos.x / self.tile_size) as i32;
+            let y = (local_pos.y / self.tile_size) as i32;
+            let pos = Position::new(x, y);
 
-                if self.state.map.is_valid_position(pos) {
-                    // Handle multi-select mode
-                    if self.state.multi_select_mode {
-                        self.state.toggle_tile_selection(pos);
-                    }
-
-                    self.state.selected_position = Some(pos);
-
-                    // Synchronize terrain editor state with selected tile (unless multi-selecting).
-                    // Prefer staged editor metadata, but fall back to the tile's serialized visual
-                    // metadata so saved/reloaded vegetation fields repopulate the controls.
-                    if !self.state.multi_select_mode {
-                        let fallback_metadata = self
-                            .state
-                            .map
-                            .get_tile(pos)
-                            .map(|selected_tile| selected_tile.visual.clone())
-                            .unwrap_or_default();
-                        let metadata = self
-                            .state
-                            .metadata
-                            .tile_visual_metadata
-                            .as_ref()
-                            .and_then(|metadata_map| metadata_map.get(&pos))
-                            .cloned()
-                            .unwrap_or(fallback_metadata);
-                        self.state.terrain_editor_state =
-                            TerrainEditorState::from_metadata(&metadata);
-                    }
-
-                    // Apply current tool
-                    match self.state.current_tool {
-                        EditorTool::Select => {}
-                        EditorTool::PaintTile => {
-                            if let Some(db) = self.terrain_db {
-                                self.state.paint_tile(pos, db);
-                            }
-                        }
-                        EditorTool::Erase => {
-                            if let Some(db) = self.terrain_db {
-                                self.state.erase_tile(pos, db);
-                            }
-                        }
-                        EditorTool::PlaceEvent => {
-                            // If there's already an event at this tile, load it into the editor
-                            // so the user can edit the existing event instead of only creating new ones.
-                            if let Some(ev) = self.state.map.get_event(pos).cloned() {
-                                self.state.event_editor =
-                                    Some(EventEditorState::from_map_event(pos, &ev));
-                            } else if self.state.event_editor.is_none() {
-                                self.state.event_editor = Some(EventEditorState {
-                                    position: pos,
-                                    ..Default::default()
-                                });
-                            } else if let Some(ref mut editor) = self.state.event_editor {
-                                editor.position = pos;
-                            }
-                        }
-                        EditorTool::PlaceNpc => {
-                            if self.state.npc_placement_editor.is_none() {
-                                self.state.npc_placement_editor = Some(NpcPlacementEditorState {
-                                    position_x: pos.x.to_string(),
-                                    position_y: pos.y.to_string(),
-                                    ..Default::default()
-                                });
-                            } else if let Some(ref mut editor) = self.state.npc_placement_editor {
-                                editor.position_x = pos.x.to_string();
-                                editor.position_y = pos.y.to_string();
-                            }
-                        }
-                        EditorTool::PlaceLandscape => {
-                            if let Some(landscape_id) = self.state.selected_landscape_id {
-                                self.state.add_landscape_placement(LandscapePlacement::new(
-                                    landscape_id,
-                                    pos,
-                                ));
-                                // The last() expect cannot fail: a placement was just pushed above.
-                                #[allow(clippy::expect_used)]
-                                {
-                                    self.state.landscape_placement_editor =
-                                        Some(LandscapePlacementEditorState::from_placement(
-                                            self.state.map.landscape_placements.len() - 1,
-                                            self.state.map.landscape_placements.last().expect(
-                                                "just-added landscape placement must exist",
-                                            ),
-                                        ));
-                                }
-                            }
-                        }
-                        EditorTool::Fill => {
-                            // Fill tool requires two clicks (start and end)
-                            // For simplicity, we'll just paint single tiles for now
-                            if let Some(db) = self.terrain_db {
-                                self.state.paint_tile(pos, db);
-                            }
-                        }
-                    }
-
-                    ui.ctx().request_repaint();
+            if self.state.map.is_valid_position(pos) {
+                // Handle multi-select mode
+                if self.state.multi_select_mode {
+                    self.state.toggle_tile_selection(pos);
                 }
+
+                self.state.selected_position = Some(pos);
+
+                // Synchronize terrain editor state with selected tile (unless multi-selecting).
+                // Prefer staged editor metadata, but fall back to the tile's serialized visual
+                // metadata so saved/reloaded vegetation fields repopulate the controls.
+                if !self.state.multi_select_mode {
+                    let fallback_metadata = self
+                        .state
+                        .map
+                        .get_tile(pos)
+                        .map(|selected_tile| selected_tile.visual.clone())
+                        .unwrap_or_default();
+                    let metadata = self
+                        .state
+                        .metadata
+                        .tile_visual_metadata
+                        .as_ref()
+                        .and_then(|metadata_map| metadata_map.get(&pos))
+                        .cloned()
+                        .unwrap_or(fallback_metadata);
+                    self.state.terrain_editor_state = TerrainEditorState::from_metadata(&metadata);
+                }
+
+                // Apply current tool
+                match self.state.current_tool {
+                    EditorTool::Select => {}
+                    EditorTool::PaintTile => {
+                        if let Some(db) = self.terrain_db {
+                            self.state.paint_tile(pos, db);
+                        }
+                    }
+                    EditorTool::Erase => {
+                        if let Some(db) = self.terrain_db {
+                            self.state.erase_tile(pos, db);
+                        }
+                    }
+                    EditorTool::PlaceEvent => {
+                        // If there's already an event at this tile, load it into the editor
+                        // so the user can edit the existing event instead of only creating new ones.
+                        if let Some(ev) = self.state.map.get_event(pos).cloned() {
+                            self.state.event_editor =
+                                Some(EventEditorState::from_map_event(pos, &ev));
+                        } else if self.state.event_editor.is_none() {
+                            self.state.event_editor = Some(EventEditorState {
+                                position: pos,
+                                ..Default::default()
+                            });
+                        } else if let Some(ref mut editor) = self.state.event_editor {
+                            editor.position = pos;
+                        }
+                    }
+                    EditorTool::PlaceNpc => {
+                        if self.state.npc_placement_editor.is_none() {
+                            self.state.npc_placement_editor = Some(NpcPlacementEditorState {
+                                position_x: pos.x.to_string(),
+                                position_y: pos.y.to_string(),
+                                ..Default::default()
+                            });
+                        } else if let Some(ref mut editor) = self.state.npc_placement_editor {
+                            editor.position_x = pos.x.to_string();
+                            editor.position_y = pos.y.to_string();
+                        }
+                    }
+                    EditorTool::PlaceLandscape => {
+                        if let Some(landscape_id) = self.state.selected_landscape_id {
+                            self.state.add_landscape_placement(LandscapePlacement::new(
+                                landscape_id,
+                                pos,
+                            ));
+                            // The last() expect cannot fail: a placement was just pushed above.
+                            #[allow(clippy::expect_used)]
+                            {
+                                self.state.landscape_placement_editor =
+                                    Some(LandscapePlacementEditorState::from_placement(
+                                        self.state.map.landscape_placements.len() - 1,
+                                        self.state
+                                            .map
+                                            .landscape_placements
+                                            .last()
+                                            .expect("just-added landscape placement must exist"),
+                                    ));
+                            }
+                        }
+                    }
+                    EditorTool::Fill => {
+                        // Fill tool requires two clicks (start and end)
+                        // For simplicity, we'll just paint single tiles for now
+                        if let Some(db) = self.terrain_db {
+                            self.state.paint_tile(pos, db);
+                        }
+                    }
+                }
+
+                ui.ctx().request_repaint();
             }
         }
 
@@ -4312,31 +4313,31 @@ impl<'a> Widget for MapPreviewWidget<'a> {
                             egui::StrokeKind::Outside,
                         );
 
-                        if let Some(sel_pos) = self.selected_pos {
-                            if *sel_pos == pos {
-                                painter.rect_stroke(
-                                    rect,
-                                    0.0,
-                                    Stroke::new(2.0_f32, Color32::YELLOW),
-                                    egui::StrokeKind::Outside,
-                                );
-                            }
+                        if let Some(sel_pos) = self.selected_pos
+                            && *sel_pos == pos
+                        {
+                            painter.rect_stroke(
+                                rect,
+                                0.0,
+                                Stroke::new(2.0_f32, Color32::YELLOW),
+                                egui::StrokeKind::Outside,
+                            );
                         }
                     }
                 }
             }
         }
 
-        if response.clicked() {
-            if let Some(click_pos) = response.interact_pointer_pos() {
-                // No grid_offset: the map starts at response.rect.min.
-                let local_pos = click_pos - response.rect.min;
-                let x = (local_pos.x / tile_size) as i32;
-                let y = (local_pos.y / tile_size) as i32;
-                let pos = Position::new(x, y);
-                if self.map.is_valid_position(pos) {
-                    *self.selected_pos = Some(pos);
-                }
+        if response.clicked()
+            && let Some(click_pos) = response.interact_pointer_pos()
+        {
+            // No grid_offset: the map starts at response.rect.min.
+            let local_pos = click_pos - response.rect.min;
+            let x = (local_pos.x / tile_size) as i32;
+            let y = (local_pos.y / tile_size) as i32;
+            let pos = Position::new(x, y);
+            if self.map.is_valid_position(pos) {
+                *self.selected_pos = Some(pos);
             }
         }
 
@@ -4598,15 +4599,17 @@ impl MapsEditorState {
             if let Some(dir) = ctx.campaign_dir {
                 // Load object mesh IDs
                 let registry_path = dir.join("data/object_mesh_registry.ron");
-                if let Ok(db) =
-                    antares::domain::world::object_mesh::ObjectMeshDatabase::load_from_registry(
-                        &registry_path,
-                        dir,
-                    )
-                {
-                    self.available_mesh_ids = antares::sdk::map_editor::browse_event_mesh_ids(&db);
-                } else {
-                    self.available_mesh_ids.clear();
+                match antares::domain::world::object_mesh::ObjectMeshDatabase::load_from_registry(
+                    &registry_path,
+                    dir,
+                ) {
+                    Ok(db) => {
+                        self.available_mesh_ids =
+                            antares::sdk::map_editor::browse_event_mesh_ids(&db);
+                    }
+                    _ => {
+                        self.available_mesh_ids.clear();
+                    }
                 }
                 self.mesh_cache_dirty = false;
                 // Load dialogue IDs
@@ -4658,10 +4661,10 @@ impl MapsEditorState {
             ToolbarAction::Save => {
                 if let Some(editor) = self.active_editor.as_mut() {
                     let map = Self::synchronized_editor_map(editor);
-                    if let Some(idx) = self.selected_map_idx {
-                        if idx < maps.len() {
-                            maps[idx] = map.clone();
-                        }
+                    if let Some(idx) = self.selected_map_idx
+                        && idx < maps.len()
+                    {
+                        maps[idx] = map.clone();
                     }
                     editor.map = map;
                 }
@@ -4778,10 +4781,10 @@ impl MapsEditorState {
                 }
             });
             if let Some(map) = map_opt {
-                if let Some(idx) = self.selected_map_idx {
-                    if idx < maps.len() {
-                        maps[idx] = map.clone();
-                    }
+                if let Some(idx) = self.selected_map_idx
+                    && idx < maps.len()
+                {
+                    maps[idx] = map.clone();
                 }
                 if let Err(e) = self.save_map(&map, ctx.campaign_dir, ctx.data_file) {
                     *ctx.status_message = format!("Failed to save map: {}", e);
@@ -5066,19 +5069,17 @@ impl MapsEditorState {
                 if ui
                     .add_enabled(can_redo, egui::Button::new("↪ Redo"))
                     .clicked()
+                    && let Some(ref mut ed) = self.active_editor
                 {
-                    if let Some(ref mut ed) = self.active_editor {
-                        ed.redo();
-                    }
+                    ed.redo();
                 }
 
                 if ui
                     .add_enabled(can_undo, egui::Button::new("↩ Undo"))
                     .clicked()
+                    && let Some(ref mut ed) = self.active_editor
                 {
-                    if let Some(ref mut ed) = self.active_editor {
-                        ed.undo();
-                    }
+                    ed.undo();
                 }
             });
         });
@@ -5389,10 +5390,10 @@ impl MapsEditorState {
                 });
 
                 if let Some(map) = map_opt {
-                    if let Some(idx) = self.selected_map_idx {
-                        if idx < maps.len() {
-                            maps[idx] = map.clone();
-                        }
+                    if let Some(idx) = self.selected_map_idx
+                        && idx < maps.len()
+                    {
+                        maps[idx] = map.clone();
                     }
 
                     // Save to file (mutable borrow released)
@@ -5422,10 +5423,10 @@ impl MapsEditorState {
                 .map(Self::synchronized_editor_map);
 
             if let Some(map) = map_opt {
-                if let Some(idx) = self.selected_map_idx {
-                    if idx < maps.len() {
-                        maps[idx] = map.clone();
-                    }
+                if let Some(idx) = self.selected_map_idx
+                    && idx < maps.len()
+                {
+                    maps[idx] = map.clone();
                 }
                 if let Err(e) = self.save_map(&map, ctx.campaign_dir, ctx.data_file) {
                     *ctx.status_message = format!("Failed to save map: {}", e);
@@ -6180,30 +6181,30 @@ impl MapsEditorState {
             // Apply terrain type change queued from the inspector ComboBox.
             // Uses set_tile for full undo/redo support and mirrors the
             // blocked-flag logic from paint_tile.
-            if let Some(new_terrain) = change_terrain_to {
-                if let Some(old_tile) = editor.map.get_tile(pos).cloned() {
-                    let mut new_tile = old_tile;
-                    new_tile.terrain = new_terrain;
-                    new_tile.blocked = data
-                        .terrain_db
-                        .get_by_id(new_terrain)
-                        .map(|d| d.blocked)
-                        .unwrap_or(false)
-                        || matches!(new_tile.wall_type, WallType::Normal);
-                    // Clear terrain-specific visual metadata (tree_type,
-                    // grass_density, rock_variant, etc.) that no longer applies
-                    // to the new terrain type, so the runtime uses its defaults.
-                    TerrainEditorState::clear_metadata(&mut new_tile.visual);
-                    editor.set_tile(pos, new_tile);
-                    // Reset the staged terrain state to reflect the cleared tile.
-                    editor.terrain_editor_state = TerrainEditorState::default();
-                    editor.terrain_editor_state.use_terrain_override = false;
-                    // Invalidate both caches so the terrain and visual panels
-                    // reload from the newly written tile on the next frame.
-                    editor.last_loaded_terrain_position = None;
-                    editor.last_loaded_visual_position = None;
-                    ui.ctx().request_repaint();
-                }
+            if let Some(new_terrain) = change_terrain_to
+                && let Some(old_tile) = editor.map.get_tile(pos).cloned()
+            {
+                let mut new_tile = old_tile;
+                new_tile.terrain = new_terrain;
+                new_tile.blocked = data
+                    .terrain_db
+                    .get_by_id(new_terrain)
+                    .map(|d| d.blocked)
+                    .unwrap_or(false)
+                    || matches!(new_tile.wall_type, WallType::Normal);
+                // Clear terrain-specific visual metadata (tree_type,
+                // grass_density, rock_variant, etc.) that no longer applies
+                // to the new terrain type, so the runtime uses its defaults.
+                TerrainEditorState::clear_metadata(&mut new_tile.visual);
+                editor.set_tile(pos, new_tile);
+                // Reset the staged terrain state to reflect the cleared tile.
+                editor.terrain_editor_state = TerrainEditorState::default();
+                editor.terrain_editor_state.use_terrain_override = false;
+                // Invalidate both caches so the terrain and visual panels
+                // reload from the newly written tile on the next frame.
+                editor.last_loaded_terrain_position = None;
+                editor.last_loaded_visual_position = None;
+                ui.ctx().request_repaint();
             }
 
             // Visual metadata editor
@@ -6613,10 +6614,10 @@ impl MapsEditorState {
                     editor.resize_confirm_shrink = false;
 
                     // Clear selected position / tiles that are now out of bounds.
-                    if let Some(pos) = editor.selected_position {
-                        if !editor.map.is_valid_position(pos) {
-                            editor.selected_position = None;
-                        }
+                    if let Some(pos) = editor.selected_position
+                        && !editor.map.is_valid_position(pos)
+                    {
+                        editor.selected_position = None;
                     }
                     editor
                         .selected_tiles
@@ -6985,21 +6986,21 @@ impl MapsEditorState {
                         }
                     });
 
-                if let Some(idx) = remove_group_idx {
-                    if let Some(table) = editor.map.encounter_table.as_mut() {
-                        table.groups.remove(idx);
-                        editor.has_changes = true;
-                    }
+                if let Some(idx) = remove_group_idx
+                    && let Some(table) = editor.map.encounter_table.as_mut()
+                {
+                    table.groups.remove(idx);
+                    editor.has_changes = true;
                 }
 
                 // Add a new Normal group with a placeholder monster
-                if ui.button("➕ Add Group").clicked() {
-                    if let Some(table) = editor.map.encounter_table.as_mut() {
-                        table
-                            .groups
-                            .push(antares::domain::world::EncounterGroup::new(vec![1u8]));
-                        editor.has_changes = true;
-                    }
+                if ui.button("➕ Add Group").clicked()
+                    && let Some(table) = editor.map.encounter_table.as_mut()
+                {
+                    table
+                        .groups
+                        .push(antares::domain::world::EncounterGroup::new(vec![1u8]));
+                    editor.has_changes = true;
                 }
             }
 
@@ -7242,26 +7243,24 @@ impl MapsEditorState {
                         if ui
                             .text_edit_singleline(&mut event_editor.teleport_x)
                             .changed()
-                        {
-                            if let (Ok(x), Ok(y)) = (
+                            && let (Ok(x), Ok(y)) = (
                                 event_editor.teleport_x.parse::<i32>(),
                                 event_editor.teleport_y.parse::<i32>(),
-                            ) {
-                                event_editor.teleport_selected_pos = Some(Position::new(x, y));
-                            }
+                            )
+                        {
+                            event_editor.teleport_selected_pos = Some(Position::new(x, y));
                         }
 
                         ui.label("Destination Y:");
                         if ui
                             .text_edit_singleline(&mut event_editor.teleport_y)
                             .changed()
-                        {
-                            if let (Ok(x), Ok(y)) = (
+                            && let (Ok(x), Ok(y)) = (
                                 event_editor.teleport_x.parse::<i32>(),
                                 event_editor.teleport_y.parse::<i32>(),
-                            ) {
-                                event_editor.teleport_selected_pos = Some(Position::new(x, y));
-                            }
+                            )
+                        {
+                            event_editor.teleport_selected_pos = Some(Position::new(x, y));
                         }
                     });
 
@@ -7293,11 +7292,11 @@ impl MapsEditorState {
                                     MapPreviewWidget::new(target_map, selected_pos_ref)
                                         .tile_size(tile_size);
                                 let resp = ui.add(preview_widget);
-                                if resp.clicked() {
-                                    if let Some(pos) = event_editor.teleport_selected_pos {
-                                        event_editor.teleport_x = pos.x.to_string();
-                                        event_editor.teleport_y = pos.y.to_string();
-                                    }
+                                if resp.clicked()
+                                    && let Some(pos) = event_editor.teleport_selected_pos
+                                {
+                                    event_editor.teleport_x = pos.x.to_string();
+                                    event_editor.teleport_y = pos.y.to_string();
                                 }
                             } else {
                                 ui.label("Selected map not found in campaign.");
@@ -8079,14 +8078,13 @@ impl MapsEditorState {
                                 }
                             });
 
-                        if ui.button("➕ Add").clicked() {
-                            if let Ok(id) =
+                        if ui.button("➕ Add").clicked()
+                            && let Ok(id) =
                                 event_editor.container_item_input.trim().parse::<ItemId>()
-                            {
-                                event_editor.container_items.push(id);
-                                event_editor.container_item_input.clear();
-                                editor.has_changes = true;
-                            }
+                        {
+                            event_editor.container_items.push(id);
+                            event_editor.container_item_input.clear();
+                            editor.has_changes = true;
                         }
                     });
 
@@ -8302,16 +8300,15 @@ impl MapsEditorState {
                                 }
                             });
 
-                        if ui.button("➕ Add").clicked() {
-                            if let Ok(id) = event_editor
+                        if ui.button("➕ Add").clicked()
+                            && let Ok(id) = event_editor
                                 .locked_container_item_input
                                 .trim()
                                 .parse::<ItemId>()
-                            {
-                                event_editor.locked_container_items.push(id);
-                                event_editor.locked_container_item_input.clear();
-                                editor.has_changes = true;
-                            }
+                        {
+                            event_editor.locked_container_items.push(id);
+                            event_editor.locked_container_item_input.clear();
+                            editor.has_changes = true;
                         }
                     });
 
@@ -8465,12 +8462,10 @@ impl MapsEditorState {
                     editor.event_editor = None;
                     editor.current_tool = EditorTool::Select;
                 }
-            } else if add_event {
-                if let Some(event) = event_to_add {
-                    editor.add_event(event_pos, event);
-                    editor.event_editor = None;
-                    editor.current_tool = EditorTool::Select;
-                }
+            } else if add_event && let Some(event) = event_to_add {
+                editor.add_event(event_pos, event);
+                editor.event_editor = None;
+                editor.current_tool = EditorTool::Select;
             }
         } else {
             ui.label("Click on the map to place an event");
@@ -8483,14 +8478,14 @@ impl MapsEditorState {
         editor: &mut MapEditorState,
         landscape_definitions: &[LandscapeDefinition],
     ) {
-        if editor.landscape_placement_editor.is_none() {
-            if let Some(position) = editor.selected_position {
-                editor.landscape_placement_editor =
-                    Some(LandscapePlacementEditorState::new_for_position(
-                        position,
-                        editor.selected_landscape_id,
-                    ));
-            }
+        if editor.landscape_placement_editor.is_none()
+            && let Some(position) = editor.selected_position
+        {
+            editor.landscape_placement_editor =
+                Some(LandscapePlacementEditorState::new_for_position(
+                    position,
+                    editor.selected_landscape_id,
+                ));
         }
 
         let Some(placement_editor) = editor.landscape_placement_editor.as_mut() else {
@@ -8658,21 +8653,21 @@ impl MapsEditorState {
         });
 
         ui.horizontal_wrapped(|ui| {
-            if ui.button("🎲 Randomize Overrides").clicked() {
-                if let Ok(mut placement) = placement_editor.to_placement() {
-                    let seed = landscape_variation_seed(
-                        placement_editor.editing_index.unwrap_or(usize::MAX),
-                        &placement,
-                    );
-                    placement = randomized_landscape_placement(&placement, seed);
-                    let editing_index = placement_editor.editing_index;
-                    *placement_editor = LandscapePlacementEditorState::from_placement(
-                        editing_index.unwrap_or(0),
-                        &placement,
-                    );
-                    placement_editor.editing_index = editing_index;
-                    ui.ctx().request_repaint();
-                }
+            if ui.button("🎲 Randomize Overrides").clicked()
+                && let Ok(mut placement) = placement_editor.to_placement()
+            {
+                let seed = landscape_variation_seed(
+                    placement_editor.editing_index.unwrap_or(usize::MAX),
+                    &placement,
+                );
+                placement = randomized_landscape_placement(&placement, seed);
+                let editing_index = placement_editor.editing_index;
+                *placement_editor = LandscapePlacementEditorState::from_placement(
+                    editing_index.unwrap_or(0),
+                    &placement,
+                );
+                placement_editor.editing_index = editing_index;
+                ui.ctx().request_repaint();
             }
         });
 
@@ -8768,18 +8763,17 @@ impl MapsEditorState {
                     });
             });
 
-            if !placement_editor.selected_npc_id.is_empty() {
-                if let Some(selected_npc) = npcs
+            if !placement_editor.selected_npc_id.is_empty()
+                && let Some(selected_npc) = npcs
                     .iter()
                     .find(|n| n.id == placement_editor.selected_npc_id)
-                {
-                    ui.label(format!("📝 {}", selected_npc.description));
-                    if selected_npc.is_merchant {
-                        ui.label("🛒 Merchant");
-                    }
-                    if selected_npc.is_innkeeper {
-                        ui.label("🏨 Innkeeper");
-                    }
+            {
+                ui.label(format!("📝 {}", selected_npc.description));
+                if selected_npc.is_merchant {
+                    ui.label("🛒 Merchant");
+                }
+                if selected_npc.is_innkeeper {
+                    ui.label("🏨 Innkeeper");
                 }
             }
 
@@ -8872,14 +8866,12 @@ impl MapsEditorState {
                     editor.current_tool = EditorTool::Select;
                     ui.ctx().request_repaint();
                 }
-            } else if add_placement {
-                if let Some(placement) = placement_to_add {
-                    editor.add_npc_placement(placement);
-                    if let Some(ref mut ed) = editor.npc_placement_editor {
-                        ed.clear();
-                    }
-                    ui.ctx().request_repaint();
+            } else if add_placement && let Some(placement) = placement_to_add {
+                editor.add_npc_placement(placement);
+                if let Some(ref mut ed) = editor.npc_placement_editor {
+                    ed.clear();
                 }
+                ui.ctx().request_repaint();
             }
         } else {
             ui.label("Click on the map to place an NPC");
@@ -9759,32 +9751,30 @@ impl MapsEditorState {
                     "Place this mesh on the selected tile"
                 })
                 .clicked()
+                && let Some(landscape_id) = editor.selected_landscape_id
             {
-                if let Some(landscape_id) = editor.selected_landscape_id {
-                    let scale = editor.landscape_quick_scale;
-                    let mut placement = LandscapePlacement::new(landscape_id, pos);
-                    // Only write scale when it differs from the definition default
-                    // (avoids storing redundant data in map RON).
-                    let def_scale = landscape_definitions
-                        .iter()
-                        .find(|d| d.id == landscape_id)
-                        .map(|d| d.default_scale)
-                        .unwrap_or(1.0);
-                    if (scale - def_scale).abs() > 1e-4 {
-                        placement.scale = Some(scale);
-                    }
-                    place_action = Some((existing_idx, placement));
+                let scale = editor.landscape_quick_scale;
+                let mut placement = LandscapePlacement::new(landscape_id, pos);
+                // Only write scale when it differs from the definition default
+                // (avoids storing redundant data in map RON).
+                let def_scale = landscape_definitions
+                    .iter()
+                    .find(|d| d.id == landscape_id)
+                    .map(|d| d.default_scale)
+                    .unwrap_or(1.0);
+                if (scale - def_scale).abs() > 1e-4 {
+                    placement.scale = Some(scale);
                 }
+                place_action = Some((existing_idx, placement));
             }
 
-            if let Some(idx) = existing_idx {
-                if ui
+            if let Some(idx) = existing_idx
+                && ui
                     .button("🗑️ Remove")
                     .on_hover_text("Remove the landscape placement from this tile")
                     .clicked()
-                {
-                    remove_action = Some(idx);
-                }
+            {
+                remove_action = Some(idx);
             }
         });
 
@@ -10112,8 +10102,8 @@ fn classify_map_environment(map: &Map) -> (&'static str, Color32) {
 mod tests {
     use super::*;
     use antares::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA,
-        TERRAIN_MOUNTAIN, TERRAIN_STONE, TERRAIN_WATER,
+        TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
+        TERRAIN_STONE, TERRAIN_WATER, builtin_terrain_db,
     };
 
     fn custom_sky_config() -> SkyConfig {
@@ -10789,10 +10779,10 @@ mod tests {
             editor.apply_metadata();
 
             let map = editor.map.clone();
-            if let Some(idx) = maps_editor.selected_map_idx {
-                if idx < maps.len() {
-                    maps[idx] = map.clone();
-                }
+            if let Some(idx) = maps_editor.selected_map_idx
+                && idx < maps.len()
+            {
+                maps[idx] = map.clone();
             }
         }
 
@@ -11135,16 +11125,16 @@ mod tests {
             state.metadata.tile_visual_metadata = Some(std::collections::HashMap::new());
         }
 
-        if !state.selected_tiles.is_empty() {
-            if let Some(metadata_map) = state.metadata.tile_visual_metadata.as_mut() {
-                for tile_pos in &state.selected_tiles {
-                    let metadata = metadata_map
-                        .entry(*tile_pos)
-                        .or_insert_with(TileVisualMetadata::default);
-                    *metadata = preset.to_metadata();
-                }
-                state.has_changes = true;
+        if !state.selected_tiles.is_empty()
+            && let Some(metadata_map) = state.metadata.tile_visual_metadata.as_mut()
+        {
+            for tile_pos in &state.selected_tiles {
+                let metadata = metadata_map
+                    .entry(*tile_pos)
+                    .or_insert_with(TileVisualMetadata::default);
+                *metadata = preset.to_metadata();
             }
+            state.has_changes = true;
         }
 
         // Verify
@@ -11693,10 +11683,10 @@ mod tests {
         });
 
         // Create and add the event
-        if let Some(ref editor) = state.event_editor {
-            if let Ok(event) = editor.to_map_event() {
-                state.add_event(editor.position, event);
-            }
+        if let Some(ref editor) = state.event_editor
+            && let Ok(event) = editor.to_map_event()
+        {
+            state.add_event(editor.position, event);
         }
 
         // Verify event was added
@@ -13420,15 +13410,15 @@ mod tests {
         // Simulate preset application for single tile
         // Logic mirrors the UI implementation
         let preset = VisualPreset::TallWall;
-        if state.selected_tiles.is_empty() {
-            if let Some(pos) = state.selected_position {
-                // Ensure metadata exists
-                if state.metadata.tile_visual_metadata.is_none() {
-                    state.metadata.tile_visual_metadata = Some(std::collections::HashMap::new());
-                }
-                if let Some(metadata_map) = state.metadata.tile_visual_metadata.as_mut() {
-                    metadata_map.insert(pos, preset.to_metadata());
-                }
+        if state.selected_tiles.is_empty()
+            && let Some(pos) = state.selected_position
+        {
+            // Ensure metadata exists
+            if state.metadata.tile_visual_metadata.is_none() {
+                state.metadata.tile_visual_metadata = Some(std::collections::HashMap::new());
+            }
+            if let Some(metadata_map) = state.metadata.tile_visual_metadata.as_mut() {
+                metadata_map.insert(pos, preset.to_metadata());
             }
         }
 
@@ -15051,10 +15041,10 @@ mod tests {
         editor.map.resize(5, 5);
 
         // Mirror the guard the Apply button runs.
-        if let Some(pos) = editor.selected_position {
-            if !editor.map.is_valid_position(pos) {
-                editor.selected_position = None;
-            }
+        if let Some(pos) = editor.selected_position
+            && !editor.map.is_valid_position(pos)
+        {
+            editor.selected_position = None;
         }
 
         assert!(

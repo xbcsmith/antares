@@ -109,9 +109,9 @@
 //! 4. [`character_sheet_cleanup_system`] is a documented no-op: this is a
 //!    pure-egui UI with no Bevy entities to despawn.
 
+use crate::application::GameMode;
 use crate::application::character_sheet_state::CharacterSheetView;
 use crate::application::resources::GameContent;
-use crate::application::GameMode;
 use crate::domain::campaign::LevelUpMode;
 use crate::domain::character::{Alignment, Sex};
 use crate::domain::character_definition::CharacterLore;
@@ -119,13 +119,13 @@ use crate::domain::progression::experience_for_level_with_config;
 use crate::domain::skill_resolver::{SkillResolver, SkillResolverContext};
 use crate::domain::skills::{SkillCategory, SkillGrantSource};
 use crate::game::resources::GlobalState;
-use crate::game::systems::hud::{get_portrait_color, FullPortraitAssets};
+use crate::game::systems::hud::{FullPortraitAssets, get_portrait_color};
 use crate::game::systems::input::{GameAction, InputConfigResource};
 use crate::game::systems::inventory_ui_common::SELECT_HIGHLIGHT_COLOR;
-use crate::game::systems::ui_helpers::{three_column, UI_HINT_COLOR, UI_TITLE_COLOR};
+use crate::game::systems::ui_helpers::{UI_HINT_COLOR, UI_TITLE_COLOR, three_column};
 use crate::sdk::database::ContentDatabase;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, EguiTextureHandle};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, EguiTextureHandle, egui};
 
 // ── Colour constants ──────────────────────────────────────────────────────────
 
@@ -267,10 +267,8 @@ pub fn character_sheet_input_system(
                 .members
                 .get(focused_index)
                 .is_some_and(|c| c.lore.is_some());
-            if has_lore {
-                if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                    cs.toggle_bio();
-                }
+            if has_lore && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
+                cs.toggle_bio();
             }
             return;
         }
@@ -292,10 +290,10 @@ pub fn character_sheet_input_system(
             if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
                 cs.focus_next(party_size);
             }
-        } else if kb.just_pressed(KeyCode::ArrowLeft) {
-            if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                cs.focus_prev(party_size);
-            }
+        } else if kb.just_pressed(KeyCode::ArrowLeft)
+            && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+        {
+            cs.focus_prev(party_size);
         }
     } else {
         // ── Party Overview: grid navigation ─────────────────────────────────
@@ -594,28 +592,28 @@ fn render_single_view(
             if ui.small_button("Close").clicked() {
                 global_state.0.close_modal();
             }
-            if ui.small_button("Party Overview").clicked() {
-                if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                    cs.toggle_view();
-                }
+            if ui.small_button("Party Overview").clicked()
+                && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+            {
+                cs.toggle_view();
             }
             if character.lore.is_some() {
                 let bio_label = if showing_bio { "Hide Bio" } else { "Bio" };
-                if ui.small_button(bio_label).clicked() {
-                    if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                        cs.toggle_bio();
-                    }
+                if ui.small_button(bio_label).clicked()
+                    && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+                {
+                    cs.toggle_bio();
                 }
             }
-            if ui.small_button("Next >").clicked() {
-                if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                    cs.focus_next(party_len);
-                }
+            if ui.small_button("Next >").clicked()
+                && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+            {
+                cs.focus_next(party_len);
             }
-            if ui.small_button("< Prev").clicked() {
-                if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                    cs.focus_prev(party_len);
-                }
+            if ui.small_button("< Prev").clicked()
+                && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+            {
+                cs.focus_prev(party_len);
             }
             ui.add(
                 egui::Label::new(
@@ -656,11 +654,9 @@ fn render_single_view(
     // Bio panel is an overlay on Single view (not a peer of the normal
     // stats layout): when active and the focused character has lore, it
     // fully replaces the portrait/stats/equipment columns below.
-    if showing_bio {
-        if let Some(lore) = character.lore.clone() {
-            render_bio_panel(ui, &character.name, &lore);
-            return;
-        }
+    if showing_bio && let Some(lore) = character.lore.clone() {
+        render_bio_panel(ui, &character.name, &lore);
+        return;
     }
 
     let available = ui.available_size();
@@ -1389,10 +1385,10 @@ fn render_party_overview(
             if ui.small_button("Close").clicked() {
                 global_state.0.close_modal();
             }
-            if ui.small_button("Single View").clicked() {
-                if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-                    cs.toggle_view();
-                }
+            if ui.small_button("Single View").clicked()
+                && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+            {
+                cs.toggle_view();
             }
             ui.add(
                 egui::Label::new(
@@ -1482,11 +1478,11 @@ fn render_party_overview(
             });
     });
 
-    if let Some(idx) = pending_focus {
-        if let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode {
-            cs.focused_index = idx;
-            cs.view = CharacterSheetView::Single;
-        }
+    if let Some(idx) = pending_focus
+        && let GameMode::CharacterSheet(ref mut cs) = global_state.0.mode
+    {
+        cs.focused_index = idx;
+        cs.view = CharacterSheetView::Single;
     }
 }
 

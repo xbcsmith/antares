@@ -14,11 +14,11 @@
 //! - `test_priest_service_insufficient_gold` – `InsufficientGold` error, no state change
 //! - `test_priest_service_save_load_preserves_state` – post-service state survives round-trip
 
-use antares::application::save_game::SaveGameManager;
 use antares::application::GameState;
+use antares::application::save_game::SaveGameManager;
 use antares::domain::character::{Alignment, Character, Condition, Sex};
 use antares::domain::inventory::{ServiceCatalog, ServiceEntry};
-use antares::domain::transactions::{consume_service, TransactionError};
+use antares::domain::transactions::{TransactionError, consume_service};
 use antares::domain::world::npc::NpcDefinition;
 use antares::domain::world::npc_runtime::NpcRuntimeState;
 use tempfile::TempDir;

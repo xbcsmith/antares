@@ -484,13 +484,13 @@ impl Skeleton {
         }
 
         // Check root bone has no parent
-        if let Some(root) = self.get_bone(self.root_bone) {
-            if root.parent.is_some() {
-                return Err(ValidationError::Structural(format!(
-                    "Root bone '{}' (ID {}) has a parent",
-                    root.name, root.id
-                )));
-            }
+        if let Some(root) = self.get_bone(self.root_bone)
+            && root.parent.is_some()
+        {
+            return Err(ValidationError::Structural(format!(
+                "Root bone '{}' (ID {}) has a parent",
+                root.name, root.id
+            )));
         }
 
         // Check all bone IDs are unique and match their index
@@ -832,10 +832,12 @@ mod tests {
 
         let result = skeleton.validate();
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("non-existent parent"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("non-existent parent")
+        );
     }
 
     #[test]

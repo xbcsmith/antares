@@ -105,7 +105,7 @@ pub mod variation_editor;
 
 use antares::domain::campaign::LevelUpMode;
 use antares::sdk::tool_config::ToolConfig;
-use logging::{category, LogLevel, Logger};
+use logging::{LogLevel, Logger, category};
 
 use antares::domain::character::Stats;
 use antares::domain::character::{FOOD_MAX, FOOD_MIN, PARTY_MAX_SIZE};
@@ -124,8 +124,8 @@ use antares::domain::quest::QuestId;
 use antares::domain::types::{CreatureId, GameTime};
 use antares::domain::types::{DiceRoll, ItemId, MapId, MonsterId, SpellId};
 use antares::domain::visual::CreatureReference;
-use antares::domain::world::npc_runtime::MerchantStockTemplate;
 use antares::domain::world::Map;
+use antares::domain::world::npc_runtime::MerchantStockTemplate;
 use conditions_editor::ConditionsEditorState;
 use dialogue_editor::DialogueEditorState;
 use editor_context::EditorContext;
@@ -2137,10 +2137,10 @@ impl CampaignBuilderApp {
                         ui.heading("Step 2 · Files");
                         ui.separator();
                         // Populate once; don't clobber the list every frame.
-                        if wizard.selected_files.is_empty() {
-                            if let Some(dir) = &campaign_dir {
-                                wizard.populate_files_from_campaign(dir);
-                            }
+                        if wizard.selected_files.is_empty()
+                            && let Some(dir) = &campaign_dir
+                        {
+                            wizard.populate_files_from_campaign(dir);
                         }
                         ui.label(format!(
                             "{} top-level entr{} will be packaged:",
@@ -2205,26 +2205,25 @@ impl CampaignBuilderApp {
                         ui.checkbox(&mut wizard.include_readme, "Include README");
                         ui.checkbox(&mut wizard.include_all_maps, "Include all maps");
                         ui.separator();
-                        if ui.button("📁 Choose Output...").clicked() {
-                            if let Some(mut path) = rfd::FileDialog::new()
+                        if ui.button("📁 Choose Output...").clicked()
+                            && let Some(mut path) = rfd::FileDialog::new()
                                 .add_filter("Campaign package", &["gz", "tar.gz"])
                                 .save_file()
-                            {
-                                let is_targz = path
-                                    .to_string_lossy()
-                                    .to_ascii_lowercase()
-                                    .ends_with(".tar.gz");
-                                if !is_targz {
-                                    let file_name = path
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("campaign")
-                                        .to_string();
-                                    let base = file_name.split('.').next().unwrap_or("campaign");
-                                    path.set_file_name(format!("{}.tar.gz", base));
-                                }
-                                wizard.output_path = Some(path);
+                        {
+                            let is_targz = path
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .ends_with(".tar.gz");
+                            if !is_targz {
+                                let file_name = path
+                                    .file_name()
+                                    .and_then(|n| n.to_str())
+                                    .unwrap_or("campaign")
+                                    .to_string();
+                                let base = file_name.split('.').next().unwrap_or("campaign");
+                                path.set_file_name(format!("{}.tar.gz", base));
                             }
+                            wizard.output_path = Some(path);
                         }
                         if let Some(path) = &wizard.output_path {
                             ui.label(format!("Output: {}", path.display()));
@@ -2845,28 +2844,27 @@ impl CampaignBuilderApp {
                         if ui
                             .add_enabled(can_preview, egui::Button::new("▶ Preview"))
                             .clicked()
+                            && let Some(ref path) = selected_path
                         {
-                            if let Some(ref path) = selected_path {
-                                match self
-                                    .editor_registry
-                                    .audio_editor_state
-                                    .preview_player
-                                    .play(path, preview_vol)
-                                {
-                                    Ok(()) => {
-                                        let name = path
-                                            .file_name()
-                                            .and_then(|n| n.to_str())
-                                            .unwrap_or("file")
-                                            .to_string();
-                                        self.editor_registry.audio_editor_state.status_message =
-                                            format!("Playing: {name}");
-                                        ui.ctx().request_repaint();
-                                    }
-                                    Err(e) => {
-                                        self.editor_registry.audio_editor_state.status_message =
-                                            format!("Preview failed: {e}");
-                                    }
+                            match self
+                                .editor_registry
+                                .audio_editor_state
+                                .preview_player
+                                .play(path, preview_vol)
+                            {
+                                Ok(()) => {
+                                    let name = path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("file")
+                                        .to_string();
+                                    self.editor_registry.audio_editor_state.status_message =
+                                        format!("Playing: {name}");
+                                    ui.ctx().request_repaint();
+                                }
+                                Err(e) => {
+                                    self.editor_registry.audio_editor_state.status_message =
+                                        format!("Preview failed: {e}");
                                 }
                             }
                         }
@@ -3083,13 +3081,11 @@ impl CampaignBuilderApp {
         if let Some(idx) = pending_select {
             self.editor_registry.audio_editor_state.selected_file = Some(idx);
         }
-        if pending_scan {
-            if let Some(dir) = self.campaign_dir.clone() {
-                self.editor_registry
-                    .audio_editor_state
-                    .refresh_imported_files(&dir);
-                ui.ctx().request_repaint();
-            }
+        if pending_scan && let Some(dir) = self.campaign_dir.clone() {
+            self.editor_registry
+                .audio_editor_state
+                .refresh_imported_files(&dir);
+            ui.ctx().request_repaint();
         }
         if pending_import {
             let picked = rfd::FileDialog::new()
@@ -3562,13 +3558,12 @@ impl CampaignBuilderApp {
                                 // Highlight if selected from the Validation panel
                                 if let Some(ref focus) =
                                     self.validation_state.validation_focus_asset
+                                    && focus == path
                                 {
-                                    if focus == path {
-                                        ui.colored_label(
-                                            egui::Color32::from_rgb(100, 180, 255),
-                                            "🔎 Selected from Validation",
-                                        );
-                                    }
+                                    ui.colored_label(
+                                        egui::Color32::from_rgb(100, 180, 255),
+                                        "🔎 Selected from Validation",
+                                    );
                                 }
 
                                 ui.with_layout(

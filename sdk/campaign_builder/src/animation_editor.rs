@@ -29,8 +29,8 @@
 //! // state.show(ui, &mut animations);
 //! ```
 
-use antares::domain::visual::animation::{AnimationDefinition, Keyframe};
 use antares::domain::visual::MeshTransform;
+use antares::domain::visual::animation::{AnimationDefinition, Keyframe};
 use eframe::egui;
 
 /// State for the animation editor UI
@@ -228,29 +228,27 @@ impl AnimationEditorState {
         }
 
         // Create animation dialog
-        if self.show_create_dialog {
-            if let Some(new_animation) = self.show_create_dialog(ui.ctx()) {
-                action = Some(AnimationAction::Create(new_animation));
-                self.show_create_dialog = false;
-            }
+        if self.show_create_dialog
+            && let Some(new_animation) = self.show_create_dialog(ui.ctx())
+        {
+            action = Some(AnimationAction::Create(new_animation));
+            self.show_create_dialog = false;
         }
 
         // Keyframe editor dialog
-        if self.show_keyframe_editor {
-            if let Some(anim_idx) = self.selected_animation {
-                if let Some(keyframe_action) = self.show_keyframe_editor(ui.ctx()) {
-                    match keyframe_action {
-                        KeyframeAction::Add(keyframe) => {
-                            action = Some(AnimationAction::AddKeyframe(anim_idx, keyframe));
-                        }
-                        KeyframeAction::Update(kf_idx, keyframe) => {
-                            action =
-                                Some(AnimationAction::UpdateKeyframe(anim_idx, kf_idx, keyframe));
-                        }
-                    }
-                    self.show_keyframe_editor = false;
+        if self.show_keyframe_editor
+            && let Some(anim_idx) = self.selected_animation
+            && let Some(keyframe_action) = self.show_keyframe_editor(ui.ctx())
+        {
+            match keyframe_action {
+                KeyframeAction::Add(keyframe) => {
+                    action = Some(AnimationAction::AddKeyframe(anim_idx, keyframe));
+                }
+                KeyframeAction::Update(kf_idx, keyframe) => {
+                    action = Some(AnimationAction::UpdateKeyframe(anim_idx, kf_idx, keyframe));
                 }
             }
+            self.show_keyframe_editor = false;
         }
 
         action

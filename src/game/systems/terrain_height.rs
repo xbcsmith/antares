@@ -636,7 +636,7 @@ fn smooth_peak(dist: f32, radius: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER,
+        TERRAIN_FOREST, TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER, builtin_terrain_db,
     };
 
     #[test]

@@ -18,8 +18,8 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_spell_selector, handle_reload, show_standard_list_item, EditorToolbar, ItemAction,
-    MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, autocomplete_spell_selector, handle_reload, show_standard_list_item,
 };
 use antares::domain::combat::database::MonsterDefinition;
 use antares::domain::items::types::Item;
@@ -412,10 +412,10 @@ impl QuestEditorState {
         };
 
         // Fix for item quantity:
-        if let antares::domain::quest::QuestReward::Items(items) = reward {
-            if let Some((_, qty)) = items.first() {
-                self.reward_buffer.item_quantity = qty.to_string();
-            }
+        if let antares::domain::quest::QuestReward::Items(items) = reward
+            && let Some((_, qty)) = items.first()
+        {
+            self.reward_buffer.item_quantity = qty.to_string();
         }
 
         self.selected_reward = Some(reward_idx);
@@ -1179,11 +1179,11 @@ impl QuestEditorState {
             ToolbarAction::Save => {
                 if let Some(dir) = ctx.campaign_dir {
                     let quests_path = dir.join(ctx.data_file);
-                    if let Some(parent) = quests_path.parent() {
-                        if let Err(e) = std::fs::create_dir_all(parent) {
-                            *ctx.status_message =
-                                format!("Warning: could not create quest directory: {}", e);
-                        }
+                    if let Some(parent) = quests_path.parent()
+                        && let Err(e) = std::fs::create_dir_all(parent)
+                    {
+                        *ctx.status_message =
+                            format!("Warning: could not create quest directory: {}", e);
                     }
 
                     match ron::ser::to_string_pretty(&quests, Default::default()) {
@@ -1447,12 +1447,11 @@ impl QuestEditorState {
 
     /// Cancel current edit
     pub fn cancel_edit(&mut self, quests: &mut Vec<Quest>) {
-        if self.mode == QuestEditorMode::Creating {
-            if let Some(idx) = self.selected_quest {
-                if idx < quests.len() {
-                    quests.remove(idx);
-                }
-            }
+        if self.mode == QuestEditorMode::Creating
+            && let Some(idx) = self.selected_quest
+            && idx < quests.len()
+        {
+            quests.remove(idx);
         }
 
         self.mode = QuestEditorMode::List;
@@ -1537,25 +1536,25 @@ impl QuestEditorState {
     pub fn validate_current_quest(&mut self, quests: &[Quest]) {
         self.validation_errors.clear();
 
-        if let Some(idx) = self.selected_quest {
-            if idx < quests.len() {
-                let quest = &quests[idx];
+        if let Some(idx) = self.selected_quest
+            && idx < quests.len()
+        {
+            let quest = &quests[idx];
 
-                if quest.name.is_empty() {
+            if quest.name.is_empty() {
+                self.validation_errors
+                    .push("Quest name cannot be empty".to_string());
+            }
+
+            if quest.stages.is_empty() {
+                self.validation_errors
+                    .push("Quest must have at least one stage".to_string());
+            }
+
+            for stage in &quest.stages {
+                if stage.objectives.is_empty() {
                     self.validation_errors
-                        .push("Quest name cannot be empty".to_string());
-                }
-
-                if quest.stages.is_empty() {
-                    self.validation_errors
-                        .push("Quest must have at least one stage".to_string());
-                }
-
-                for stage in &quest.stages {
-                    if stage.objectives.is_empty() {
-                        self.validation_errors
-                            .push(format!("Stage {} has no objectives", stage.stage_number));
-                    }
+                        .push(format!("Stage {} has no objectives", stage.stage_number));
                 }
             }
         }
@@ -1808,16 +1807,15 @@ impl QuestEditorState {
                             {
                                 if let Ok(map_id) = map_id_str.parse::<MapId>() {
                                     let npc_id = npc_id_str.to_string();
-                                    if let Some(map) = ctx.maps.iter().find(|m| m.id == map_id) {
-                                        if let Some(npc) =
+                                    if let Some(map) = ctx.maps.iter().find(|m| m.id == map_id)
+                                        && let Some(npc) =
                                             map.npc_placements.iter().find(|n| n.npc_id == npc_id)
-                                        {
-                                            self.quest_buffer.quest_giver_map = map.id.to_string();
-                                            self.quest_buffer.quest_giver_x =
-                                                npc.position.x.to_string();
-                                            self.quest_buffer.quest_giver_y =
-                                                npc.position.y.to_string();
-                                        }
+                                    {
+                                        self.quest_buffer.quest_giver_map = map.id.to_string();
+                                        self.quest_buffer.quest_giver_x =
+                                            npc.position.x.to_string();
+                                        self.quest_buffer.quest_giver_y =
+                                            npc.position.y.to_string();
                                     }
                                 }
                             } else {
@@ -2012,17 +2010,17 @@ impl QuestEditorState {
                     });
 
                 // Handle stage deletion
-                if let Some(stage_idx) = stage_to_delete {
-                    if self.delete_stage(quests, selected_idx, stage_idx).is_ok() {
-                        *unsaved_changes = true;
-                    }
+                if let Some(stage_idx) = stage_to_delete
+                    && self.delete_stage(quests, selected_idx, stage_idx).is_ok()
+                {
+                    *unsaved_changes = true;
                 }
 
                 // Handle stage editing
-                if let Some(stage_idx) = stage_to_edit {
-                    if self.edit_stage(quests, selected_idx, stage_idx).is_ok() {
-                        self.mode = QuestEditorMode::Editing;
-                    }
+                if let Some(stage_idx) = stage_to_edit
+                    && self.edit_stage(quests, selected_idx, stage_idx).is_ok()
+                {
+                    self.mode = QuestEditorMode::Editing;
                 }
             } else {
                 ui.label("No quest selected");
@@ -2065,12 +2063,11 @@ impl QuestEditorState {
                         ui.add_space(10.0);
 
                         ui.horizontal(|ui| {
-                            if ui.button("✅ Save").clicked() {
-                                if let Some(selected_idx) = self.selected_quest {
-                                    if self.save_stage(quests, selected_idx, stage_idx).is_ok() {
-                                        *unsaved_changes = true;
-                                    }
-                                }
+                            if ui.button("✅ Save").clicked()
+                                && let Some(selected_idx) = self.selected_quest
+                                && self.save_stage(quests, selected_idx, stage_idx).is_ok()
+                            {
+                                *unsaved_changes = true;
                             }
 
                             if ui.button("❌ Cancel").clicked() {
@@ -2100,14 +2097,13 @@ impl QuestEditorState {
                 .small_button("➕")
                 .on_hover_text("Add Objective")
                 .clicked()
+                && let Ok(new_idx) = self.add_default_objective(quests, stage_idx)
             {
-                if let Ok(new_idx) = self.add_default_objective(quests, stage_idx) {
-                    *unsaved_changes = true;
-                    // Immediately start editing the new objective; log if setup fails.
-                    if let Err(e) = self.edit_objective(quests, quest_idx, stage_idx, new_idx) {
-                        self.validation_errors
-                            .push(format!("Could not open new objective for editing: {}", e));
-                    }
+                *unsaved_changes = true;
+                // Immediately start editing the new objective; log if setup fails.
+                if let Err(e) = self.edit_objective(quests, quest_idx, stage_idx, new_idx) {
+                    self.validation_errors
+                        .push(format!("Could not open new objective for editing: {}", e));
                 }
             }
         });
@@ -2160,23 +2156,21 @@ impl QuestEditorState {
             });
 
         // Handle objective deletion
-        if let Some(obj_idx) = objective_to_delete {
-            if self
+        if let Some(obj_idx) = objective_to_delete
+            && self
                 .delete_objective(quests, quest_idx, stage_idx, obj_idx)
                 .is_ok()
-            {
-                *unsaved_changes = true;
-            }
+        {
+            *unsaved_changes = true;
         }
 
         // Handle objective editing
-        if let Some(obj_idx) = objective_to_edit {
-            if self
+        if let Some(obj_idx) = objective_to_edit
+            && self
                 .edit_objective(quests, quest_idx, stage_idx, obj_idx)
                 .is_ok()
-            {
-                // Objective editing modal will be shown below
-            }
+        {
+            // Objective editing modal will be shown below
         }
 
         // Objective editor modal
@@ -2433,16 +2427,14 @@ impl QuestEditorState {
                         ui.add_space(10.0);
 
                         ui.horizontal(|ui| {
-                            if ui.button("✅ Save").clicked() {
-                                if let Some(obj_idx) = self.selected_objective {
-                                    if self
-                                        .save_objective(quests, quest_idx, stage_idx, obj_idx)
-                                        .is_ok()
-                                    {
-                                        *unsaved_changes = true;
-                                        self.selected_objective = None;
-                                    }
-                                }
+                            if ui.button("✅ Save").clicked()
+                                && let Some(obj_idx) = self.selected_objective
+                                && self
+                                    .save_objective(quests, quest_idx, stage_idx, obj_idx)
+                                    .is_ok()
+                            {
+                                *unsaved_changes = true;
+                                self.selected_objective = None;
                             }
 
                             if ui.button("❌ Cancel").clicked() {
@@ -2464,17 +2456,16 @@ impl QuestEditorState {
     ) {
         ui.heading("Rewards");
         ui.horizontal(|ui| {
-            if ui.button("➕ Add Reward").clicked() {
-                if let Ok(new_idx) = self.add_default_reward(quests) {
-                    *unsaved_changes = true;
-                    // Immediately start editing the new reward; failure is non-critical
-                    // — the reward was already added and can be edited manually.
-                    // `add_default_reward` returns `Ok` only when `selected_quest`
-                    // is `Some`, so the unwrap here cannot panic.
-                    #[allow(clippy::let_underscore_must_use, clippy::unwrap_used)]
-                    let _ =
-                        self.edit_reward(quests.as_slice(), self.selected_quest.unwrap(), new_idx);
-                }
+            if ui.button("➕ Add Reward").clicked()
+                && let Ok(new_idx) = self.add_default_reward(quests)
+            {
+                *unsaved_changes = true;
+                // Immediately start editing the new reward; failure is non-critical
+                // — the reward was already added and can be edited manually.
+                // `add_default_reward` returns `Ok` only when `selected_quest`
+                // is `Some`, so the unwrap here cannot panic.
+                #[allow(clippy::let_underscore_must_use, clippy::unwrap_used)]
+                let _ = self.edit_reward(quests.as_slice(), self.selected_quest.unwrap(), new_idx);
             }
         });
 
@@ -2573,19 +2564,18 @@ impl QuestEditorState {
                         }
                     });
 
-                if let Some(reward_idx) = reward_to_delete {
-                    if self.delete_reward(quests, selected_idx, reward_idx).is_ok() {
-                        *unsaved_changes = true;
-                    }
+                if let Some(reward_idx) = reward_to_delete
+                    && self.delete_reward(quests, selected_idx, reward_idx).is_ok()
+                {
+                    *unsaved_changes = true;
                 }
 
-                if let Some(reward_idx) = reward_to_edit {
-                    if self
+                if let Some(reward_idx) = reward_to_edit
+                    && self
                         .edit_reward(quests.as_slice(), selected_idx, reward_idx)
                         .is_ok()
-                    {
-                        // Modal will show
-                    }
+                {
+                    // Modal will show
                 }
             }
         } else {
@@ -2729,12 +2719,11 @@ impl QuestEditorState {
                         ui.add_space(10.0);
 
                         ui.horizontal(|ui| {
-                            if ui.button("✅ Save").clicked() {
-                                if let Some(selected_idx) = self.selected_quest {
-                                    if self.save_reward(quests, selected_idx, reward_idx).is_ok() {
-                                        *unsaved_changes = true;
-                                    }
-                                }
+                            if ui.button("✅ Save").clicked()
+                                && let Some(selected_idx) = self.selected_quest
+                                && self.save_reward(quests, selected_idx, reward_idx).is_ok()
+                            {
+                                *unsaved_changes = true;
                             }
                             if ui.button("❌ Cancel").clicked() {
                                 self.selected_reward = None;
@@ -3112,16 +3101,15 @@ mod tests {
 
         // This is the logic from show_quest_form
         if let Some((map_id_str, npc_id_str)) = editor.quest_buffer.quest_giver_npc.split_once(':')
+            && let Ok(map_id) = map_id_str.parse::<MapId>()
         {
-            if let Ok(map_id) = map_id_str.parse::<MapId>() {
-                let npc_id = npc_id_str.to_string();
-                if let Some(map) = maps.iter().find(|m| m.id == map_id) {
-                    if let Some(npc) = map.npc_placements.iter().find(|n| n.npc_id == npc_id) {
-                        editor.quest_buffer.quest_giver_map = map.id.to_string();
-                        editor.quest_buffer.quest_giver_x = npc.position.x.to_string();
-                        editor.quest_buffer.quest_giver_y = npc.position.y.to_string();
-                    }
-                }
+            let npc_id = npc_id_str.to_string();
+            if let Some(map) = maps.iter().find(|m| m.id == map_id)
+                && let Some(npc) = map.npc_placements.iter().find(|n| n.npc_id == npc_id)
+            {
+                editor.quest_buffer.quest_giver_map = map.id.to_string();
+                editor.quest_buffer.quest_giver_x = npc.position.x.to_string();
+                editor.quest_buffer.quest_giver_y = npc.position.y.to_string();
             }
         }
 

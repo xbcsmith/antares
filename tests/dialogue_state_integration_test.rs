@@ -249,7 +249,7 @@ fn test_dialogue_state_special_characters_in_names() {
 #[test]
 fn test_game_mode_dialogue_variant() {
     // Verify GameMode::Dialogue variant can be created and matched
-    use antares::application::{dialogue::DialogueState, GameMode};
+    use antares::application::{GameMode, dialogue::DialogueState};
 
     let state = DialogueState::start(1, 1, None, None);
     let mode = GameMode::Dialogue(state);

@@ -34,7 +34,7 @@ use crate::domain::items::{
 };
 use crate::domain::types::{DiceRoll, ItemId, MapId};
 use crate::domain::world::terrain::{
-    builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_STONE,
+    TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_STONE, builtin_terrain_db,
 };
 use crate::domain::world::{Map, Tile, WallType};
 
@@ -455,7 +455,7 @@ pub fn sp_potion(id: ItemId, name: &str, sp_amount: u16) -> Item {
 /// assert_eq!(item.name, "Fire Resist Potion");
 /// ```
 pub fn timed_fire_resist_potion(id: ItemId, duration_minutes: u16, name: &str) -> Item {
-    use crate::domain::items::types::{normalize_duration, ResistanceType};
+    use crate::domain::items::types::{ResistanceType, normalize_duration};
     Item {
         id,
         name: name.to_string(),
@@ -504,7 +504,7 @@ pub fn timed_fire_resist_potion(id: ItemId, duration_minutes: u16, name: &str) -
 /// assert_eq!(item.name, "Might Potion");
 /// ```
 pub fn timed_might_potion(id: ItemId, duration_minutes: u16, name: &str) -> Item {
-    use crate::domain::items::types::{normalize_duration, AttributeType};
+    use crate::domain::items::types::{AttributeType, normalize_duration};
     Item {
         id,
         name: name.to_string(),
