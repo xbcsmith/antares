@@ -76,6 +76,6 @@ pub use types::{
     LayeredSprite, Map, MapEvent, PointOfInterest, RailingConfig, ResolvedNpc, RockVariant,
     SkyConfig, SpriteAnimation, SpriteLayer, SpriteMaterialProperties, SpriteReference,
     SpriteSelectionRule, StructureType, Tile, TileVisualMetadata, TimeCondition, TreeType,
-    WallSegmentConfig, WallType, WaterFlowDirection, World,
+    WallRoofStyle, WallSegmentConfig, WallType, WaterFlowDirection, World,
 };
 pub use wind::{CampaignWindConfig, WindSystemKind};

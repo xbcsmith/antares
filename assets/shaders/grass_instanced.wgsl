@@ -33,6 +33,7 @@
     view_transformations::position_world_to_clip,
     mesh_view_bindings::{globals, view, lights},
 }
+#import antares::wind_common
 
 // ── Lighting constants ────────────────────────────────────────────────────────
 
@@ -71,7 +72,8 @@ struct GrassWindUniform {
     direction:    vec2<f32>,
     wind_system:  u32,   // 0 = None, 1 = Sine, 2 = Perlin
     perlin_scale: f32,
-    _pad:         vec2<f32>,
+    elapsed_time: f32,
+    _pad:         f32,
 }
 
 @group(3) @binding(0) var<uniform> wind: GrassWindUniform;
@@ -118,7 +120,7 @@ fn vertex(vertex_no_morph: Vertex, instance: GrassInstance) -> VertexOutput {
     var sway = 0.0f;
     if wind.wind_system == 1u {
         // Sine: world-coherent phase keeps adjacent blades aligned.
-        let t = globals.time * wind.frequency
+        let t = wind.elapsed_time * wind.frequency
             + world_pos.x * 0.17
             + world_pos.z * 0.13
             + instance.i_phase;
@@ -127,7 +129,7 @@ fn vertex(vertex_no_morph: Vertex, instance: GrassInstance) -> VertexOutput {
         // Perlin: scroll a tiling noise texture through the world.
         // textureSampleLevel is required in the vertex stage (no implicit LOD).
         let scrolled_uv = world_pos.xz / wind.perlin_scale
-            + wind.direction * globals.time * wind.frequency;
+            + wind.direction * wind.elapsed_time * wind.frequency;
         let noise = textureSampleLevel(wind_noise, wind_sampler, scrolled_uv, 0.0).r;
         sway = wind.strength * vertex_no_morph.uv.y * vertex_no_morph.uv.y
             * (noise * 2.0 - 1.0 + instance.i_phase * 0.3);
@@ -163,10 +165,7 @@ fn vertex(vertex_no_morph: Vertex, instance: GrassInstance) -> VertexOutput {
 // ── Fragment entry point ──────────────────────────────────────────────────────
 
 @fragment
-fn fragment(
-    in: VertexOutput,
-    @builtin(front_facing) is_front: bool,
-) -> @location(0) vec4<f32> {
+fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     // Retrieve the tinted base color from the vertex stage.
 #ifdef VERTEX_COLORS
     var base_color = in.color.rgb;
@@ -174,12 +173,10 @@ fn fragment(
     var base_color = GRASS_FALLBACK_BASE_COLOR.rgb;
 #endif
 
-    // Double-sided blades: flip normal for back faces, then blend toward world
-    // up so thin blades shade softly and stably rather than flickering.
+    // Blend normal toward world up so thin blades shade softly and stably.
+    // Back-face culling is disabled via cull_mode: None on the material;
+    // the back-face normal flip is no longer needed here.
     var n = normalize(in.world_normal);
-    if !is_front {
-        n = -n;
-    }
     n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), GRASS_NORMAL_UP_BLEND));
 
     // Lambert diffuse + ambient from the view/lights binding (group 0).

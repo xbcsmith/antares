@@ -13523,4 +13523,5 @@
         ),
     ],
     is_outdoor: true,
+    roof_style: Pitched,
 )

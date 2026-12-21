@@ -1,4 +1,4 @@
-// SPDX-FileCopyrightText: 2025 Brett Smith <xbcsmith@gmail.com>
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
 // SPDX-License-Identifier: Apache-2.0
 
 pub mod actor;
@@ -6,6 +6,7 @@ pub mod advanced_grass;
 pub mod animation;
 pub mod audio;
 pub mod billboard;
+pub mod building_weathering;
 pub mod camera;
 pub mod character_sheet_ui;
 pub mod combat;
@@ -21,6 +22,7 @@ pub mod dropped_item_visuals;
 pub mod events;
 pub mod exploration_spells;
 pub mod facing;
+pub mod foliage_material;
 pub mod furniture_rendering;
 pub mod glb_model;
 pub mod glb_scene_loader;
@@ -41,8 +43,10 @@ pub mod mouse_input;
 pub mod npc_combat_switch;
 pub mod performance;
 pub mod proc_mesh_core;
+pub mod procedural_architecture;
 pub mod procedural_meshes;
 pub mod procedural_mountains;
+pub mod procedural_trees;
 pub mod progression;
 pub mod quest;
 pub mod recruitment_dialog;
@@ -65,3 +69,4 @@ pub mod ui;
 pub mod ui_helpers;
 pub mod vegetation_placement;
 pub mod water_material;
+pub mod wind_clock;

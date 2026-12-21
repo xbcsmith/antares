@@ -6,6 +6,381 @@ history for the full record.
 
 ---
 
+## Map Rendering Integration — Phases 2–4 (`map.rs` multi-phase wiring)
+
+### What changed
+
+#### Phase 2: MapMaterialAssets expansion
+
+- **`MapMaterialAssets` struct** (`map.rs` L505) extended from 5 → 8 optional
+  `SystemParam` fields, adding:
+
+  - `foliage_materials: Option<ResMut<Assets<FoliageWindMaterial>>>`
+  - `foliage_atlas: Option<ResMut<FoliageSprigAtlas>>`
+  - `building_materials: Option<ResMut<Assets<BuildingWeatheringMaterial>>>`
+
+  All three fields are `Option<ResMut<T>>` so they return `None` in test
+  contexts where the resources haven't been registered. `#[allow(dead_code)]`
+  suppresses the "never read" lint until downstream systems consume them.
+
+#### Phase 2: MapRenderingPlugin plugin wiring
+
+- Three new material plugins added to `MapRenderingPlugin::build` **before**
+  `GrassInstancingPlugin` (order: WindClock → Foliage → Building → Grass):
+  - `WindClockPlugin` — registers `wind_common.wgsl` shader, `WindClock` resource
+  - `FoliageMaterialPlugin` — registers foliage wind shader, `FoliageSprigAtlas`
+  - `BuildingMaterialPlugin` — registers building weathering shader
+- Three additional systems added to the `Update` system set:
+  - `sync_grass_wind_elapsed_time_system` — propagates `WindClock.elapsed_time`
+    into `GrassMaterial` uniforms
+  - `procedural_tree_lod_system` — camera-distance LOD switching for procedural trees
+  - `update_building_window_glow_system` — time-of-day emissive window glow
+
+#### Phase 3: Foliage back-face rendering fix
+
+- `landscape_material()` now sets `double_sided = false` (was `true`) for
+  `AlphaMode::Mask` materials. Normals are pre-computed spherically so the
+  Bevy lighting-normal flip is not needed; `cull_mode = None` already keeps
+  back faces visible. Updated the matching test assertion.
+
+#### Phase 3: Warn → debug for missing species
+
+- `spawn_terrain_vegetation_as_landscape_mesh` downgrades the "no landscape
+  mesh definition found" message from `warn!` to `debug!`. The message is
+  no longer surprising at runtime because the procedural fallback (below)
+  silently handles the case.
+
+#### Phase 3: Procedural tree fallback
+
+- All four vegetation call sites in `spawn_map` now capture the `bool` return
+  value of `spawn_terrain_vegetation_as_landscape_mesh`. When it returns
+  `false` (no GLB candidate available), `spawn_procedural_tree` is called
+  instead:
+  - **Non-shrub named tree** (`tree_type = Some(t)` where `t != Shrub`)
+  - **Forest default Oak** (`tree_type = None` on forest terrain)
+  - **Explicit shrub loop** (`tree_type = Some(Shrub)`, per-shrub fallback)
+  - **Extra forest shrub loop** (companion shrubs added to all forest tiles)
+- Seed calculation: `splitmix64_seed(((map_id as u64) << 32) ^ (x as u32 as u64 * 1000 + y as u32 as u64))`;
+  shrub loops incorporate `shrub_idx * 100_000` for spatial separation.
+- Existing test `test_missing_species_definition_logs_warning_and_spawns_zero_primitives`
+  renamed to `test_missing_species_definition_falls_back_to_procedural_tree`
+  and updated: now asserts `non_terrain_standard_meshes > 0`.
+
+#### Phase 4: Architectural wall routing
+
+- `WallType::Normal` arm in `spawn_map` replaced. The old cuboid + tinted
+  material is superseded by `spawn_architectural_wall` with:
+  - **neighbor_mask** — 4-bit OR of adjacent Normal/Torch tiles (N=1, S=2, E=4, W=8)
+  - **opening_mask** — 4-bit OR of adjacent Door tiles
+  - `is_outdoor`, `height`, `roof_style`, `snow_coverage`, `seed` from tile/map metadata
+- `WallType::Torch` arm likewise replaced with a `spawn_architectural_wall` call
+  (`neighbor_mask = 0, opening_mask = 0`; seed offset +999 for variation).
+- Previously-used variables (`mesh_cache`, `floor_rgb`, `wall_base_rgb`,
+  `wall_base_color`) are now prefixed `_` and annotated for future reuse.
+  `get_or_create_mesh` marked `#[allow(dead_code)]` as it may return for mesh batching.
+
+#### Phase 3: New test
+
+- `test_forest_tile_falls_back_to_procedural_tree_when_no_glb_and_prefers_glb_override`
+  verifies `generate_tree_mesh` produces valid indexed geometry for all 7
+  `TreeType` variants at `ProcMeshLod::Lod1`, and confirms the grass shader
+  does not contain a back-face normal flip.
+
+---
+
+## Furniture & Arch Geometry Upgrade (`procedural_meshes.rs`)
+
+### What changed
+
+- **`spawn_arch` — half-arch tube replaces full Torus ring.**
+  The arch curve is now built with `ProcMeshBuilder::push_parallel_transport_tube`
+  along a 180-degree semicircular spine (13 stations, 8 radial segments).
+  The tube starts at y = 0 locally (the impost) and arcs up through
+  y = `ARCH_INNER_RADIUS`, guaranteeing no geometry below the impost.
+  The arch entity is now positioned at `y = ARCH_SUPPORT_HEIGHT` so the arch
+  base aligns exactly with the top of the support pillars, replacing the
+  previous `config.height`-based placement that left the arch floating.
+
+- **`spawn_bench_at_y` — seat and leg upgraded to `push_box_beveled`.**
+  Seat: `bevel_m = 0.015`. Legs: `bevel_m = 0.008`.
+  Material `perceptual_roughness` raised from `0.7` → `0.78`.
+
+- **`spawn_chest_at_y` — body upgraded to `push_box_beveled`.**
+  `bevel_m = 0.02`. Material `perceptual_roughness` raised from `0.8` → `0.82`.
+
+- **`spawn_column` — capital replaced from `Cylinder` to `push_box_beveled`.**
+  Plain: 1.1× radius, bevel 0.02 m. Doric: 1.15×, bevel 0.03 m.
+  Ionic: 1.25×, bevel 0.04 m. The square chamfered capital gives a crisper
+  silhouette than the cylinder.
+
+### Key design decisions
+
+- Stone color for the arch tube is obtained via `STRUCTURE_STONE_COLOR.to_linear()`
+  so the linear-space `[f32; 4]` passed to `TubeParams.color` is consistent
+  with the AO multiplication in `proc_mesh_core`.
+- Arch tube errors are handled with `tracing::error!` (non-panicking) because
+  `clippy::expect_used` and `clippy::unwrap_used` are denied in library code;
+  the spine is deterministic so the error branch is unreachable in practice.
+- Entity transforms and hierarchy are **unchanged** — only the mesh geometry
+  changes, existing tests continue to pass.
+
+### New test
+
+`test_beveled_furniture_and_half_arch_have_valid_geometry_and_ao` (in
+`procedural_meshes::tests`) verifies:
+
+1. All tube vertices of the half-arch have `y >= -0.05` (impost invariant).
+2. The beveled bench seat mesh has > 24 vertices (more than a plain Cuboid)
+   and carries valid indices.
+
+### Quality gates
+
+```
+cargo fmt --all          → no changes
+cargo check              → 0 errors
+cargo clippy -D warnings → 0 warnings (pre-existing wayland-client manifest warning only)
+cargo nextest run        → 5623 passed, 0 failed, 8 skipped
+```
+
+---
+
+## `WallRoofStyle` Promoted to Domain Types
+
+Moved `WallRoofStyle` from its temporary definition in
+`src/game/systems/procedural_architecture.rs` to
+`src/domain/world/types.rs`, making it a first-class domain type.
+
+### What changed
+
+- **`src/domain/world/types.rs`** — Added `WallRoofStyle` enum
+  (`Pitched | Crenellated | Flat`) with `Serialize`, `Deserialize`, and
+  `Default` derives, placed between `WaterFlowDirection` and the Sprite system
+  section. Added `roof_style: WallRoofStyle` field (with `#[serde(default)]`)
+  to `Map` and `roof_style: Option<WallRoofStyle>` field to
+  `TileVisualMetadata`. Added `roof_style()` accessor to
+  `TileVisualMetadata`, updated `has_terrain_overrides()` to include the new
+  field, and initialised `roof_style` in `Map::new()`.
+- **`src/domain/world/mod.rs`** — Re-exported `WallRoofStyle` from the public
+  world API.
+- **`src/game/systems/procedural_architecture.rs`** — Removed local
+  `WallRoofStyle` definition; replaced with `use crate::domain::world::WallRoofStyle`.
+  Updated the `ArchitecturalWallConfig` doc example to import `WallRoofStyle`
+  from its new canonical path.
+- **`src/domain/world/blueprint.rs`**, **`src/sdk/templates.rs`**,
+  **`src/sdk/cli/map_validator.rs`**, **`tests/map_authoring_test.rs`**,
+  **`tests/rendering_visual_metadata_test.rs`** — Added `roof_style` to all
+  exhaustive `Map` / `TileVisualMetadata` struct literals.
+
+### Quality gates
+
+```
+cargo fmt        → clean
+cargo check      → 0 errors (1 pre-existing Cargo.toml dep warning)
+cargo clippy -D warnings → 0 warnings from code
+cargo nextest run --all-features → 5622 passed, 0 failed
+```
+
+---
+
+## Foliage Wind Material (`foliage_material.rs` / `foliage_wind.wgsl`)
+
+### What was built
+
+Two new files implementing the foliage wind material pipeline for `antares`:
+
+- **`assets/shaders/foliage_wind.wgsl`** — WGSL shader (UUID `9a47d3e2-51c8-4b09-8e14-2c6f93a8b520`).
+  Imports `WindFieldUniform`, `compute_foliage_sway`, and `sample_flutter` from
+  `antares::wind_common`. The vertex stage applies low-frequency trunk sway
+  (driven by UV1.x, the artist-painted bend coefficient) and high-frequency
+  per-leaf flutter (UV1.y as a phase seed), then tilts the world normal in the
+  sway direction for a physically responsive canopy. The fragment stage computes
+  Lambert diffuse + scene ambient from `mesh_view_bindings::lights`, adds a warm
+  backlit translucency wrap (`sun_translucency × UV1.y × dot(sun_dir, −N)`), and
+  multiplies by the per-material `canopy_tint`.
+
+- **`src/game/systems/foliage_material.rs`** — Rust module containing:
+  - `WindFieldUniform` — 32-byte GPU uniform (`bytemuck::Pod + ShaderType`, `#[repr(C)]`,
+    `[f32; 2]` direction matching `vec2<f32>` layout in `wind_common.wgsl`).
+  - `FoliageWindUniform` — 64-byte GPU uniform (`bytemuck::Pod + ShaderType`, `#[repr(C)]`;
+    fields: `wind: WindFieldUniform` + `foliage_params: [f32; 4]` + `canopy_tint: [f32; 4]`).
+  - `FoliageWindExtension` — Bevy `MaterialExtension` binding the uniform at
+    `@group(2) @binding(100)`; routes vertex, fragment, and prepass vertex stages
+    through `FOLIAGE_WIND_SHADER_HANDLE`.
+  - `FoliageWindMaterial` — type alias for `ExtendedMaterial<StandardMaterial, FoliageWindExtension>`.
+  - `FoliageSprigAtlas` — Bevy resource holding the procedural atlas handle.
+  - `build_sprig_atlas_image()` — builds a 512 × 256 `Rgba8UnormSrgb` atlas with
+    a 3 × 2 species grid (Oak, Pine, Birch, Willow, Palm, Shrub); 14 leaf ellipses
+    per cell, alternating left/right along a central petiole; one-pass RGB dilation
+    to prevent dark mipmap fringes.
+  - `FoliageMaterialPlugin` — registers shader, material type, resource, and startup system.
+  - `register_foliage_wind_shader()` — idempotent helper following the pattern
+    established by `register_building_weathering_shader`.
+
+### Design decisions
+
+- **Same shader file for all three stages** (`vertex_shader`, `fragment_shader`,
+  `prepass_vertex_shader` all return `FOLIAGE_WIND_SHADER_HANDLE`). Bevy compiles
+  the WGSL with `PREPASS_PIPELINE` defined for the prepass stage, forwarding only
+  the displaced clip position and UVs for accurate depth / shadow maps.
+- **`bytemuck` + `ShaderType` coexist** on both uniform structs. The C layout
+  (`#[repr(C)]`, `[f32; 2]`/`[f32; 4]`) produces identical byte offsets to
+  WGSL's `vec2<f32>`/`vec4<f32>` at our specific struct positions (offsets 0, 32, 48
+  are multiples of 16), so no padding is needed and both derives are correct.
+- **No `pbr_functions` import** in the fragment shader — avoids any potential
+  `pbr_bindings` conflict with `@group(2) @binding(100)`. Lighting is computed
+  directly from `mesh_view_bindings::lights`, following the pattern in
+  `grass_instanced.wgsl`.
+- **RGB dilation** in the sprig atlas prevents dark mipmap fringes without
+  changing any alpha values, following the pattern described in the task spec.
+
+### Quality gates (final run)
+
+```
+cargo fmt --all          → no output
+cargo check              → Finished, 0 errors
+cargo clippy -- -D warnings → Finished, 0 warnings
+cargo nextest run        → 5616 passed, 0 failed
+```
+
+---
+
+## Procedural Trees (`procedural_trees.rs`)
+
+Added `src/game/systems/procedural_trees.rs` as the anti-pitfall fallback tree
+renderer when no `.glb` asset is available.
+
+### Files created
+
+| File                                   | Description                                                               |
+| -------------------------------------- | ------------------------------------------------------------------------- |
+| `src/game/systems/procedural_trees.rs` | Full module: config, mesh generation, ECS spawn helper, LOD system, cache |
+
+### Key design decisions
+
+- **`generate_tree_mesh`** is ECS-free (pure fn `config → Mesh`) so it is fully
+  testable without a Bevy `App`. It delegates to three private helpers:
+  `build_single_trunk`, `build_branches`, `build_foliage` (or `build_shrub`).
+- **Sunken root flare**: every trunk/stem starts at `y = -0.35 × base_radius`
+  so the mesh anchors cleanly into sloped terrain with no visible base gap.
+  A 1.4× radial flare at station 0 (tapering back by station 2) widens the
+  base visually. This satisfies the invariant `min_y < -0.05 × base_radius`.
+- **`TreeType::Dead`**: trunk only — `build_foliage` is not called, so vertex
+  count is strictly less than a matching leafy species at the same LOD.
+- **`TreeType::Shrub`**: replaced by 5–7 short radiating stems (golden-angle
+  phyllotaxis) each using `push_parallel_transport_tube`, plus foliage clusters.
+- **LOD2 always has foliage** (`Lod2` → 4 clusters, `1.6×` radius) — foliage is
+  never stripped at any LOD for leafy species.
+- **`ProceduralTreeCache`** is a `Resource` keyed by `(type_disc, lod_disc,
+variant 0..3)` for trunk and leaf meshes separately.
+- **`procedural_tree_lod_system`**: switches child `Visibility` based on camera
+  distance (Lod0 ≤ 18 tiles, Lod1 ≤ 34, Lod2 ≤ 50, invisible beyond 50).
+  Follows the `camera_query.iter().next()` pattern used by `lod.rs`.
+- **`#[allow(clippy::expect_used)]`** placed on the three private geometry
+  helpers only: the `push_parallel_transport_tube` call sites are genuinely
+  infallible (spine always has ≥ 2 distinct points, `radial_segs ≥ 3`).
+
+### Tests (5 added)
+
+| Test                                                            | Coverage                                                                    |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `test_generate_procedural_tree_all_species_and_lods_invariants` | All 7 species × 3 LODs: positions, indices, sunken root, unit normals, UV_1 |
+| `test_dead_tree_has_no_foliage_vertices_outside_trunk_height`   | Dead < Oak vertex count at all LODs                                         |
+| `test_default_trunk_radius_is_positive_for_all_species`         | Positive radii                                                              |
+| `test_generate_tree_mesh_is_deterministic`                      | Same seed → identical positions                                             |
+| `test_lod2_always_has_foliage_for_leafy_species`                | Lod0 > Lod2 verts; Lod2 > 0                                                 |
+
+---
+
+## Building Weathering Material (`building_weathering.rs` / `building_weathering.wgsl`)
+
+Added two new files implementing procedural building weathering for the
+`ExtendedMaterial<StandardMaterial, BuildingWeatheringExtension>` pipeline.
+
+### Files created
+
+| File                                      | Description                                                                                    |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `assets/shaders/building_weathering.wgsl` | WGSL vertex + fragment shader; imports `antares::wind_common::{wind_hash21}` for spatial noise |
+| `src/game/systems/building_weathering.rs` | Rust module: uniform struct, MaterialExtension, window glow system, plugin                     |
+
+### Key design decisions
+
+- **`BuildingWeatheringUniform`** is 48 bytes exactly (3 × `Vec4`), derives
+  both `ShaderType` (for `AsBindGroup` uniform binding at `@binding(100)`) and
+  `bytemuck::Pod + Zeroable` (for future raw GPU buffer uploads).
+- **UV_1 passthrough** in the vertex shader uses `#ifdef VERTEX_UVS_B` /
+  `in.uv_b` — the standard Bevy 0.19 `VertexOutput` path — with `in.uv.y` as
+  a graceful fallback when UV_1 is absent.
+- **`wind_hash21`** (from `antares::wind_common`) breaks up the otherwise
+  perfectly horizontal weathering banding with per-fragment spatial noise.
+- **`BuildingWindowMarker`** component tags glazing mesh entities;
+  `update_building_window_glow_system` drives their `emissive` colour based on
+  `GlobalState::time_of_day()`, producing warm amber light at Evening/Night/Dusk.
+- **`BuildingMaterialPlugin`** embeds the shader via `include_str!`, registers
+  it under `BUILDING_WEATHERING_SHADER_HANDLE` (UUID
+  `b719e4a2-82c6-4f31-a905-6d38f2c4e830`), and uses `ensure_asset_registered`
+  to avoid overwriting pre-loaded shaders in full-render apps.
+
+### Quality gates (final run)
+
+```
+cargo fmt        → clean
+cargo check      → 0 errors (2 pre-existing warnings in other files)
+cargo clippy     → 0 warnings from new code
+cargo nextest run → 5615 passed, 0 failed (4 new tests)
+```
+
+---
+
+## Architectural Wall Module (`procedural_architecture.rs`)
+
+Added `src/game/systems/procedural_architecture.rs` and the companion stub
+`src/game/systems/building_weathering.rs`. These replace the raw `Cuboid`
+wall spawning in `map.rs` with a multi-layer architectural model.
+
+### What was built
+
+- **`WallRoofStyle`** — `Pitched | Crenellated | Flat` enum; now defined in
+  `domain::world::types` and re-exported from `domain::world`. The game-systems
+  module imports it from there.
+- **`ArchitecturalWallConfig`** — per-wall configuration: 4-bit neighbor mask,
+  4-bit opening mask, `is_outdoor`, `height`, `roof_style`, `snow_coverage`,
+  deterministic `seed`.
+- **`build_wall_mesh(builder, config)`** — pure geometry builder (no ECS). Emits
+  three stacked `push_box_beveled` calls (foundation skirt `y ∈ [-0.40, 0.0]`,
+  plinth `y ∈ [0.0, 0.28]`, wall body) plus an optional roof via
+  `push_prism_roof` (Pitched) or `push_box_beveled` merlons/coping
+  (Crenellated/Flat). AO is baked at floor/eave seams (0.52–1.0).
+- **`spawn_architectural_wall`** — calls `build_wall_mesh`, inserts the mesh as
+  an asset, spawns the entity with `Mesh3d`, `MeshMaterial3d`, `MapEntity`,
+  `TileCoord`, and `Name`. For outdoor walls, calls `spawn_window_children` to
+  attach deterministically placed `BuildingWindowMarker` child entities on
+  exposed non-door faces.
+- **`BuildingWindowMarker`** component in `building_weathering.rs` — owned here;
+  the future weathering system will query it to apply glass-frost effects.
+
+### Design decisions
+
+- Geometry is in tile-local space (`0,0,0` = tile origin); the entity `Transform`
+  handles world placement. This keeps `build_wall_mesh` testable without ECS.
+- Foundation skirt uses `ground_y = 0.0` so `uv1.x` is clamped to 0.0 for all
+  subterranean vertices, matching the weathering-shader convention.
+- Window placement is deterministic: `hash_unit_f32(splitmix64_combine(seed, [x,
+y, face_idx]))` — same seed, same window layout across saves/reloads.
+- `push_prism_roof` Pitched roof ridge orientation is derived from the
+  neighbor_mask (N/S neighbors → ridge along X, E/W → ridge along Z).
+
+### Quality gates (final run)
+
+```
+cargo fmt        → clean
+cargo check      → 0 errors (1 pre-existing Cargo.toml dep warning)
+cargo clippy -D warnings → 0 warnings from code
+cargo nextest run (procedural_architecture) → 5/5 passed
+```
+
+---
+
 ## Environment Rendering Upgrade — Phase 1: Procedural Geometry Core, Option M1 Mountains, Splat Fixes
 
 Implements Phase 1 of `docs/explanation/environment_rendering_upgrade_plan.md`.
@@ -25,7 +400,7 @@ Implements Phase 1 of `docs/explanation/environment_rendering_upgrade_plan.md`.
 - **`terrain_splat_material.rs` / `terrain_splat.wgsl`**: new
   `cliff_layer_index` (+ `_pad_cliff`) in `TerrainSplatUniform`
   (`TERRAIN_MOUNTAIN` → `TERRAIN_STONE` → `0`), `DEFAULT_TRIPLANAR_SLOPE_COS =
-  0.82`, corrected UDN triplanar world-space normals, and a cliff-layer mix so
+0.82`, corrected UDN triplanar world-space normals, and a cliff-layer mix so
   steep slopes always show rock.
 - **`procedural_mountains.rs`** (new) and `map.rs` wiring: every
   `TerrainMeshStyle::Mountain` tile spawns a cached procedural rock cluster
@@ -90,6 +465,7 @@ panel and causing right-aligned action buttons to overlap item names.
 ---
 
 <<<<<<< Updated upstream
+
 ## Egui Mouse Input Fix and Interactive UI Modernization
 
 Fixed dead mouse input across all `egui` screens in Antares (`bevy 0.19` +
@@ -128,7 +504,7 @@ Antares's separate vintage-RPG screens and full keyboard navigation.
   `container_inventory_ui.rs` with standard `egui::Frame`, `ScrollArea`,
   `selectable_row`, and inline one-click action buttons (`Equip`, `Use`, `Give`
   popover, `Drop`, `Buy`, `Sell`, `Take`, `Stash`, `Take All`/`Take Gold`/`Take
-  Gems`) gated with clear disabled hover tooltips.
+Gems`) gated with clear disabled hover tooltips.
 - Upgraded `temple_ui.rs`, `training_ui.rs`, `skill_training_ui.rs`,
   `inn_ui.rs`, `spellbook_ui.rs`, `character_sheet_ui.rs`, `lock_ui.rs`,
   `trap_notification_ui.rs`, `recruitment_dialog.rs`, and fullscreen game log
@@ -150,7 +526,8 @@ Antares's separate vintage-RPG screens and full keyboard navigation.
   `(process_rest, handle_rest_complete).chain().after(EguiPostUpdateSet::EndPass)`
   once per frame in `PostUpdate` so `RestTickTimer` ticks once per frame and
   handles both keyboard and mouse triggers on the same frame.
-=======
+  =======
+
 ## Mountain Texture Fix and rock_variant Rendering
 
 Two related rendering bugs fixed in the terrain splat material pipeline.
@@ -204,7 +581,8 @@ Files changed:
 
 New tests: `test_mountain_terrain_maps_to_different_layer_than_ground`,
 `test_build_rock_variant_metadata_map_mountain_tiles_encoded`.
->>>>>>> Stashed changes
+
+> > > > > > > Stashed changes
 
 ---
 
@@ -1872,3 +2250,59 @@ keyframe animation leave the node alone; bounds and `place` follow the fields.
 Collision stays tile based. A node rotated inside the GLB under unequal axis
 scales is skewed in the game; the preview and bounds compose full matrices for
 the node transforms, so the preview shows it.
+
+## Environment Rendering Upgrade — Phases 2–4: Wind, Grass, Trees, and Architectural Walls
+
+### Phase 2: Shared Pause-Safe Wind Shader, Grass Ground-Color Blending, Multi-Shape Groundcover
+
+**New files:**
+
+- `assets/shaders/wind_common.wgsl` — Shared `WindFieldUniform` (32 bytes), `wind_hash21`, `sample_gust_wave`, `sample_flutter`, `compute_grass_sway`, `compute_foliage_sway`. Imported by grass and foliage shaders.
+- `src/game/systems/wind_clock.rs` — `WindClock` resource accumulates `elapsed_time` only during `Exploration` and `Combat` modes. `WindClockPlugin` registers the shader and system. `WIND_COMMON_SHADER_HANDLE` UUID `6e24c1b8-74f2-4a91-9c03-5b8d21e4a710`.
+
+**Modified files:**
+
+- `assets/shaders/grass_instanced.wgsl` — Removed back-face normal flip (`if !is_front { n = -n; }`); replaced `globals.time` with `wind.elapsed_time`; imports `antares::wind_common`.
+- `assets/shaders/grass.wgsl` — Same `globals.time` → `wind.elapsed_time` replacement; imports `antares::wind_common`.
+- `src/game/systems/advanced_grass.rs` — `GrassWindUniform._pad[0]` → `elapsed_time: f32`; added `GroundcoverShape` enum (`CurvedBlade`, `BroadFrond`, `SpikyTuft`, `TallReed`); `GrassMeshKey` gains `shape: u8` field; `GrassColorScheme::with_ground_color` replaces near-black root tint; `double_sided: false` in grass material; `sync_grass_wind_elapsed_time_system`.
+- `src/game/systems/vegetation_placement.rs` — Added `wall_edge_overgrowth: f32` to `TileVegetationPlan`; `compute_wall_edge_overgrowth` returns `1.35` for direct wall adjacency.
+- `src/game/systems/map.rs` — `WindClockPlugin`, `FoliageMaterialPlugin`, `BuildingMaterialPlugin` registered. `sync_grass_wind_elapsed_time_system`, `procedural_tree_lod_system`, `update_building_window_glow_system` added to `Update`.
+
+### Phase 3: Anti-Pitfall Procedural Trees and Foliage Wind Material
+
+**New files:**
+
+- `src/game/systems/procedural_trees.rs` — Procedural tree/shrub generator for all 7 `TreeType` variants (`Oak`, `Pine`, `Birch`, `Willow`, `Palm`, `Dead`, `Shrub`). Uses Da Vinci radii, `push_parallel_transport_tube` for trunks, golden-angle phyllotaxis, `push_pitched_cluster_cards` for foliage clusters, 100% spherical normals, dual AO, foliage-preserving `Lod0`/`Lod1`/`Lod2`. `spawn_procedural_tree` is the automatic fallback when no `.glb` match exists.
+- `assets/shaders/foliage_wind.wgsl` — Foliage wind vertex+fragment shader importing `antares::wind_common`. `FoliageWindUniform` (64 bytes). Trunk sway via `compute_foliage_sway`, per-leaf flutter via `sample_flutter`. UUID `9a47d3e2-51c8-4b09-8e14-2c6f93a8b520`.
+- `src/game/systems/foliage_material.rs` — `FoliageWindExtension`, `FoliageWindMaterial`, `FoliageSprigAtlas`, `build_sprig_atlas_image` (512×256 RGBA8, 3×2 sprig atlas with RGB dilation), `FoliageMaterialPlugin`.
+
+**Modified files:**
+
+- `src/game/systems/map.rs` — `MapMaterialAssets` extended to 7 fields (adds `foliage_materials`, `foliage_atlas`). Procedural tree fallback added after each failed `spawn_terrain_vegetation_as_landscape_mesh` call. Missing-species `warn!` downgraded to `debug!`. `procedural_tree_lod_system` registered. `landscape_material()` sets `double_sided = false` on alpha-masked foliage.
+
+### Phase 4: Architectural Walls, Weathering, Beveled Furniture, Documentation
+
+**New files:**
+
+- `assets/shaders/building_weathering.wgsl` — Building fragment shader with world-space moss/dirt weathering, snow on upward surfaces, vertex AO multiplication. Imports `wind_hash21` for variation. UUID `b719e4a2-82c6-4f31-a905-6d38f2c4e830`.
+- `src/game/systems/building_weathering.rs` — `BuildingWeatheringUniform` (48 bytes), `BuildingWeatheringExtension`, `BuildingWeatheringMaterial`, `BuildingWindowMarker`, `update_building_window_glow_system` (warm amber glow at Evening/Night/Dusk), `BuildingMaterialPlugin`.
+- `src/game/systems/procedural_architecture.rs` — `spawn_architectural_wall` replaces raw `Cuboid` walls. Neighbor- and door-aware grammar with subterranean foundation skirt (`-0.40`), stone plinth (`0.28`), wall body (`perceptual_roughness: 0.88`). `WallRoofStyle` (`Pitched`, `Crenellated`, `Flat`) drives outdoor roof geometry.
+
+**Modified files:**
+
+- `src/domain/world/types.rs` — `WallRoofStyle` enum added; `Map.roof_style: WallRoofStyle` field (serde defaulted); `TileVisualMetadata.roof_style: Option<WallRoofStyle>` field.
+- `src/game/systems/procedural_meshes.rs` — `spawn_arch` upgraded from full `Torus` to 180° half-arch via `push_parallel_transport_tube`; bench/chest furniture upgraded to `push_box_beveled`; column capital upgraded to beveled geometry.
+- `src/game/systems/map.rs` — `MapMaterialAssets` extended to 8 fields (adds `building_materials`). `WallType::Normal` and `WallType::Torch` routed through `spawn_architectural_wall`. `BuildingMaterialPlugin` and `update_building_window_glow_system` registered.
+- `campaigns/tutorial/data/maps/map_1.ron` — `roof_style: Pitched` added ("Town Square").
+- `campaigns/tutorial/data/maps/map_5.ron` — `roof_style: Crenellated` added ("Mountain Pass").
+
+### Quality Gates
+
+All four phases pass:
+
+```
+cargo fmt --all                                          → clean
+cargo check --all-targets --all-features                → 0 errors
+cargo clippy --all-targets --all-features -- -D warnings → 0 warnings
+cargo nextest run --all-features                        → all tests pass
+```

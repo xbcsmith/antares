@@ -8,7 +8,7 @@ use crate::domain::world::terrain::{
     TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
     TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER, TerrainDatabase,
 };
-use crate::domain::world::{Map, MapEvent, NpcPlacement, Tile, WallType};
+use crate::domain::world::{Map, MapEvent, NpcPlacement, Tile, WallRoofStyle, WallType};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -279,6 +279,7 @@ impl MapBlueprint {
             lock_states: std::collections::HashMap::new(),
             is_outdoor: false,
             sky: None,
+            roof_style: WallRoofStyle::default(),
         }
     }
 }

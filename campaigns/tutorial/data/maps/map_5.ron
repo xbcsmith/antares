@@ -6313,4 +6313,5 @@
         ),
     ],
     is_outdoor: false,
+    roof_style: Crenellated,
 )

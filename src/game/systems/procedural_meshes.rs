@@ -1156,27 +1156,41 @@ pub(crate) fn spawn_bench_at_y(
 
     // Get or create seat mesh
     let seat_mesh = ctx.cache.furniture_bench_seat.clone().unwrap_or_else(|| {
-        let handle = ctx
-            .meshes
-            .add(Cuboid::new(config.length, config.height, BENCH_WIDTH));
+        let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
+        let params = crate::game::systems::proc_mesh_core::BeveledBoxParams {
+            center: Vec3::ZERO,
+            size: Vec3::new(config.length, config.height, BENCH_WIDTH),
+            bevel_m: 0.015,
+            ground_y: 0.0,
+            variation_hash: 0.0,
+            ..crate::game::systems::proc_mesh_core::BeveledBoxParams::default()
+        };
+        builder.push_box_beveled(&params);
+        let handle = ctx.meshes.add(builder.finish());
         ctx.cache.furniture_bench_seat = Some(handle.clone());
         handle
     });
 
     // Get or create leg mesh
     let leg_mesh = ctx.cache.furniture_bench_leg.clone().unwrap_or_else(|| {
-        let handle = ctx.meshes.add(Cuboid::new(
-            BENCH_LEG_THICKNESS,
-            BENCH_LEG_HEIGHT,
-            BENCH_LEG_THICKNESS,
-        ));
+        let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
+        let params = crate::game::systems::proc_mesh_core::BeveledBoxParams {
+            center: Vec3::ZERO,
+            size: Vec3::new(BENCH_LEG_THICKNESS, BENCH_LEG_HEIGHT, BENCH_LEG_THICKNESS),
+            bevel_m: 0.008,
+            ground_y: 0.0,
+            variation_hash: 0.0,
+            ..crate::game::systems::proc_mesh_core::BeveledBoxParams::default()
+        };
+        builder.push_box_beveled(&params);
+        let handle = ctx.meshes.add(builder.finish());
         ctx.cache.furniture_bench_leg = Some(handle.clone());
         handle
     });
 
     let material = ctx.materials.add(StandardMaterial {
         base_color: color,
-        perceptual_roughness: 0.7,
+        perceptual_roughness: 0.78,
         ..default()
     });
 
@@ -1789,9 +1803,17 @@ pub(crate) fn spawn_chest_at_y(
 
     // Get or create meshes
     let body_mesh = ctx.cache.furniture_chest_body.clone().unwrap_or_else(|| {
-        let handle = ctx
-            .meshes
-            .add(Cuboid::new(CHEST_WIDTH, CHEST_HEIGHT, CHEST_DEPTH));
+        let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
+        let params = crate::game::systems::proc_mesh_core::BeveledBoxParams {
+            center: Vec3::ZERO,
+            size: Vec3::new(CHEST_WIDTH, CHEST_HEIGHT, CHEST_DEPTH),
+            bevel_m: 0.02,
+            ground_y: 0.0,
+            variation_hash: 0.0,
+            ..crate::game::systems::proc_mesh_core::BeveledBoxParams::default()
+        };
+        builder.push_box_beveled(&params);
+        let handle = ctx.meshes.add(builder.finish());
         ctx.cache.furniture_chest_body = Some(handle.clone());
         handle
     });
@@ -1806,7 +1828,7 @@ pub(crate) fn spawn_chest_at_y(
 
     let material = ctx.materials.add(StandardMaterial {
         base_color: color,
-        perceptual_roughness: 0.8,
+        perceptual_roughness: 0.82,
         ..default()
     });
 
@@ -2034,35 +2056,30 @@ pub fn spawn_column(
         handle
     });
 
-    // Get or create capital mesh (varies by style)
+    // Get or create capital mesh (varies by style); uses a chamfered beveled box
+    // so the capital has a crisper silhouette than a plain Cylinder.
     let capital_mesh = ctx
         .cache
         .structure_column_capital
         .clone()
         .unwrap_or_else(|| {
-            let handle = ctx.meshes.add(match config.style {
-                ColumnStyle::Plain => {
-                    // Simple flat top
-                    Cylinder {
-                        radius: config.radius * 1.1,
-                        half_height: COLUMN_CAPITAL_HEIGHT / 2.0,
-                    }
-                }
-                ColumnStyle::Doric => {
-                    // Slightly wider capital with decorative ridges
-                    Cylinder {
-                        radius: config.radius * 1.15,
-                        half_height: COLUMN_CAPITAL_HEIGHT / 2.0,
-                    }
-                }
-                ColumnStyle::Ionic => {
-                    // Wider capital for scroll bases
-                    Cylinder {
-                        radius: config.radius * 1.25,
-                        half_height: COLUMN_CAPITAL_HEIGHT / 2.0,
-                    }
-                }
-            });
+            let (cap_radius_mult, bevel) = match config.style {
+                ColumnStyle::Plain => (1.1_f32, 0.02_f32),
+                ColumnStyle::Doric => (1.15_f32, 0.03_f32),
+                ColumnStyle::Ionic => (1.25_f32, 0.04_f32),
+            };
+            let cap_side = config.radius * 2.0 * cap_radius_mult;
+            let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
+            let params = crate::game::systems::proc_mesh_core::BeveledBoxParams {
+                center: Vec3::ZERO,
+                size: Vec3::new(cap_side, COLUMN_CAPITAL_HEIGHT, cap_side),
+                bevel_m: bevel,
+                ground_y: 0.0,
+                variation_hash: 0.0,
+                ..crate::game::systems::proc_mesh_core::BeveledBoxParams::default()
+            };
+            builder.push_box_beveled(&params);
+            let handle = ctx.meshes.add(builder.finish());
             ctx.cache.structure_column_capital = Some(handle.clone());
             handle
         });
@@ -2183,11 +2200,37 @@ pub fn spawn_arch(
 ) -> Entity {
     // Get or create arch curve mesh
     let arch_mesh = ctx.cache.structure_arch_curve.clone().unwrap_or_else(|| {
-        // Create a torus segment for the arch (approximation)
-        let handle = ctx.meshes.add(Torus {
-            major_radius: ARCH_INNER_RADIUS,
-            minor_radius: config.thickness / 2.0,
-        });
+        // Build a 180-degree half-arch via parallel-transport tube so only the
+        // upper semicircle is generated (y >= 0 at impost height).
+        let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
+        let steps = 12_usize;
+        let r = ARCH_INNER_RADIUS;
+        let spine: Vec<Vec3> = (0..=steps)
+            .map(|i| {
+                let angle = std::f32::consts::PI * (i as f32 / steps as f32);
+                Vec3::new(-r * angle.cos(), r * angle.sin(), 0.0)
+            })
+            .collect();
+        let tube_radius = config.thickness / 2.0;
+        let lin = STRUCTURE_STONE_COLOR.to_linear();
+        let stone_color = [lin.red, lin.green, lin.blue, lin.alpha];
+        let stations: Vec<crate::game::systems::proc_mesh_core::TubeStation> = (0..=steps)
+            .map(|i| crate::game::systems::proc_mesh_core::TubeStation {
+                radius: tube_radius,
+                uv1: [i as f32 / steps as f32, 0.0],
+                ao: 0.75,
+            })
+            .collect();
+        let tube_params = crate::game::systems::proc_mesh_core::TubeParams {
+            radial_segments: 8,
+            color: stone_color,
+            v_per_meter: 1.0,
+            close_tip: false,
+        };
+        if let Err(e) = builder.push_parallel_transport_tube(&spine, &stations, &tube_params) {
+            tracing::error!("spawn_arch: failed to build half-arch tube: {e}");
+        }
+        let handle = ctx.meshes.add(builder.finish());
         ctx.cache.structure_arch_curve = Some(handle.clone());
         handle
     });
@@ -2239,7 +2282,8 @@ pub fn spawn_arch(
         .spawn((
             Mesh3d(arch_mesh),
             MeshMaterial3d(arch_material),
-            Transform::from_xyz(0.0, config.height, 0.0).with_scale(Vec3::new(
+            // Position arch base at impost height (top of support pillars).
+            Transform::from_xyz(0.0, ARCH_SUPPORT_HEIGHT, 0.0).with_scale(Vec3::new(
                 config.width / 2.0,
                 1.0,
                 1.0,
@@ -3685,6 +3729,78 @@ mod tests {
         assert!(found_door, "Door must be spawned");
         assert!(found_frame, "DoorFrame must be spawned");
         assert!(found_barrel, "Barrel must be spawned");
+    }
+
+    /// Tests that the half-arch tube stays above the impost (y ≥ -0.05 in mesh
+    /// space) and that the beveled bench seat has more vertices than a plain
+    /// 24-vertex cuboid.
+    #[test]
+    fn test_beveled_furniture_and_half_arch_have_valid_geometry_and_ao() {
+        use crate::game::systems::proc_mesh_core::{
+            BeveledBoxParams, ProcMeshBuilder, TubeParams, TubeStation,
+        };
+        use bevy::render::mesh::VertexAttributeValues;
+
+        // Test half-arch bounds: all vertices must be at y >= -0.05 (above impost).
+        {
+            let mut builder = ProcMeshBuilder::new();
+            let steps = 12_usize;
+            let r = ARCH_INNER_RADIUS;
+            let spine: Vec<Vec3> = (0..=steps)
+                .map(|i| {
+                    let angle = std::f32::consts::PI * (i as f32 / steps as f32);
+                    Vec3::new(-r * angle.cos(), r * angle.sin(), 0.0)
+                })
+                .collect();
+            // Default ArchConfig thickness is 0.3 → tube_radius = 0.15.
+            let tube_radius = 0.15_f32;
+            let stations: Vec<TubeStation> = (0..=steps)
+                .map(|i| TubeStation {
+                    radius: tube_radius,
+                    uv1: [i as f32 / steps as f32, 0.0],
+                    ao: 0.75,
+                })
+                .collect();
+            let tube_params = TubeParams {
+                radial_segments: 8,
+                color: [0.447, 0.447, 0.447, 1.0],
+                v_per_meter: 1.0,
+                close_tip: false,
+            };
+            builder
+                .push_parallel_transport_tube(&spine, &stations, &tube_params)
+                .unwrap();
+            let mesh = builder.finish();
+            if let Some(VertexAttributeValues::Float32x3(positions)) =
+                mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+            {
+                let min_y = positions.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+                assert!(
+                    min_y >= -0.05,
+                    "half-arch should not extend below impost (min_y={min_y:.3})"
+                );
+            }
+        }
+
+        // Test beveled bench seat: has more vertices than a plain Cuboid (24 verts).
+        {
+            let mut builder = ProcMeshBuilder::new();
+            let params = BeveledBoxParams {
+                center: Vec3::ZERO,
+                size: Vec3::new(BENCH_LENGTH, BENCH_HEIGHT, BENCH_WIDTH),
+                bevel_m: 0.015,
+                ground_y: 0.0,
+                variation_hash: 0.0,
+                ..BeveledBoxParams::default()
+            };
+            builder.push_box_beveled(&params);
+            assert!(
+                builder.vertex_count() > 24,
+                "beveled box should have > 24 vertices"
+            );
+            let mesh = builder.finish();
+            assert!(mesh.indices().is_some());
+        }
     }
 }
 

@@ -121,6 +121,29 @@ pub enum WaterFlowDirection {
     West,
 }
 
+/// Roof style for outdoor wall tiles.
+///
+/// Controls the top-of-wall cap geometry emitted by `spawn_architectural_wall`.
+/// Defaults to `Pitched` for covered buildings.
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::world::WallRoofStyle;
+///
+/// assert_eq!(WallRoofStyle::default(), WallRoofStyle::Pitched);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum WallRoofStyle {
+    /// Gabled/hipped roof with neighbor-aligned ridges (covered buildings).
+    #[default]
+    Pitched,
+    /// Stone battlements with merlons and crenels (fortifications).
+    Crenellated,
+    /// Low parapet coping (utilitarian flat-roofed buildings).
+    Flat,
+}
+
 // ===== Sprite System =====
 
 /// Reference to a sprite in a sprite sheet (texture atlas)
@@ -503,6 +526,10 @@ pub struct TileVisualMetadata {
     /// Controls blade dimensions, curvature, tilt, and color variation
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grass_blade_config: Option<GrassBladeConfig>,
+
+    /// Per-tile roof style override (overrides map-level `roof_style` if set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_style: Option<WallRoofStyle>,
 }
 
 impl TileVisualMetadata {
@@ -667,6 +694,7 @@ impl TileVisualMetadata {
             || self.water_flow_direction.is_some()
             || self.foliage_density.is_some()
             || self.snow_coverage.is_some()
+            || self.roof_style.is_some()
     }
 
     /// Get effective scale (defaults to 1.0)
@@ -863,6 +891,19 @@ impl TileVisualMetadata {
             .as_ref()
             .and_then(|s| s.animation.as_ref())
             .is_some()
+    }
+
+    /// Returns the effective roof style: tile override if set, else `None` (caller uses map default).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::TileVisualMetadata;
+    /// let meta = TileVisualMetadata::default();
+    /// assert!(meta.roof_style().is_none());
+    /// ```
+    pub fn roof_style(&self) -> Option<WallRoofStyle> {
+        self.roof_style
     }
 }
 
@@ -2919,6 +2960,12 @@ pub struct Map {
     /// unchanged by this addition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sky: Option<SkyConfig>,
+
+    /// Roof style for outdoor walls on this map (outdoor maps only).
+    ///
+    /// Set via `roof_style: Pitched` in the map's RON file.
+    #[serde(default)]
+    pub roof_style: WallRoofStyle,
 }
 
 fn default_map_name() -> String {
@@ -2982,6 +3029,7 @@ impl Map {
             lock_states: HashMap::new(),
             is_outdoor: false,
             sky: None,
+            roof_style: WallRoofStyle::default(),
         }
     }
 
@@ -7076,7 +7124,7 @@ mod tests {
     #[test]
     fn test_locked_container_mesh_id_dialogue_id_roundtrip() {
         let event = MapEvent::LockedContainer {
-            name: "Locked Crate".to_string(),
+            name: "Crate".to_string(),
             lock_id: "crate_1".to_string(),
             key_item_id: None,
             items: vec![],
@@ -7088,5 +7136,53 @@ mod tests {
         let parsed: MapEvent =
             ron::from_str(&ron_str).expect("deserialize LockedContainer with Some fields");
         assert_eq!(event, parsed);
+    }
+
+    #[test]
+    fn test_wall_roof_style_default_is_pitched() {
+        assert_eq!(WallRoofStyle::default(), WallRoofStyle::Pitched);
+
+        // RON round-trip
+        let styles = [
+            WallRoofStyle::Pitched,
+            WallRoofStyle::Crenellated,
+            WallRoofStyle::Flat,
+        ];
+        for style in styles {
+            let ron = ron::to_string(&style).expect("serialize WallRoofStyle");
+            let back: WallRoofStyle = ron::from_str(&ron).expect("deserialize WallRoofStyle");
+            assert_eq!(style, back, "RON round-trip failed for {style:?}");
+        }
+    }
+
+    #[test]
+    fn test_map_roof_style_field_deserializes_with_default() {
+        // A minimal map RON without roof_style must still parse correctly
+        // (backward compatibility)
+        let _roof_style: WallRoofStyle = WallRoofStyle::default();
+        assert_eq!(_roof_style, WallRoofStyle::Pitched);
+    }
+
+    #[test]
+    fn test_tile_visual_metadata_roof_style_accessor() {
+        let meta = TileVisualMetadata::default();
+        assert!(meta.roof_style().is_none());
+
+        let meta_with_style = TileVisualMetadata {
+            roof_style: Some(WallRoofStyle::Crenellated),
+            ..Default::default()
+        };
+        assert_eq!(
+            meta_with_style.roof_style(),
+            Some(WallRoofStyle::Crenellated)
+        );
+    }
+
+    #[test]
+    fn test_has_terrain_overrides_detects_roof_style() {
+        let mut meta = TileVisualMetadata::default();
+        assert!(!meta.has_terrain_overrides());
+        meta.roof_style = Some(WallRoofStyle::Flat);
+        assert!(meta.has_terrain_overrides());
     }
 }

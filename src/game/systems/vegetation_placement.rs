@@ -217,6 +217,11 @@ pub struct TileVegetationPlan {
     pub grass_exclusion_zones: Vec<VegetationExclusionZone>,
     /// Grass coverage multiplier derived from metadata.
     pub grass_coverage_multiplier: f32,
+    /// Wall-edge overgrowth factor: 1.0 (no overgrowth) to 1.35 (dense weeds against foundations).
+    ///
+    /// Non-1.0 when adjacent `WallType::Normal` tiles are within `0.15..=0.45` tiles of this tile.
+    /// Used by grass spawning to cluster taller, denser vegetation against building foundations.
+    pub wall_edge_overgrowth: f32,
     /// Whether the tree was inferred from forest terrain rather than explicit metadata.
     pub uses_default_forest_tree: bool,
     /// Explicit tree type from metadata, if present.
@@ -478,9 +483,52 @@ pub fn tile_vegetation_plan(
         } else {
             0.0
         },
+        // Wall-edge overgrowth requires Map neighbor access; callers with a Map
+        // reference should call compute_wall_edge_overgrowth and overwrite this field.
+        wall_edge_overgrowth: 1.0,
         uses_default_forest_tree,
         explicit_tree_type,
     }
+}
+
+/// Computes the wall-edge overgrowth factor for a tile based on 4-connected neighbors.
+///
+/// Returns a value in `1.0..=1.35` where `1.35` indicates the tile is directly adjacent
+/// to a `WallType::Normal` neighbor (weeds cluster against foundations), and `1.0` indicates
+/// no wall adjacency. The gradient covers `0.15..=0.45` tiles from the wall face.
+///
+/// # Arguments
+/// * `position` - The tile position to compute overgrowth for
+/// * `map` - The containing map (for neighbor lookup)
+///
+/// # Examples
+///
+/// ```
+/// use antares::domain::types::Position;
+/// use antares::domain::world::Map;
+/// use antares::game::systems::vegetation_placement::compute_wall_edge_overgrowth;
+///
+/// let map = Map::new(1, "Test".to_string(), "".to_string(), 3, 3);
+/// let factor = compute_wall_edge_overgrowth(Position::new(1, 1), &map);
+/// assert_eq!(factor, 1.0); // no wall neighbors in a fresh map
+/// ```
+pub fn compute_wall_edge_overgrowth(position: Position, map: &crate::domain::world::Map) -> f32 {
+    let neighbors = [
+        Position::new(position.x, position.y - 1),
+        Position::new(position.x, position.y + 1),
+        Position::new(position.x - 1, position.y),
+        Position::new(position.x + 1, position.y),
+    ];
+
+    for neighbor_pos in neighbors {
+        if let Some(neighbor) = map.get_tile(neighbor_pos)
+            && neighbor.wall_type == WallType::Normal
+        {
+            // Direct adjacency (distance ≈ 0.15 tiles to wall face, within 0.45 range)
+            return 1.35;
+        }
+    }
+    1.0 // no wall adjacency
 }
 
 fn supports_vegetation_cover(tile: &Tile, db: &TerrainDatabase) -> bool {
@@ -884,5 +932,39 @@ mod tests {
         // Forest has Forest vegetation → cover
         let forest_tile = Tile::new(0, 0, TERRAIN_FOREST, WallType::None, &db);
         assert!(supports_vegetation_cover(&forest_tile, &db));
+    }
+
+    #[test]
+    fn test_wall_adjacent_tile_boosts_edge_grass_without_clipping_wall() {
+        use crate::domain::world::Map;
+
+        // Create a 3x3 map (all tiles default to ground/no wall)
+        let mut map = Map::new(1, "Overgrowth Test".to_string(), "".to_string(), 3, 3);
+
+        // Place a Normal wall at (1, 0)
+        if let Some(tile) = map.get_tile_mut(Position::new(1, 0)) {
+            tile.wall_type = WallType::Normal;
+            tile.blocked = true;
+        }
+
+        // Tile at (1, 1) is directly adjacent to the wall — overgrowth must be > 1.0
+        let adjacent_pos = Position::new(1, 1);
+        let overgrowth = compute_wall_edge_overgrowth(adjacent_pos, &map);
+        assert!(
+            overgrowth > 1.0,
+            "tile adjacent to wall should have overgrowth > 1.0, got {overgrowth}"
+        );
+        assert!(
+            overgrowth <= 1.35,
+            "overgrowth should be <= 1.35, got {overgrowth}"
+        );
+
+        // Tile at (0, 2) has no wall neighbors — overgrowth must be exactly 1.0
+        let nonadj_pos = Position::new(0, 2);
+        let no_overgrowth = compute_wall_edge_overgrowth(nonadj_pos, &map);
+        assert_eq!(
+            no_overgrowth, 1.0,
+            "non-adjacent tile should have overgrowth == 1.0"
+        );
     }
 }

@@ -186,7 +186,7 @@ and append `(completed)`.
       override and corrected UDN triplanar normal math. (completed)
 - [x] `src/game/systems/procedural_mountains.rs` created and wired into
       `src/game/systems/map.rs` for all 4 `RockVariant`s. (completed)
-- [ ] Phase 1 unit tests and doctests passing.
+- [x] Phase 1 unit tests and doctests passing. (completed)
 
 #### 1.6 Success Criteria
 
@@ -265,15 +265,15 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `assets/shaders/wind_common.wgsl` and `src/game/systems/wind_clock.rs`
-      (`WindClock`, `WindClockPlugin`) implemented and registered.
-- [ ] `grass_instanced.wgsl`, `grass.wgsl`, `grass_instancing.rs`, and
+- [x] `assets/shaders/wind_common.wgsl` and `src/game/systems/wind_clock.rs`
+      (`WindClock`, `WindClockPlugin`) implemented and registered. (completed)
+- [x] `grass_instanced.wgsl`, `grass.wgsl`, `grass_instancing.rs`, and
       `advanced_grass.rs` updated with upward-bent normals, zero back-face flip,
-      ground-color root blending, and pause-safe `elapsed_time` wind.
-- [ ] Multi-shape `GroundcoverShape` (`CurvedBlade`, `BroadFrond`, `SpikyTuft`,
+      ground-color root blending, and pause-safe `elapsed_time` wind. (completed)
+- [x] Multi-shape `GroundcoverShape` (`CurvedBlade`, `BroadFrond`, `SpikyTuft`,
       `TallReed`) and wall-edge overgrowth wired into `map.rs` and
-      `vegetation_placement.rs`.
-- [ ] Phase 2 unit tests and doctests passing.
+      `vegetation_placement.rs`. (completed)
+- [x] Phase 2 unit tests and doctests passing. (completed)
 
 #### 2.6 Success Criteria
 
@@ -368,16 +368,16 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `src/game/systems/procedural_trees.rs` implementing all 7 `TreeType`
+- [x] `src/game/systems/procedural_trees.rs` implementing all 7 `TreeType`
       grammars, Da Vinci radii, Parallel Transport tubes, spherical normals,
-      dual AO, and foliage-preserving `Lod0`/`Lod1`/`Lod2`.
-- [ ] `assets/shaders/foliage_wind.wgsl` and
+      dual AO, and foliage-preserving `Lod0`/`Lod1`/`Lod2`. (completed)
+- [x] `assets/shaders/foliage_wind.wgsl` and
       `src/game/systems/foliage_material.rs` (`FoliageWindMaterial`, `512x256`
-      RGB-dilated sprig atlas, `FoliageMaterialPlugin`).
-- [ ] `src/game/systems/map.rs` wired to procedural tree fallback, `.glb`
+      RGB-dilated sprig atlas, `FoliageMaterialPlugin`). (completed)
+- [x] `src/game/systems/map.rs` wired to procedural tree fallback, `.glb`
       override precedence, `procedural_tree_lod_system`, and
-      `double_sided = false` fix on alpha-masked foliage.
-- [ ] Phase 3 unit tests and headless map tests passing.
+      `double_sided = false` fix on alpha-masked foliage. (completed)
+- [x] Phase 3 unit tests and headless map tests passing. (completed)
 
 #### 3.6 Success Criteria
 
@@ -478,18 +478,18 @@ and append `(completed)`.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `assets/shaders/building_weathering.wgsl` and
+- [x] `assets/shaders/building_weathering.wgsl` and
       `src/game/systems/building_weathering.rs` (`BuildingWeatheringMaterial`,
-      `BuildingMaterialPlugin`) implemented and registered.
-- [ ] `src/game/systems/procedural_architecture.rs` and `WallRoofStyle`
+      `BuildingMaterialPlugin`) implemented and registered. (completed)
+- [x] `src/game/systems/procedural_architecture.rs` and `WallRoofStyle`
       (`Pitched` on `map_1.ron`, `Crenellated` on `map_5.ron`) implemented and
       wired into `src/game/systems/map.rs` for `WallType::Normal` and
-      `WallType::Torch` with night-time `TimeOfDay` window glow.
-- [ ] `src/game/systems/procedural_meshes.rs` furniture, columns, and half-arch
-      upgraded to micro-beveled geometry with vertex AO.
-- [ ] `docs/explanation/implementations.md` updated and `campaigns/tutorial`
-      validated with zero errors.
-- [ ] Phase 4 unit tests, doctests, and full quality gates passing.
+      `WallType::Torch` with night-time `TimeOfDay` window glow. (completed)
+- [x] `src/game/systems/procedural_meshes.rs` furniture, columns, and half-arch
+      upgraded to micro-beveled geometry with vertex AO. (completed)
+- [x] `docs/explanation/implementations.md` updated and `campaigns/tutorial`
+      validated with zero errors. (completed)
+- [x] Phase 4 unit tests, doctests, and full quality gates passing. (completed)
 
 #### 4.6 Success Criteria
 

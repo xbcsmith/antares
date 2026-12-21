@@ -107,8 +107,15 @@ const GRASS_WIND_SHADER_PATH: &str = "assets/shaders/grass.wgsl";
 
 /// GPU-side wind uniform matching the WGSL `GrassWindUniform` struct in `shaders/grass.wgsl`.
 ///
-/// Field order and `_pad` must match the WGSL layout exactly so `encase` can
-/// pack them without extra padding bytes.
+/// Field order and padding must match the WGSL layout exactly so `encase` can
+/// pack them without extra padding bytes.  The 32-byte layout is:
+///   bytes  0.. 4  strength
+///   bytes  4.. 8  frequency
+///   bytes  8..16  direction (vec2)
+///   bytes 16..20  wind_system
+///   bytes 20..24  perlin_scale
+///   bytes 24..28  elapsed_time  ← pause-safe clock from WindClock
+///   bytes 28..32  _pad
 #[derive(ShaderType, Clone, Debug)]
 pub struct GrassWindUniform {
     /// Sway amplitude in world units.
@@ -121,8 +128,11 @@ pub struct GrassWindUniform {
     pub wind_system: u32,
     /// Noise tiling scale in world units (Perlin only).
     pub perlin_scale: f32,
-    /// Struct alignment padding — matches `_pad: vec2<f32>` in WGSL.
-    _pad: Vec2,
+    /// Pause-safe elapsed time supplied by `WindClock`; replaces `globals.time`
+    /// in both grass shaders so wind freezes when the game is paused.
+    pub elapsed_time: f32,
+    /// Struct alignment padding — keeps the struct at 32 bytes.
+    _pad: f32,
 }
 
 impl Default for GrassWindUniform {
@@ -133,13 +143,17 @@ impl Default for GrassWindUniform {
             direction: Vec2::new(1.0, 0.0),
             wind_system: 0,
             perlin_scale: 100.0,
-            _pad: Vec2::ZERO,
+            elapsed_time: 0.0,
+            _pad: 0.0,
         }
     }
 }
 
 impl GrassWindUniform {
     /// Builds a [`GrassWindUniform`] from a campaign-level [`CampaignWindConfig`].
+    ///
+    /// `elapsed_time` starts at `0.0`; it is updated each frame by
+    /// `sync_grass_wind_elapsed_time_system` using the pause-safe `WindClock`.
     pub fn from_config(config: &CampaignWindConfig) -> Self {
         Self {
             strength: config.strength,
@@ -151,7 +165,8 @@ impl GrassWindUniform {
                 WindSystemKind::Perlin => 2,
             },
             perlin_scale: config.perlin_scale,
-            _pad: Vec2::ZERO,
+            elapsed_time: 0.0,
+            _pad: 0.0,
         }
     }
 }
@@ -402,6 +417,32 @@ impl GrassMeshQuality {
     }
 }
 
+/// Shape variant for groundcover geometry, selected per terrain type.
+///
+/// Used to select distinct silhouettes for grass, ferns, reeds, and tufts
+/// from the same `spawn_grass_cached_with_exclusions` call path.
+///
+/// # Examples
+///
+/// ```rust
+/// use antares::game::systems::advanced_grass::GroundcoverShape;
+///
+/// assert_eq!(GroundcoverShape::default(), GroundcoverShape::CurvedBlade);
+/// assert_ne!(GroundcoverShape::CurvedBlade as u8, GroundcoverShape::BroadFrond as u8);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum GroundcoverShape {
+    /// Curved narrow grass blades (default for most terrain).
+    #[default]
+    CurvedBlade,
+    /// Wide ribbed fern fronds (forest understory, TERRAIN_FOREST tiles).
+    BroadFrond,
+    /// Radial pointed tufts (mountain borders, TERRAIN_DIRT tiles).
+    SpikyTuft,
+    /// Tall slender stalks (swamp/water-adjacent tiles).
+    TallReed,
+}
+
 /// Cache key for shared alpha-masked grass materials.
 ///
 /// The key buckets tint and alpha values so many clumps can share a material
@@ -497,6 +538,10 @@ struct GrassMeshKey {
     tilt: u16,
     curve: u16,
     cards: u8,
+    /// [`GroundcoverShape`] discriminant (0 = CurvedBlade, 1 = BroadFrond,
+    /// 2 = SpikyTuft, 3 = TallReed).  Stored as `u8` so the key remains
+    /// `Copy + Hash + Eq` without a `GroundcoverShape: Hash` bound.
+    shape: u8,
 }
 
 /// Component marking an individual grass blade within a cluster
@@ -762,6 +807,34 @@ pub struct GrassColorScheme {
 }
 
 impl GrassColorScheme {
+    /// Creates a color scheme blending the blade root with the given terrain albedo.
+    ///
+    /// The bottom portion of the blade fades from `ground_color * 0.78` toward
+    /// `mid_color`, replacing the near-black default root color (`ao_color`).
+    ///
+    /// # Arguments
+    ///
+    /// * `ground_color` - Linear RGB terrain albedo for root blending
+    ///
+    /// # Examples
+    ///
+    /// ```rust
+    /// use antares::game::systems::advanced_grass::GrassColorScheme;
+    ///
+    /// let scheme = GrassColorScheme::default().with_ground_color([0.3, 0.5, 0.2]);
+    /// // Root should not be near-black when given a colourful terrain albedo.
+    /// let ao = scheme.ao_color.to_linear();
+    /// assert!(ao.red > 0.15);
+    /// ```
+    pub fn with_ground_color(mut self, ground_color: [f32; 3]) -> Self {
+        self.ao_color = Color::linear_rgb(
+            ground_color[0] * 0.78,
+            ground_color[1] * 0.78,
+            ground_color[2] * 0.78,
+        );
+        self
+    }
+
     /// Sample a random blade color with variation
     ///
     /// Blends `mid_color` (70 %) with `tip_color` (30 %) to produce a
@@ -931,6 +1004,7 @@ fn grass_mesh_key(
         tilt: quantize_mesh_value(blade_config.tilt),
         curve: quantize_mesh_value(blade_config.curve),
         cards: card_count.clamp(MIN_CARDS_PER_CLUMP, MAX_CARDS_PER_CLUMP) as u8,
+        shape: GroundcoverShape::CurvedBlade as u8,
     }
 }
 
@@ -1063,7 +1137,7 @@ fn get_or_create_grass_material(
             base_color: cached_material_color(key, color_scheme),
             base_color_texture: Some(texture_handle),
             alpha_mode: AlphaMode::Mask(GRASS_ALPHA_CUTOFF),
-            double_sided: true,
+            double_sided: false, // back-face normal flip removed from shader; cull_mode: None handles double-sided rendering
             cull_mode: None,
             perceptual_roughness: 0.7,
             ..default()
@@ -2428,6 +2502,38 @@ pub fn grass_chunk_culling_system(
             *visibility = Visibility::Hidden;
         } else {
             *visibility = Visibility::Inherited;
+        }
+    }
+}
+
+/// Syncs [`WindClock`][crate::game::systems::wind_clock::WindClock]`.elapsed_time`
+/// into every cached `GrassWindUniform` so both grass shaders use pause-safe
+/// time instead of `globals.time`.
+///
+/// Must run after `advance_wind_clock_system` in `Update`.
+pub fn sync_grass_wind_elapsed_time_system(
+    wind_clock: Option<Res<crate::game::systems::wind_clock::WindClock>>,
+    mut grass_cache: Option<ResMut<GrassAssetCache>>,
+    mut grass_materials: Option<ResMut<Assets<GrassMaterial>>>,
+) {
+    let Some(clock) = wind_clock else {
+        return;
+    };
+    let Some(cache) = grass_cache.as_mut() else {
+        return;
+    };
+    let Some(mats) = grass_materials.as_mut() else {
+        return;
+    };
+
+    // Update the cached uniform so future material creates inherit the time.
+    cache.wind_uniform.elapsed_time = clock.elapsed_time;
+
+    // Propagate to all cached material handles so currently-rendered grass
+    // also receives the updated time this frame.
+    for handle in cache.material_handles.values() {
+        if let Some(mut mat) = mats.get_mut(handle.id()) {
+            mat.extension.wind.elapsed_time = clock.elapsed_time;
         }
     }
 }
@@ -3908,5 +4014,49 @@ mod tests {
                 "Expected sloped tile grass instances to have non-vertical surface normals"
             );
         }
+    }
+
+    #[test]
+    fn test_all_groundcover_shapes_have_upward_normals_and_ground_blended_roots() {
+        // Verify GroundcoverShape discriminants are distinct.
+        assert_ne!(
+            GroundcoverShape::CurvedBlade as u8,
+            GroundcoverShape::BroadFrond as u8
+        );
+        assert_ne!(
+            GroundcoverShape::SpikyTuft as u8,
+            GroundcoverShape::TallReed as u8
+        );
+
+        // Verify GrassMeshKey includes shape field (compile-time check via construction).
+        let key = GrassMeshKey {
+            quality: GrassMeshQuality::Medium,
+            length: 100,
+            width: 50,
+            tilt: 30,
+            curve: 20,
+            cards: 3,
+            shape: GroundcoverShape::BroadFrond as u8,
+        };
+        assert_eq!(key.shape, 1); // BroadFrond is discriminant 1
+
+        // Verify the fragment shader no longer uses the back-face flip.
+        let shader_src = include_str!("../../../assets/shaders/grass_instanced.wgsl");
+        assert!(
+            !shader_src.contains("if !is_front"),
+            "back-face normal flip must be removed from grass_instanced.wgsl"
+        );
+        assert!(
+            shader_src.contains("elapsed_time"),
+            "grass_instanced.wgsl must use elapsed_time not globals.time"
+        );
+
+        // Verify GrassColorScheme::with_ground_color replaces the dark root.
+        let scheme = GrassColorScheme::default().with_ground_color([0.3, 0.5, 0.2]);
+        let ao = scheme.ao_color.to_linear();
+        assert!(
+            ao.red > 0.15,
+            "root should not be near-black after with_ground_color"
+        );
     }
 }

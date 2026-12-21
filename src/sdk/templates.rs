@@ -36,7 +36,7 @@ use crate::domain::types::{DiceRoll, ItemId, MapId};
 use crate::domain::world::terrain::{
     TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_STONE, builtin_terrain_db,
 };
-use crate::domain::world::{Map, Tile, WallType};
+use crate::domain::world::{Map, Tile, WallRoofStyle, WallType};
 
 // ===== Weapon Templates =====
 
@@ -786,6 +786,7 @@ pub fn town_map(id: MapId, name: &str, description: &str, width: u32, height: u3
         lock_states: std::collections::HashMap::new(),
         is_outdoor: true,
         sky: None,
+        roof_style: WallRoofStyle::default(),
     }
 }
 
@@ -839,6 +840,7 @@ pub fn dungeon_map(id: MapId, name: &str, description: &str, width: u32, height:
         lock_states: std::collections::HashMap::new(),
         is_outdoor: false,
         sky: None,
+        roof_style: WallRoofStyle::default(),
     }
 }
 
@@ -880,6 +882,7 @@ pub fn forest_map(id: MapId, name: &str, description: &str, width: u32, height: 
         lock_states: std::collections::HashMap::new(),
         is_outdoor: true,
         sky: None,
+        roof_style: WallRoofStyle::default(),
     }
 }
 
