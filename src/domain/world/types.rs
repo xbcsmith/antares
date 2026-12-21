@@ -92,7 +92,7 @@ pub enum TreeType {
 }
 
 /// Rock visual variants for mountain/hill tiles
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 pub enum RockVariant {
     /// Smooth rounded boulders
     #[default]

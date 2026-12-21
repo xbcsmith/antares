@@ -6,6 +6,16 @@
 //! [`TerrainHeightField`] precomputes a continuous subdivided elevation grid
 //! for the active map so terrain chunks, vegetation, props, actors, and the
 //! first-person camera share a single authoritative ground surface.
+//!
+//! # Option M1 hybrid mountains
+//!
+//! Mountain tiles only contribute low, grounded *foothills* to the heightfield
+//! (at most [`MOUNTAIN_FOOTHILL_MAX_HEIGHT`] world units, plus bounded ridge and
+//! detail noise). Tall massifs are rendered by procedural rock meshes anchored
+//! on the foothill surface. Foothill falloff radii stay within
+//! `0.55..=0.72` tiles so no mountain lift ever bleeds onto walkable tiles
+//! beyond `0.72` tiles from a mountain tile center, and vertices near wall
+//! tiles smoothly blend to `0.0` within [`WALL_BLEND_RADIUS`] tiles.
 
 use crate::domain::types::{MapId, Position};
 use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
@@ -46,28 +56,47 @@ pub const MAX_VEGETATION_TILT_RADIANS: f32 = 20.0_f32 * std::f32::consts::PI / 1
 pub const MAX_TREE_TILT_RADIANS: f32 = 8.0_f32 * std::f32::consts::PI / 180.0;
 
 /// Default peak height for mountain tiles when no definition or visual height is provided.
+///
+/// Under Option M1 this is only used to derive the low terrain foothill height
+/// via [`mountain_foothill_height`]; the tall massif itself is a procedural mesh.
 const DEFAULT_MOUNTAIN_PEAK_HEIGHT: f32 = 3.0;
 
-/// Base radial falloff radius in tile units for smooth mountain massif shaping.
+/// Maximum foothill elevation in world units contributed by a mountain tile.
 ///
-/// A radius larger than half a tile lets adjacent mountain tiles overlap so
-/// they merge into continuous ridges instead of isolated cones.
-const MOUNTAIN_FALLOFF_RADIUS_BASE: f32 = 1.0;
+/// Keeps terrain mountain bumps low and grounded so grid triangles never stretch.
+pub const MOUNTAIN_FOOTHILL_MAX_HEIGHT: f32 = 0.55;
 
-/// Additional falloff radius per unit of peak height so taller peaks get a
-/// proportionally broader base and a bounded flank slope.
-const MOUNTAIN_FALLOFF_RADIUS_PER_HEIGHT: f32 = 0.1;
+/// Fraction of a mountain tile's peak height used as its terrain foothill height
+/// (before capping at [`MOUNTAIN_FOOTHILL_MAX_HEIGHT`]).
+const MOUNTAIN_FOOTHILL_PEAK_RATIO: f32 = 0.18;
 
-/// Upper bound on the mountain falloff radius in tile units, limiting how far
-/// foothills bleed onto neighbouring walkable tiles.
-const MOUNTAIN_FALLOFF_RADIUS_MAX: f32 = 1.6;
+/// Base radial falloff radius in tile units for mountain foothill shaping.
+///
+/// A radius larger than half a tile lets adjacent mountain tiles overlap
+/// slightly so they merge into continuous foothill ridges.
+const MOUNTAIN_FALLOFF_RADIUS_BASE: f32 = 0.55;
+
+/// Additional falloff radius per unit of peak height.
+const MOUNTAIN_FALLOFF_RADIUS_PER_HEIGHT: f32 = 0.03;
+
+/// Upper bound on the mountain falloff radius in tile units, guaranteeing that
+/// foothills never bleed onto walkable tiles beyond `0.72` tiles from a mountain center.
+const MOUNTAIN_FALLOFF_RADIUS_MAX: f32 = 0.72;
 
 /// Number of tiles searched around each grid vertex for contributing mountain
 /// tiles. Must be `>= ceil(MOUNTAIN_FALLOFF_RADIUS_MAX)`.
-const MOUNTAIN_SEARCH_RADIUS_TILES: usize = 2;
+const MOUNTAIN_SEARCH_RADIUS_TILES: usize = 1;
 
 /// Radius in tile units of the rounded summit plateau at each mountain center.
-const MOUNTAIN_SUMMIT_PLATEAU_RADIUS: f32 = 0.12;
+const MOUNTAIN_SUMMIT_PLATEAU_RADIUS: f32 = 0.05;
+
+/// Radius in tile units around wall tiles within which non-wall vertex heights
+/// smoothstep-lerp down to `0.0`. Vertices on wall tiles stay exactly `0.0`.
+pub const WALL_BLEND_RADIUS: f32 = 0.35;
+
+/// Width in tile units of the band below the falloff radius over which the
+/// domain warp fades out, so warped lift never extends past the falloff radius.
+const MOUNTAIN_DOMAIN_WARP_FADE_BAND: f32 = 0.2;
 
 /// Smooth-max blend width as a fraction of the tallest contributing peak.
 ///
@@ -76,10 +105,13 @@ const MOUNTAIN_SUMMIT_PLATEAU_RADIUS: f32 = 0.12;
 const MOUNTAIN_RIDGE_BLEND_RATIO: f32 = 0.4;
 
 /// Relative ridge noise amplitude applied across mountain elevations.
-const MOUNTAIN_RIDGE_AMPLITUDE_RATIO: f32 = 0.18;
+///
+/// Together with [`MOUNTAIN_DETAIL_AMPLITUDE_RATIO`] the total mountain height
+/// is bounded by `MOUNTAIN_FOOTHILL_MAX_HEIGHT * 1.17 < 0.65`.
+const MOUNTAIN_RIDGE_AMPLITUDE_RATIO: f32 = 0.12;
 
 /// Relative amplitude of high-frequency rocky detail noise on mountain flanks.
-const MOUNTAIN_DETAIL_AMPLITUDE_RATIO: f32 = 0.07;
+const MOUNTAIN_DETAIL_AMPLITUDE_RATIO: f32 = 0.05;
 
 /// Spatial frequency of rocky mountain detail noise.
 const MOUNTAIN_DETAIL_FREQUENCY: f64 = 1.6;
@@ -89,7 +121,7 @@ const MOUNTAIN_DETAIL_SEED_OFFSET: u32 = 0x85EB_CA6B;
 
 /// Maximum domain-warp displacement in tile units applied before measuring
 /// distances to mountain centers, breaking up perfectly radial silhouettes.
-const MOUNTAIN_DOMAIN_WARP_AMPLITUDE: f32 = 0.15;
+const MOUNTAIN_DOMAIN_WARP_AMPLITUDE: f32 = 0.10;
 
 /// Spatial frequency of the mountain domain-warp noise.
 const MOUNTAIN_DOMAIN_WARP_FREQUENCY: f64 = 0.9;
@@ -176,17 +208,20 @@ impl TerrainHeightField {
     /// Elevation rules strictly separate `(tile.wall_type, terrain_def.mesh_style)`:
     /// - Wall tiles (`WallType::Normal`, `WallType::Torch`, `WallType::Door`) pin
     ///   every incident grid vertex to `0.0`, ignoring `tile.visual.height`.
+    ///   Non-wall vertices within [`WALL_BLEND_RADIUS`] tiles of a wall tile
+    ///   smoothstep-lerp their elevation to `0.0`, avoiding tears at wall borders.
     /// - `TerrainMeshStyle::Water` tiles depress the terrain bed to
     ///   [`WATER_BED_ELEVATION`] (`-0.15`) and clamp shoreline vertices to `<= 0.0`.
     /// - `TerrainMeshStyle::Flat` tiles (including `TERRAIN_FOREST`) use
     ///   `tile.visual.y_offset.unwrap_or(0.0)` and add deterministic `Fbm<Perlin>`
     ///   micro-relief only when `map.is_outdoor` is `true`.
-    /// - `TerrainMeshStyle::Mountain` tiles rise smoothly to
-    ///   `tile.visual.height.unwrap_or(terrain_def.height)` with ridge noise.
-    ///   Each mountain tile contributes a domain-warped radial falloff whose
-    ///   radius grows with peak height; overlapping falloffs are merged with a
-    ///   polynomial smooth maximum so adjacent mountain tiles form continuous
-    ///   ridges instead of isolated cones.
+    /// - `TerrainMeshStyle::Mountain` tiles rise to a low foothill of
+    ///   `(peak * 0.18).min(`[`MOUNTAIN_FOOTHILL_MAX_HEIGHT`]`)` where `peak` is
+    ///   `tile.visual.height.unwrap_or(terrain_def.height)`, with bounded ridge
+    ///   noise (total `<= 0.65`). Each mountain tile contributes a domain-warped
+    ///   radial falloff of radius `0.55..=0.72` tiles; overlapping falloffs are
+    ///   merged with a polynomial smooth maximum. No lift extends beyond
+    ///   `0.72` tiles from a mountain tile center.
     ///
     /// # Examples
     ///
@@ -328,6 +363,7 @@ impl TerrainHeightField {
                 }
 
                 let wx = gx as f32 * inv_subdiv;
+                let wall_blend = wall_blend_factor(&tile_specs, map_w, map_h, wx, wz);
 
                 // Bilinearly blend the 4 surrounding tile centers for base elevation.
                 let fx = (wx - 0.5).clamp(0.0, max_tx);
@@ -357,7 +393,15 @@ impl TerrainHeightField {
                 for mz in m_tz_min..=m_tz_max {
                     for mx in m_tx_min..=m_tx_max {
                         let peak = tile_specs[mz * map_w + mx].mountain_peak;
-                        if peak <= 0.0 {
+                        let foothill = mountain_foothill_height(peak);
+                        if foothill <= 0.0 {
+                            continue;
+                        }
+                        let radius = mountain_falloff_radius(peak);
+                        let raw_dx = wx - (mx as f32 + 0.5);
+                        let raw_dz = wz - (mz as f32 + 0.5);
+                        let raw_dist = (raw_dx * raw_dx + raw_dz * raw_dz).sqrt();
+                        if raw_dist >= radius {
                             continue;
                         }
                         let (sx, sz) = *warped.get_or_insert_with(|| {
@@ -374,19 +418,26 @@ impl TerrainHeightField {
                         });
                         let dx = sx - (mx as f32 + 0.5);
                         let dz = sz - (mz as f32 + 0.5);
-                        let dist = (dx * dx + dz * dz).sqrt();
+                        let warped_dist = (dx * dx + dz * dz).sqrt();
+                        // Fade the warp out toward the falloff radius so lift
+                        // never extends beyond `radius` from the tile center.
+                        let fade =
+                            ((radius - raw_dist) / MOUNTAIN_DOMAIN_WARP_FADE_BAND).clamp(0.0, 1.0);
+                        let dist = raw_dist + (warped_dist - raw_dist) * fade;
                         let w = mountain_falloff(dist, peak);
                         if w > 0.0 {
-                            blend_peak = blend_peak.max(peak);
+                            blend_peak = blend_peak.max(foothill);
                             mountain_h = smooth_max(
                                 mountain_h,
-                                peak * w,
+                                foothill * w,
                                 MOUNTAIN_RIDGE_BLEND_RATIO * blend_peak,
                             );
                         }
                     }
                 }
 
+                // Smooth-max overshoot must not exceed the tallest foothill.
+                let mountain_h = mountain_h.min(blend_peak);
                 let mountain_total = if mountain_h > 0.0 {
                     let sample = [wx as f64, wz as f64];
                     let ridge = (ridge_fbm.get(sample) as f32).clamp(-1.0, 1.0);
@@ -406,7 +457,7 @@ impl TerrainHeightField {
                     0.0
                 };
 
-                let mut final_h = base_h + mountain_total + relief;
+                let mut final_h = (base_h + mountain_total + relief) * wall_blend;
                 if is_water_incident {
                     final_h = final_h.min(0.0);
                 }
@@ -585,10 +636,51 @@ fn bilerp(v00: f32, v10: f32, v01: f32, v11: f32, tx: f32, tz: f32) -> f32 {
     top + (bottom - top) * tz
 }
 
+/// Returns the terrain foothill height for a mountain tile with `peak` height.
+///
+/// Equals `(peak * 0.18).min(`[`MOUNTAIN_FOOTHILL_MAX_HEIGHT`]`)`, or `0.0` for
+/// non-positive peaks.
+#[inline]
+fn mountain_foothill_height(peak: f32) -> f32 {
+    (peak.max(0.0) * MOUNTAIN_FOOTHILL_PEAK_RATIO).min(MOUNTAIN_FOOTHILL_MAX_HEIGHT)
+}
+
+/// Returns the `0.0..=1.0` wall-proximity blend factor for a vertex at `(wx, wz)`.
+///
+/// `0.0` on or adjacent to a wall tile rect, rising with a smoothstep to `1.0`
+/// at [`WALL_BLEND_RADIUS`] tiles from the nearest wall tile.
+fn wall_blend_factor(
+    tile_specs: &[TileHeightSpec],
+    map_w: usize,
+    map_h: usize,
+    wx: f32,
+    wz: f32,
+) -> f32 {
+    let tx_lo = ((wx - WALL_BLEND_RADIUS).floor().max(0.0) as usize).min(map_w - 1);
+    let tx_hi = ((wx + WALL_BLEND_RADIUS).floor().max(0.0) as usize).min(map_w - 1);
+    let tz_lo = ((wz - WALL_BLEND_RADIUS).floor().max(0.0) as usize).min(map_h - 1);
+    let tz_hi = ((wz + WALL_BLEND_RADIUS).floor().max(0.0) as usize).min(map_h - 1);
+
+    let mut min_dist = WALL_BLEND_RADIUS;
+    for tz in tz_lo..=tz_hi {
+        for tx in tx_lo..=tx_hi {
+            if !tile_specs[tz * map_w + tx].is_wall {
+                continue;
+            }
+            let dx = (tx as f32 - wx).max(wx - (tx as f32 + 1.0)).max(0.0);
+            let dz = (tz as f32 - wz).max(wz - (tz as f32 + 1.0)).max(0.0);
+            min_dist = min_dist.min((dx * dx + dz * dz).sqrt());
+        }
+    }
+
+    let t = (min_dist / WALL_BLEND_RADIUS).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
 /// Returns the radial falloff radius in tile units for a mountain of `peak` height.
 ///
-/// Taller peaks get broader bases so flank slopes stay bounded, capped at
-/// [`MOUNTAIN_FALLOFF_RADIUS_MAX`].
+/// Taller peaks get slightly broader bases, always within
+/// `MOUNTAIN_FALLOFF_RADIUS_BASE..=`[`MOUNTAIN_FALLOFF_RADIUS_MAX`].
 #[inline]
 fn mountain_falloff_radius(peak: f32) -> f32 {
     (MOUNTAIN_FALLOFF_RADIUS_BASE + peak.max(0.0) * MOUNTAIN_FALLOFF_RADIUS_PER_HEIGHT)
@@ -778,8 +870,8 @@ mod tests {
 
         let mountain_center_h = field.sample(2.5, 2.5);
         assert!(
-            mountain_center_h > 2.0,
-            "Expected TERRAIN_MOUNTAIN center > 2.0, got {mountain_center_h}"
+            (0.4..=0.65).contains(&mountain_center_h),
+            "Expected TERRAIN_MOUNTAIN foothill center in 0.4..=0.65, got {mountain_center_h}"
         );
 
         let water_center_h = field.sample(7.5, 2.5);
@@ -817,17 +909,19 @@ mod tests {
 
         let field = TerrainHeightField::from_map(&map, &db, DEFAULT_TERRAIN_SUBDIVISIONS);
 
-        // The saddle midway between the two mountain centers must stay high so
-        // adjacent mountain tiles read as one continuous ridge, not two cones.
+        // The saddle midway between the two mountain centers must be filled
+        // above a single mountain's falloff so adjacent foothills form a ridge.
+        let foothill = mountain_foothill_height(peak);
+        let solo_saddle = foothill * mountain_falloff(0.5, peak);
         let saddle_h = field.sample(4.0, 3.5);
         assert!(
-            saddle_h >= 0.5 * peak,
-            "Expected ridge saddle >= {} between adjacent mountains, got {saddle_h}",
-            0.5 * peak
+            saddle_h > 0.7 * solo_saddle,
+            "Expected ridge saddle > {} between adjacent mountains, got {saddle_h}",
+            0.7 * solo_saddle
         );
         let left_h = field.sample(3.5, 3.5);
         let right_h = field.sample(4.5, 3.5);
-        assert!(left_h > 0.5 * peak && right_h > 0.5 * peak);
+        assert!(left_h > 0.7 * foothill && right_h > 0.7 * foothill);
     }
 
     #[test]
@@ -853,8 +947,8 @@ mod tests {
         let spacing = 1.0 / subdiv as f32;
 
         assert!(
-            field.sample(6.5, 6.5) > 0.7 * peak,
-            "Tall mountain summit must still reach most of its peak height"
+            field.sample(6.5, 6.5) > 0.7 * mountain_foothill_height(peak),
+            "Tall mountain summit must still reach most of its foothill height"
         );
 
         let mut max_slope = 0.0_f32;
@@ -871,12 +965,91 @@ mod tests {
             }
         }
 
-        // A 0.70-tile radius cone (the previous behaviour) produced slopes of
-        // roughly 10 height units per tile for a 5.0 peak.
         assert!(
-            max_slope < 8.0,
-            "Expected bounded mountain flank slope < 8.0, got {max_slope}"
+            max_slope < 1.5,
+            "Expected bounded mountain foothill slope < 1.5, got {max_slope}"
         );
+    }
+
+    #[test]
+    fn test_option_m1_mountain_foothill_keeps_walkable_neighbors_gentle_and_blends_walls() {
+        let db = builtin_terrain_db();
+        let mut map = Map::new(
+            8,
+            "M1".to_string(),
+            "Option M1 foothill test".to_string(),
+            14,
+            14,
+        );
+        map.is_outdoor = false;
+
+        // Tall isolated mountain, an adjacent pair, and a mountain beside a wall.
+        let mountains = [(3, 3), (9, 3), (10, 3), (6, 10)];
+        for &(x, z) in &mountains {
+            if let Some(tile) = map.get_tile_mut(Position::new(x, z)) {
+                tile.terrain = TERRAIN_MOUNTAIN;
+                tile.visual.height = Some(8.0);
+            }
+        }
+        let wall: (usize, usize) = (7, 10);
+        if let Some(tile) = map.get_tile_mut(Position::new(wall.0 as i32, wall.1 as i32)) {
+            tile.wall_type = WallType::Normal;
+        }
+
+        let subdiv = DEFAULT_TERRAIN_SUBDIVISIONS;
+        let field = TerrainHeightField::from_map(&map, &db, subdiv);
+        let s = subdiv as usize;
+        let spacing = 1.0 / subdiv as f32;
+
+        let mut max_height = 0.0_f32;
+        for gz in 0..field.grid_rows {
+            for gx in 0..field.grid_cols {
+                let h = field.vertex_height(gx, gz);
+                max_height = max_height.max(h);
+                let (wx, wz) = (gx as f32 * spacing, gz as f32 * spacing);
+                let nearest = mountains
+                    .iter()
+                    .map(|&(mx, mz)| {
+                        let dx = wx - (mx as f32 + 0.5);
+                        let dz = wz - (mz as f32 + 0.5);
+                        (dx * dx + dz * dz).sqrt()
+                    })
+                    .fold(f32::MAX, f32::min);
+                if nearest > MOUNTAIN_FALLOFF_RADIUS_MAX + 1e-4 {
+                    assert_eq!(
+                        h, 0.0,
+                        "Vertex ({gx}, {gz}) beyond {MOUNTAIN_FALLOFF_RADIUS_MAX} tiles got mountain bleed {h}"
+                    );
+                }
+            }
+        }
+        assert!(
+            max_height > 0.4 && max_height <= 0.65,
+            "Foothill max height must be in 0.4..=0.65, got {max_height}"
+        );
+
+        // Wall vertices stay exactly 0.0 and transitions have bounded slope.
+        for gz in (wall.1 * s)..=((wall.1 + 1) * s) {
+            for gx in (wall.0 * s)..=((wall.0 + 1) * s) {
+                assert_eq!(field.vertex_height(gx, gz), 0.0);
+            }
+        }
+        let mut max_slope = 0.0_f32;
+        for gz in 0..field.grid_rows - 1 {
+            for gx in 0..field.grid_cols - 1 {
+                let h = field.vertex_height(gx, gz);
+                for (nx, nz) in [(gx + 1, gz), (gx, gz + 1)] {
+                    max_slope = max_slope.max((field.vertex_height(nx, nz) - h).abs() / spacing);
+                }
+            }
+        }
+        assert!(
+            max_slope < 2.5,
+            "Expected bounded wall-transition slope < 2.5, got {max_slope}"
+        );
+        // The vertex just outside the wall blend radius is not forced to zero.
+        let near_wall = field.vertex_height(wall.0 * s - 1, wall.1 * s + s / 2);
+        assert!(near_wall > 0.0 && near_wall < 0.65);
     }
 
     #[test]
@@ -891,6 +1064,8 @@ mod tests {
     fn test_mountain_falloff_radius_scales_with_peak_and_is_capped() {
         assert!(mountain_falloff_radius(5.0) > mountain_falloff_radius(2.0));
         assert_eq!(mountain_falloff_radius(100.0), MOUNTAIN_FALLOFF_RADIUS_MAX);
+        assert_eq!(mountain_falloff_radius(0.0), MOUNTAIN_FALLOFF_RADIUS_BASE);
+        assert_eq!(MOUNTAIN_FALLOFF_RADIUS_MAX, 0.72);
         assert!(MOUNTAIN_FALLOFF_RADIUS_MAX <= MOUNTAIN_SEARCH_RADIUS_TILES as f32);
         assert_eq!(mountain_falloff(0.0, 3.0), 1.0);
         assert_eq!(mountain_falloff(mountain_falloff_radius(3.0), 3.0), 0.0);

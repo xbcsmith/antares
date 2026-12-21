@@ -177,15 +177,15 @@ architectural modules with world-space ground weathering.
 Rule: As each deliverable is completed, update its checkbox from `[ ]` to `[x]`
 and append `(completed)`.
 
-- [ ] `src/game/systems/proc_mesh_core.rs` implemented and exported with all
-      shared procedural primitives and unit tests.
-- [ ] `src/game/systems/terrain_height.rs` updated to Option M1 foothill heights
-      and smooth wall-border elevation blending.
-- [ ] `src/game/systems/terrain_splat_material.rs` and
+- [x] `src/game/systems/proc_mesh_core.rs` implemented and exported with all
+      shared procedural primitives and unit tests. (completed)
+- [x] `src/game/systems/terrain_height.rs` updated to Option M1 foothill heights
+      and smooth wall-border elevation blending. (completed)
+- [x] `src/game/systems/terrain_splat_material.rs` and
       `assets/shaders/terrain_splat.wgsl` updated with `cliff_layer_index` slope
-      override and corrected UDN triplanar normal math.
-- [ ] `src/game/systems/procedural_mountains.rs` created and wired into
-      `src/game/systems/map.rs` for all 4 `RockVariant`s.
+      override and corrected UDN triplanar normal math. (completed)
+- [x] `src/game/systems/procedural_mountains.rs` created and wired into
+      `src/game/systems/map.rs` for all 4 `RockVariant`s. (completed)
 - [ ] Phase 1 unit tests and doctests passing.
 
 #### 1.6 Success Criteria

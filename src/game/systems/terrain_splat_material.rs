@@ -13,7 +13,9 @@
 
 use crate::domain::types::{Position, TerrainId};
 use crate::domain::world::Map;
-use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
+use crate::domain::world::terrain::{
+    TERRAIN_MOUNTAIN, TERRAIN_STONE, TerrainDatabase, TerrainMeshStyle,
+};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -47,8 +49,9 @@ pub const TERRAIN_SPLAT_SHADER_SOURCE: &str =
 /// Default triplanar projection sharpness exponent for steep mountain slopes.
 pub const DEFAULT_TRIPLANAR_SHARPNESS: f32 = 4.0;
 
-/// Default cosine of the slope angle where triplanar cliff projection begins (`world_normal.y < 0.75`).
-pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.75;
+/// Default cosine of the slope angle where triplanar cliff projection begins
+/// (`abs(world_normal.y) < 0.82`, roughly a 35° cliff onset).
+pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.82;
 
 /// Registers [`TERRAIN_SPLAT_SHADER_HANDLE`] in `shaders` from the embedded WGSL source.
 ///
@@ -91,6 +94,10 @@ pub struct TerrainSplatUniform {
     pub triplanar_sharpness: f32,
     /// Cosine threshold (`world_normal.y < triplanar_slope_cos`) triggering cliff triplanar UVs.
     pub triplanar_slope_cos: f32,
+    /// Texture-array layer displayed on steep slopes (Mountain, else Stone, else `0`).
+    pub cliff_layer_index: u32,
+    /// Explicit padding so the following `[Vec4; 8]` arrays stay 16-byte aligned.
+    pub _pad_cliff: u32,
     /// Packed `uv_scale` values for up to 32 terrain layers (`[Vec4; 8]`).
     pub uv_scales: [Vec4; 8],
     /// Packed `roughness` values for up to 32 terrain layers (`[Vec4; 8]`).
@@ -105,6 +112,8 @@ impl Default for TerrainSplatUniform {
             splatting_enabled: 1,
             triplanar_sharpness: DEFAULT_TRIPLANAR_SHARPNESS,
             triplanar_slope_cos: DEFAULT_TRIPLANAR_SLOPE_COS,
+            cliff_layer_index: 0,
+            _pad_cliff: 0,
             uv_scales: [Vec4::ONE; 8],
             roughness_values: [Vec4::splat(0.85); 8],
         }
@@ -136,6 +145,8 @@ impl TerrainSplatUniform {
             splatting_enabled: u32::from(splatting_enabled),
             triplanar_sharpness: DEFAULT_TRIPLANAR_SHARPNESS,
             triplanar_slope_cos: DEFAULT_TRIPLANAR_SLOPE_COS,
+            cliff_layer_index: mapping.cliff_layer(),
+            _pad_cliff: 0,
             uv_scales,
             roughness_values,
         }
@@ -199,6 +210,16 @@ impl TerrainLayerMapping {
     /// Returns the number of mapped terrain layers (always `>= 2` for valid 2D array textures).
     pub fn layer_count(&self) -> usize {
         self.ordered_ids.len().max(2)
+    }
+
+    /// Resolves the layer shown on steep cliff faces.
+    ///
+    /// Prefers the `TERRAIN_MOUNTAIN` layer, then `TERRAIN_STONE`, then `0`.
+    pub fn cliff_layer(&self) -> u32 {
+        [TERRAIN_MOUNTAIN, TERRAIN_STONE]
+            .iter()
+            .find_map(|id| self.id_to_layer.get(id).copied())
+            .map_or(0, u32::from)
     }
 
     /// Resolves a [`TerrainId`] to its zero-based array layer index, defaulting to `0`.
@@ -855,6 +876,48 @@ mod tests {
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("@group(#{MATERIAL_BIND_GROUP})"));
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("textureSampleGrad"));
         assert!(TERRAIN_SPLAT_SHADER_SOURCE.contains("textureLoad(control_map"));
+    }
+
+    #[test]
+    fn test_terrain_splat_uniform_cliff_layer_and_triplanar_shader_valid() {
+        let db = builtin_terrain_db();
+        let (mapping, _, _) = build_terrain_layer_atlas(None, &db);
+        let map = Map::new(1, "Cliff".to_string(), String::new(), 2, 2);
+        let uniform = TerrainSplatUniform::from_mapping(&map, &mapping, true);
+        assert_eq!(
+            uniform.cliff_layer_index,
+            u32::from(mapping.layer_for(TERRAIN_MOUNTAIN))
+        );
+        assert!(uniform.cliff_layer_index > 0);
+        assert_eq!(DEFAULT_TRIPLANAR_SLOPE_COS, 0.82);
+
+        // Fallback chain: Mountain -> Stone -> 0.
+        let cases: [(&[(TerrainId, u8)], u32); 4] = [
+            (&[(TERRAIN_STONE, 3), (TERRAIN_MOUNTAIN, 5)], 5),
+            (&[(TERRAIN_STONE, 3)], 3),
+            (&[(TERRAIN_DIRT, 2)], 0),
+            (&[], 0),
+        ];
+        for (entries, expected) in cases {
+            let partial = TerrainLayerMapping {
+                id_to_layer: entries.iter().copied().collect(),
+                ..Default::default()
+            };
+            assert_eq!(partial.cliff_layer(), expected, "entries: {entries:?}");
+        }
+
+        for needle in [
+            "cliff_layer_index",
+            "cliff_factor",
+            "sign_nonzero",
+            "n_zy.z * sign_nonzero(world_n.x)",
+            "n_xy.z * sign_nonzero(world_n.z)",
+        ] {
+            assert!(
+                TERRAIN_SPLAT_SHADER_SOURCE.contains(needle),
+                "terrain_splat.wgsl missing `{needle}`"
+            );
+        }
     }
 
     #[test]

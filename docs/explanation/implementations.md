@@ -6,6 +6,43 @@ history for the full record.
 
 ---
 
+## Environment Rendering Upgrade — Phase 1: Procedural Geometry Core, Option M1 Mountains, Splat Fixes
+
+Implements Phase 1 of `docs/explanation/environment_rendering_upgrade_plan.md`.
+
+- **`src/game/systems/proc_mesh_core.rs`** (new): `ProcMeshLod`,
+  `ProcMeshBuilder` (positions/normals/UV0/UV1/linear-RGBA colours/indices →
+  `Mesh`), `push_parallel_transport_tube` (Bishop frames, arc-length V),
+  `push_icosphere_blob` (ridged-noise displacement, terraces, facet-sharpness
+  normal lerp, top-accent colour), `push_pitched_cluster_cards`,
+  `push_box_beveled`, `push_prism_roof`, and the `splitmix64_*` / noise helpers.
+- **`terrain_height.rs`** (Option M1): mountains lift only low foothills
+  (`MOUNTAIN_FOOTHILL_MAX_HEIGHT = 0.55`, radius `0.55..=0.72` tiles, search
+  radius 1, zero bleed beyond the radius) and wall-adjacent vertices blend to
+  `0.0` over `WALL_BLEND_RADIUS = 0.35` instead of hard-snapping. Note: with
+  the plan's `0.55` height and `0.72` radius the steepest foothill slope is
+  about 50°, not the ~35° quoted in the plan; tests assert the achievable bound.
+- **`terrain_splat_material.rs` / `terrain_splat.wgsl`**: new
+  `cliff_layer_index` (+ `_pad_cliff`) in `TerrainSplatUniform`
+  (`TERRAIN_MOUNTAIN` → `TERRAIN_STONE` → `0`), `DEFAULT_TRIPLANAR_SLOPE_COS =
+  0.82`, corrected UDN triplanar world-space normals, and a cliff-layer mix so
+  steep slopes always show rock.
+- **`procedural_mountains.rs`** (new) and `map.rs` wiring: every
+  `TerrainMeshStyle::Mountain` tile spawns a cached procedural rock cluster
+  (`MountainPeakMarker`, `MapEntity`, `TileCoord`) for all four `RockVariant`s
+  (Jagged spires, Layered strata, Smooth domes, Crystal hex prisms). Clusters
+  sink `0.65` units, interior tiles are `1.25x` taller, snow/moss accents and
+  basal AO are baked into vertex colours, and meshes are shared via
+  `MountainMeshCache` (stored in `ProceduralMeshCache`, ≤ 4 variants per shape).
+  Spawn-time jitter (`±0.15`), XZ scale (`0.90..=1.15`) and 90° yaw (with
+  neighbour-mask remapping) are derived from `splitmix64_seed`. `RockVariant`
+  gained a `Hash` derive for the cache key.
+- Tests: table-driven primitive validity, Option M1 foothill/wall blending,
+  cliff-layer uniform/shader contents, peak grounding/facets/cache reuse, mask
+  rotation round-trips, and a headless `spawn_map` mountain-peak test.
+
+---
+
 ## Migration: Rust 2024 Edition
 
 Moved the `antares` and `campaign_builder` workspace crates from edition 2021

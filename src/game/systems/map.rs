@@ -40,7 +40,7 @@ use crate::game::systems::terrain_splat_material::{
     build_splat_control_and_weight_maps, register_terrain_splat_shader,
 };
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
-use crate::game::systems::{procedural_meshes, vegetation_placement};
+use crate::game::systems::{procedural_meshes, procedural_mountains, vegetation_placement};
 use bevy::ecs::system::SystemParam;
 
 const DEFAULT_NPC_SPRITE_PATH: &str = "sprites/placeholders/npc_placeholder.png";
@@ -2430,6 +2430,14 @@ fn spawn_map(
         // Rate-limit missing species warnings to once per (map_id, species).
         let mut warned_missing_species: HashSet<(types::MapId, u32)> = HashSet::new();
 
+        // Procedural mountain peaks share one matte material per (crystal, tint).
+        let mountain_base_material = terrain_cache
+            .get(crate::domain::world::terrain::TERRAIN_MOUNTAIN)
+            .and_then(|handle| materials.get(handle))
+            .cloned();
+        let mut mountain_materials: HashMap<(bool, Option<[u32; 3]>), Handle<StandardMaterial>> =
+            HashMap::new();
+
         // Iterate over tiles for vegetation and walls (ground/mountain/water geometry
         // is emitted by the TerrainChunk meshes above).
         for y in 0..map.height {
@@ -2443,7 +2451,45 @@ fn spawn_map(
                         def.is_some_and(|d| d.vegetation != TerrainVegetation::None);
                     let is_forest = def.is_some_and(|d| d.vegetation == TerrainVegetation::Forest);
                     match mesh_style {
-                        TerrainMeshStyle::Water | TerrainMeshStyle::Mountain => {}
+                        TerrainMeshStyle::Water => {}
+                        TerrainMeshStyle::Mountain => {
+                            // Option M1: the heightfield only lifts gentle foothills;
+                            // the massif itself is a cached procedural rock cluster.
+                            if let Some(shape) = procedural_mountains::MountainTileShape::from_map(
+                                map,
+                                pos,
+                                &content.0.terrain,
+                            ) {
+                                let tint = tile.visual.color_tint;
+                                let tint_key =
+                                    tint.map(|(r, g, b)| [r.to_bits(), g.to_bits(), b.to_bits()]);
+                                let crystal = shape.rock_variant == world::RockVariant::Crystal;
+                                let material = mountain_materials
+                                    .entry((crystal, tint_key))
+                                    .or_insert_with(|| {
+                                        materials.add(
+                                            procedural_mountains::build_mountain_material(
+                                                mountain_base_material.as_ref(),
+                                                shape.rock_variant,
+                                                tint,
+                                            ),
+                                        )
+                                    })
+                                    .clone();
+                                let wx = x as f32 + TILE_CENTER_OFFSET;
+                                let wz = y as f32 + TILE_CENTER_OFFSET;
+                                procedural_mountains::spawn_mountain_peak(
+                                    &mut commands,
+                                    meshes.as_mut(),
+                                    procedural_cache.mountain_meshes_mut(),
+                                    material,
+                                    map.id,
+                                    pos,
+                                    &shape,
+                                    height_field.sample(wx, wz),
+                                );
+                            }
+                        }
                         TerrainMeshStyle::Flat if has_vegetation => {
                             let vegetation_plan = vegetation_placement::tile_vegetation_plan(
                                 tile,
@@ -8363,6 +8409,48 @@ mod tests {
         assert_eq!(hf.map_id, 1);
         assert_eq!(hf.map_width, 20);
         assert_eq!(hf.map_height, 20);
+    }
+
+    #[test]
+    fn test_spawn_map_mountain_tiles_spawn_procedural_peaks_with_map_entity() {
+        use crate::domain::types::Position;
+        use crate::domain::world::Map;
+        use crate::domain::world::terrain::builtin_terrain_db;
+        use crate::game::systems::procedural_mountains::MountainPeakMarker;
+
+        let mut db = crate::sdk::database::ContentDatabase::new();
+        db.terrain = builtin_terrain_db();
+        let mut map = Map::new(7, "Peaks".into(), "Peaks".into(), 6, 6);
+        for (x, y) in [(2, 2), (3, 2)] {
+            map.get_tile_mut(Position::new(x, y))
+                .expect("tile must exist")
+                .terrain = TERRAIN_MOUNTAIN;
+        }
+
+        let mut game_state = crate::application::GameState::new();
+        game_state.world.add_map(map);
+        game_state.world.set_current_map(7);
+
+        let mut app = make_spawn_app(db);
+        app.insert_resource(GlobalState(game_state));
+        app.insert_resource(TerrainMaterialCache::default());
+        app.update();
+
+        let world = app.world_mut();
+        let mut query = world.query::<(&MountainPeakMarker, &MapEntity, &TileCoord)>();
+        let mut peaks: Vec<(Position, types::MapId)> = query
+            .iter(world)
+            .map(|(marker, map_entity, coord)| {
+                assert_eq!(marker.origin, coord.0);
+                assert_eq!(marker.map_id, map_entity.0);
+                (marker.origin, marker.map_id)
+            })
+            .collect();
+        peaks.sort_by_key(|(p, _)| (p.x, p.y));
+        assert_eq!(
+            peaks,
+            vec![(Position::new(2, 2), 7), (Position::new(3, 2), 7)]
+        );
     }
 
     #[test]

@@ -124,9 +124,25 @@ pub struct ProceduralMeshCache {
     item_ammo: Option<Handle<Mesh>>,
     /// Cached mesh handle for quest-item meshes
     item_quest: Option<Handle<Mesh>>,
+    /// Cached procedural mountain peak meshes (Option M1 hybrid mountains)
+    mountain_meshes: super::procedural_mountains::MountainMeshCache,
 }
 
 impl ProceduralMeshCache {
+    /// Returns the cached procedural mountain peak meshes.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::game::systems::procedural_meshes::ProceduralMeshCache;
+    ///
+    /// let mut cache = ProceduralMeshCache::default();
+    /// assert!(cache.mountain_meshes_mut().is_empty());
+    /// ```
+    pub fn mountain_meshes_mut(&mut self) -> &mut super::procedural_mountains::MountainMeshCache {
+        &mut self.mountain_meshes
+    }
+
     /// Gets or creates a mesh handle for a specific creature mesh part
     ///
     /// # Arguments

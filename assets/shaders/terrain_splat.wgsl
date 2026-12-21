@@ -25,6 +25,8 @@ struct TerrainSplatUniform {
     splatting_enabled: u32,
     triplanar_sharpness: f32,
     triplanar_slope_cos: f32,
+    cliff_layer_index: u32,
+    _pad_cliff: u32,
     uv_scales: array<vec4<f32>, 8>,
     roughness_values: array<vec4<f32>, 8>,
 };
@@ -76,6 +78,25 @@ fn fallback_tangent(world_n: vec3<f32>) -> vec3<f32> {
         abs(world_n.z) > 0.9,
     );
     return normalize(cross(world_n, ref_axis));
+}
+
+// Width of the smoothstep band (in `abs(world_n.y)`) below `triplanar_slope_cos`
+// over which terrain fades from its splat layers to the cliff rock layer.
+const CLIFF_BLEND_BAND: f32 = 0.12;
+
+// Sign that never returns 0 (`sign(0.0) == 0.0` would zero the projected axis).
+fn sign_nonzero(v: f32) -> f32 {
+    return select(-1.0, 1.0, v >= 0.0);
+}
+
+// 0 on gentle slopes (abs(n.y) >= triplanar_slope_cos), ramping to 1 once the
+// surface is `CLIFF_BLEND_BAND` steeper than the onset threshold.
+fn compute_cliff_factor(world_n: vec3<f32>) -> f32 {
+    return 1.0 - smoothstep(
+        params.triplanar_slope_cos - CLIFF_BLEND_BAND,
+        params.triplanar_slope_cos,
+        abs(world_n.y),
+    );
 }
 
 fn sample_stochastic_layer(
@@ -190,17 +211,24 @@ fn sample_layer_with_triplanar(
     let n_zy = unpack_tangent_normal(normal_zy);
     let n_xy = unpack_tangent_normal(normal_xy);
 
-    // Whiteout / UDN triplanar normal blending for steep cliff faces.
-    let n_x = vec3<f32>(
-        abs(n_zy.z) * select(-1.0, 1.0, world_n.x >= 0.0),
-        n_zy.y + world_n.y,
-        n_zy.x + world_n.z,
-    );
-    let n_z = vec3<f32>(
-        n_xy.x + world_n.x,
-        n_xy.y + world_n.y,
-        abs(n_xy.z) * select(-1.0, 1.0, world_n.z >= 0.0),
-    );
+    // UDN triplanar world-space projection. Each projected tangent-space normal
+    // is rotated into world axes: the texture's u/v axes map onto the two world
+    // axes spanning the projection plane and the z (out-of-plane) component maps
+    // onto the projection axis, signed by the face's facing direction.
+    //   zy projection (uv = world.zy): x -> +Z, y -> +Y, z * sign(world_n.x) -> X
+    //   xy projection (uv = world.xy): x -> +X, y -> +Y, z * sign(world_n.z) -> Z
+    let n_x = normalize(vec3<f32>(
+        n_zy.z * sign_nonzero(world_n.x),
+        n_zy.y,
+        n_zy.x,
+    ));
+    let n_z = normalize(vec3<f32>(
+        n_xy.x,
+        n_xy.y,
+        n_xy.z * sign_nonzero(world_n.z),
+    ));
+    // The y (xz) projection is the planar path: `planar_world_n` is the xz-UV
+    // tangent-space normal rotated through the mesh tangent frame, already in world space.
     let tri_n = normalize(n_x * tri_w.x + planar_world_n * tri_w.y + n_z * tri_w.z);
     let world_normal = normalize(mix(planar_world_n, tri_n, cliff_factor));
 
@@ -269,6 +297,9 @@ fn fragment(
     var blended_world_normal = world_n;
     var blended_roughness = 0.85;
 
+    // Steep faces fade to the cliff rock layer so stretched grass never shows on cliffs.
+    let cliff_factor = compute_cliff_factor(world_n);
+
     if params.splatting_enabled == 0u {
         let layer = ids.r;
         let scale = layer_uv_scale(layer);
@@ -296,12 +327,6 @@ fn fragment(
         );
         blended_roughness = tex_n.a;
     } else {
-        let cliff_factor = smoothstep(
-            params.triplanar_slope_cos,
-            params.triplanar_slope_cos - 0.25,
-            abs(world_n.y),
-        );
-
         var accum_color = vec4<f32>(0.0);
         var accum_normal = vec3<f32>(0.0);
         var accum_rough = 0.0;
@@ -382,6 +407,19 @@ fn fragment(
                 tangent_t * n_ts.x + tangent_b * n_ts.y + world_n * n_ts.z,
             );
             blended_roughness = tex_n.a;
+        }
+
+        // Override with the cliff rock layer (always fully triplanar) on steep slopes.
+        if cliff_factor > 0.001 {
+            let cliff = sample_layer_with_triplanar(
+                world_pos, world_n, tangent_t, tangent_b, 1.0, params.cliff_layer_index,
+                ddx_xz, ddy_xz, ddx_xy, ddy_xy, ddx_zy, ddy_zy,
+            );
+            blended_albedo = mix(blended_albedo, cliff.albedo, cliff_factor);
+            blended_world_normal = normalize(
+                mix(blended_world_normal, cliff.world_normal, cliff_factor),
+            );
+            blended_roughness = mix(blended_roughness, cliff.roughness, cliff_factor);
         }
     }
 
