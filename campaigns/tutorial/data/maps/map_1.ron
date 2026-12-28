@@ -4106,9 +4106,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -4127,9 +4127,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -4148,9 +4148,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -4169,9 +4169,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -8171,9 +8171,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -8192,9 +8192,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -8213,9 +8213,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -8234,9 +8234,9 @@
             ),
         ),
         (
-            terrain: 13005,
-            wall_type: Normal,
-            blocked: true,
+            terrain: 13000,
+            wall_type: r#None,
+            blocked: false,
             is_special: false,
             is_dark: false,
             visited: false,
@@ -12791,7 +12791,7 @@
         ),
         (
             x: 1,
-            y: 9,
+            y: 8,
         ): Furniture(
             name: "Blacksmith Workbench",
             furniture_id: Some(16),
@@ -12827,7 +12827,7 @@
         ),
         (
             x: 1,
-            y: 17,
+            y: 16,
         ): Container(
             id: "container_1013",
             name: "Weathered Wooden Hutch",
@@ -12928,7 +12928,7 @@
         ),
         (
             x: 4,
-            y: 9,
+            y: 8,
         ): Container(
             id: "container_3007",
             name: "Merchant Chest",
@@ -12965,7 +12965,7 @@
         ),
         (
             x: 4,
-            y: 17,
+            y: 16,
         ): Container(
             id: "container_4017",
             name: "Locked Chest",

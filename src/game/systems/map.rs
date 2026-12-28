@@ -2878,6 +2878,11 @@ fn spawn_map(
                             );
                             let roof_style = tile.visual.roof_style().unwrap_or(map.roof_style);
 
+                            let wall_surface = terrain_cache
+                                .get(tile.visual.wall_terrain())
+                                .and_then(|h| materials.get(h))
+                                .cloned();
+
                             super::procedural_architecture::spawn_architectural_wall(
                                 &mut commands,
                                 meshes.as_mut(),
@@ -2892,6 +2897,7 @@ fn spawn_map(
                                     roof_style,
                                     snow_coverage: tile.visual.snow_coverage.unwrap_or(0.0),
                                     seed,
+                                    surface: wall_surface,
                                 },
                             );
                         }
@@ -2905,6 +2911,11 @@ fn spawn_map(
                             let roof_style = tile.visual.roof_style().unwrap_or(map.roof_style);
                             let (_, height, _) =
                                 tile.visual.mesh_dimensions(tile.wall_type, terrain_height);
+
+                            let wall_surface = terrain_cache
+                                .get(tile.visual.wall_terrain())
+                                .and_then(|h| materials.get(h))
+                                .cloned();
 
                             super::procedural_architecture::spawn_architectural_wall(
                                 &mut commands,
@@ -2920,6 +2931,7 @@ fn spawn_map(
                                     roof_style,
                                     snow_coverage: tile.visual.snow_coverage.unwrap_or(0.0),
                                     seed,
+                                    surface: wall_surface,
                                 },
                             );
                         }

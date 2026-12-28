@@ -475,11 +475,18 @@ impl LandscapeEditorState {
                                         .with_icon(definition.display_icon())
                                         .with_id(definition.id)
                                         .with_badges(vec![
-                                            MetadataBadge::new(definition.category.name()),
+                                            MetadataBadge::new(definition.category.name())
+                                                .with_color(landscape_category_color(
+                                                    definition.category,
+                                                )),
                                             if definition.mesh_id.is_some() {
-                                                MetadataBadge::new("mesh")
+                                                MetadataBadge::new("mesh").with_color(
+                                                    egui::Color32::from_rgb(50, 150, 220),
+                                                )
                                             } else {
-                                                MetadataBadge::new("procedural")
+                                                MetadataBadge::new("procedural").with_color(
+                                                    egui::Color32::from_rgb(150, 150, 150),
+                                                )
                                             },
                                         ]),
                                 );
@@ -1173,6 +1180,20 @@ fn remove_landscape_mesh_registry_entry(
     fs::write(&path, updated)
         .map(|()| true)
         .map_err(|source| LandscapeFileError::Write { path, source })
+}
+
+/// Returns the badge color used for a landscape category in list rows.
+fn landscape_category_color(category: LandscapeCategory) -> egui::Color32 {
+    match category {
+        LandscapeCategory::Tree => egui::Color32::from_rgb(60, 160, 70),
+        LandscapeCategory::Shrub => egui::Color32::from_rgb(120, 190, 80),
+        LandscapeCategory::Brush => egui::Color32::from_rgb(160, 140, 60),
+        LandscapeCategory::Rock => egui::Color32::from_rgb(140, 140, 150),
+        LandscapeCategory::Grass => egui::Color32::from_rgb(100, 200, 120),
+        LandscapeCategory::GroundCover => egui::Color32::from_rgb(200, 120, 180),
+        LandscapeCategory::Ruin => egui::Color32::from_rgb(180, 120, 60),
+        LandscapeCategory::Custom => egui::Color32::from_rgb(100, 150, 200),
+    }
 }
 
 #[cfg(test)]

@@ -56,7 +56,7 @@ use antares::domain::world::terrain::{
 use antares::domain::world::{
     FurnitureMaterial, FurnitureType, GrassBladeConfig, GrassDensity, LayeredSprite, Map, MapEvent,
     RockVariant, SkyConfig, SpriteLayer, SpriteReference, Tile, TileVisualMetadata, TreeType,
-    WallType, WaterFlowDirection,
+    WallRoofStyle, WallType, WaterFlowDirection,
 };
 use antares::sdk::tool_config::DisplayConfig;
 use egui::{Color32, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, Widget};
@@ -194,6 +194,25 @@ impl EditorTool {
     }
 }
 
+/// Roof styles offered in the SDK roof-style pickers.
+const ROOF_STYLES: [WallRoofStyle; 3] = [
+    WallRoofStyle::Pitched,
+    WallRoofStyle::Crenellated,
+    WallRoofStyle::Flat,
+];
+
+/// Pending architecture edit queued by the inspector's wall controls.
+///
+/// `None` fields mean "leave unchanged"; the inner `Option` is the new value
+/// (`None` = clear the per-tile override and fall back to the map default).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct ArchitectureChange {
+    /// New per-tile roof style override, if the user changed it.
+    pub roof_style: Option<Option<WallRoofStyle>>,
+    /// New per-tile wall-texture terrain override, if the user changed it.
+    pub wall_terrain: Option<Option<TerrainId>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ZoomAction {
     In,
@@ -322,6 +341,8 @@ pub struct MapMetadata {
     /// Per-map sky configuration.  Only relevant when `is_outdoor` is `true`.
     /// `None` means the game engine uses default sky colours.
     pub sky_config: Option<SkyConfig>,
+    /// Default roof style for outdoor walls on this map.
+    pub roof_style: WallRoofStyle,
     /// Connected map IDs and transition positions
     pub connections: Vec<MapConnection>,
     /// Light level (0-100, where 0 is pitch black)
@@ -342,6 +363,7 @@ impl Default for MapMetadata {
             difficulty: 1,
             is_outdoor: false,
             sky_config: None,
+            roof_style: WallRoofStyle::default(),
             connections: Vec::new(),
             light_level: 100,
             music_track: String::new(),
@@ -1259,6 +1281,8 @@ impl VisualMetadataEditor {
             foliage_density: None,
             snow_coverage: None,
             grass_blade_config: None,
+            roof_style: None,
+            wall_terrain: None,
         }
     }
 
@@ -1604,6 +1628,7 @@ impl MapEditorState {
             description: map.description.clone(),
             is_outdoor: map.is_outdoor,
             sky_config: map.sky.clone(),
+            roof_style: map.roof_style,
             tile_visual_metadata: if visual_overrides.is_empty() {
                 None
             } else {
@@ -1665,6 +1690,37 @@ impl MapEditorState {
         self.sync_editor_visual_metadata(pos, metadata);
 
         self.has_changes = true;
+    }
+
+    /// Apply a queued [`ArchitectureChange`] to the selection (or `pos`).
+    ///
+    /// Only wall tiles (`Normal`/`Torch`) are modified.
+    pub fn apply_architecture_change(&mut self, pos: Position, change: ArchitectureChange) {
+        if change == ArchitectureChange::default() {
+            return;
+        }
+        let targets = if self.selected_tiles.is_empty() {
+            vec![pos]
+        } else {
+            self.selected_tiles.clone()
+        };
+        for tile_pos in targets {
+            let Some(tile) = self.map.get_tile_mut(tile_pos) else {
+                continue;
+            };
+            if !matches!(tile.wall_type, WallType::Normal | WallType::Torch) {
+                continue;
+            }
+            if let Some(roof) = change.roof_style {
+                tile.visual.roof_style = roof;
+            }
+            if let Some(terrain) = change.wall_terrain {
+                tile.visual.wall_terrain = terrain;
+            }
+            let updated = tile.visual.clone();
+            self.apply_visual_metadata(tile_pos, &updated);
+        }
+        self.last_loaded_visual_position = None;
     }
 
     /// Synchronize editor metadata cache with a tile's saved visual metadata.
@@ -1984,6 +2040,7 @@ impl MapEditorState {
         map.name = metadata.name.clone();
         map.description = metadata.description.clone();
         map.is_outdoor = metadata.is_outdoor;
+        map.roof_style = metadata.roof_style;
         map.sky = if metadata.is_outdoor {
             metadata.sky_config.clone()
         } else {
@@ -5646,6 +5703,7 @@ impl MapsEditorState {
                 .get_tile(pos)
                 .map(|t| (t.terrain, t.wall_type, t.blocked, t.visual.clone()));
             let mut change_terrain_to: Option<TerrainId> = None;
+            let mut arch_change: Option<ArchitectureChange> = None;
 
             ui.group(|ui| {
                 ui.label(format!("Position: ({}, {})", pos.x, pos.y));
@@ -5684,6 +5742,20 @@ impl MapsEditorState {
                     });
                     ui.label(format!("Wall: {:?}", wall_type));
                     ui.label(format!("Blocked: {}", blocked));
+                    if matches!(wall_type, WallType::Normal | WallType::Torch) {
+                        ui.separator();
+                        ui.label(
+                            egui::RichText::new("🏰 Architecture")
+                                .strong()
+                                .color(egui::Color32::LIGHT_BLUE),
+                        );
+                        arch_change = Some(Self::show_architecture_controls(
+                            ui,
+                            visual,
+                            editor.metadata.roof_style,
+                            data.terrain_db,
+                        ));
+                    }
                     ui.separator();
                     ui.label(
                         egui::RichText::new("🌿 Vegetation Authoring")
@@ -6207,6 +6279,11 @@ impl MapsEditorState {
                 ui.ctx().request_repaint();
             }
 
+            if let Some(change) = arch_change {
+                editor.apply_architecture_change(pos, change);
+                ui.ctx().request_repaint();
+            }
+
             // Visual metadata editor
             ui.separator();
             ui.group(|ui| {
@@ -6372,6 +6449,91 @@ impl MapsEditorState {
         }
 
         requested_open_npc
+    }
+
+    /// Draw roof-style and wall-texture pickers for a wall tile.
+    ///
+    /// Returns the edit the user made this frame (empty when nothing changed).
+    fn show_architecture_controls(
+        ui: &mut Ui,
+        visual: &TileVisualMetadata,
+        map_roof: WallRoofStyle,
+        terrain_db: &TerrainDatabase,
+    ) -> ArchitectureChange {
+        let mut change = ArchitectureChange::default();
+
+        // Roof style: None = inherit the map default.
+        let current_roof = visual.roof_style;
+        let roof_label = match current_roof {
+            Some(style) => format!("{:?}", style),
+            None => format!("Map default ({:?})", map_roof),
+        };
+        ui.horizontal(|ui| {
+            ui.label("Roof:");
+            egui::ComboBox::from_id_salt("inspector_wall_roof_style")
+                .selected_text(roof_label)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(current_roof.is_none(), "Map default")
+                        .clicked()
+                    {
+                        change.roof_style = Some(None);
+                    }
+                    for style in ROOF_STYLES {
+                        ui.push_id(format!("{:?}", style), |ui| {
+                            if ui
+                                .selectable_label(
+                                    current_roof == Some(style),
+                                    format!("{:?}", style),
+                                )
+                                .clicked()
+                            {
+                                change.roof_style = Some(Some(style));
+                            }
+                        });
+                    }
+                });
+        });
+
+        // Wall texture: borrows the texture of a terrain type.
+        let current_terrain = visual.wall_terrain;
+        let terrain_label = |id: TerrainId| {
+            terrain_db
+                .get_by_id(id)
+                .map(|d| d.name.clone())
+                .unwrap_or_else(|| format!("Unknown ({id})"))
+        };
+        let wall_label = match current_terrain {
+            Some(id) => terrain_label(id),
+            None => format!("Default ({})", terrain_label(visual.wall_terrain())),
+        };
+        ui.horizontal(|ui| {
+            ui.label("Wall Texture:");
+            egui::ComboBox::from_id_salt("inspector_wall_texture")
+                .selected_text(wall_label)
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(current_terrain.is_none(), "Default (Stone)")
+                        .clicked()
+                    {
+                        change.wall_terrain = Some(None);
+                    }
+                    let mut defs: Vec<&TerrainDefinition> = terrain_db.all_definitions();
+                    defs.sort_by_key(|d| d.id);
+                    for def in defs {
+                        ui.push_id(def.id, |ui| {
+                            if ui
+                                .selectable_label(current_terrain == Some(def.id), &def.name)
+                                .clicked()
+                            {
+                                change.wall_terrain = Some(Some(def.id));
+                            }
+                        });
+                    }
+                });
+        });
+
+        change
     }
 
     /// Build a compact vegetation summary for the selected tile inspector.
@@ -6704,6 +6866,28 @@ impl MapsEditorState {
             if ui.checkbox(&mut is_outdoor, "Outdoor Map").changed() {
                 editor.set_metadata_is_outdoor(is_outdoor);
                 ui.ctx().request_repaint();
+            }
+
+            // ===== Default roof style (applies to outdoor walls) =====
+            if editor.metadata.is_outdoor {
+                ui.horizontal(|ui| {
+                    ui.label("Default Roof:");
+                    let mut roof = editor.metadata.roof_style;
+                    egui::ComboBox::from_id_salt("map_default_roof_style")
+                        .selected_text(format!("{:?}", roof))
+                        .show_ui(ui, |ui| {
+                            for style in ROOF_STYLES {
+                                ui.push_id(format!("{:?}", style), |ui| {
+                                    ui.selectable_value(&mut roof, style, format!("{:?}", style));
+                                });
+                            }
+                        });
+                    if roof != editor.metadata.roof_style {
+                        editor.metadata.roof_style = roof;
+                        editor.has_changes = true;
+                        ui.ctx().request_repaint();
+                    }
+                });
             }
 
             // ===== Sky Settings (outdoor maps only) =====
@@ -15708,5 +15892,45 @@ mod tests {
         assert!(!state.dialogue_cache_dirty);
         state.invalidate_dialogue_cache();
         assert!(state.dialogue_cache_dirty);
+    }
+
+    #[test]
+    fn test_apply_architecture_change_wall_and_floor_tiles() {
+        let map = Map::new(1, "T".to_string(), "D".to_string(), 3, 3);
+        let mut editor = MapEditorState::new(map);
+        let wall = Position::new(1, 1);
+        let floor = Position::new(2, 2);
+        editor.map.get_tile_mut(wall).unwrap().wall_type = WallType::Normal;
+
+        let change = ArchitectureChange {
+            roof_style: Some(Some(WallRoofStyle::Crenellated)),
+            wall_terrain: Some(Some(TERRAIN_GROUND)),
+        };
+        editor.selected_tiles = vec![wall, floor];
+        editor.apply_architecture_change(wall, change);
+
+        let w = editor.map.get_tile(wall).unwrap();
+        assert_eq!(w.visual.roof_style, Some(WallRoofStyle::Crenellated));
+        assert_eq!(w.visual.wall_terrain, Some(TERRAIN_GROUND));
+        // Non-wall tiles in the selection are untouched.
+        assert_eq!(
+            editor.map.get_tile(floor).unwrap().visual,
+            TileVisualMetadata::default()
+        );
+
+        // Clearing falls back to the map default and drops the cached override.
+        editor.selected_tiles.clear();
+        editor.apply_architecture_change(
+            wall,
+            ArchitectureChange {
+                roof_style: Some(None),
+                wall_terrain: Some(None),
+            },
+        );
+        assert_eq!(
+            editor.map.get_tile(wall).unwrap().visual,
+            TileVisualMetadata::default()
+        );
+        assert!(editor.metadata.tile_visual_metadata.is_none());
     }
 }

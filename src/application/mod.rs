@@ -2242,6 +2242,25 @@ impl GameState {
         self.mode = GameMode::Menu(MenuState::new(prev));
     }
 
+    /// Enters the initial campaign start screen (`New Game` / `Load` / `Exit`).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::application::menu::MenuType;
+    /// use antares::application::{GameMode, GameState};
+    ///
+    /// let mut state = GameState::new();
+    /// state.enter_start_screen();
+    /// assert!(matches!(
+    ///     state.mode,
+    ///     GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.from_start_screen
+    /// ));
+    /// ```
+    pub fn enter_start_screen(&mut self) {
+        self.mode = GameMode::Menu(MenuState::start_screen());
+    }
+
     /// Closes the current modal screen and restores the appropriate prior mode.
     ///
     /// Returns `true` when the current [`GameMode`] was a closeable modal and

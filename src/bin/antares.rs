@@ -494,6 +494,10 @@ impl Plugin for AntaresPlugin {
         );
         game_state.world.party_facing = self.campaign.config.starting_direction;
 
+        // Start on the campaign start screen (New Game / Load / Exit) when
+        // launching a campaign.
+        game_state.enter_start_screen();
+
         // Insert global state and content DB as a resource. Seed the shared
         // deterministic RNG from the game state's persisted seed so that combat
         // and encounter outcomes are reproducible across save/load.

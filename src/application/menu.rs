@@ -43,11 +43,22 @@ pub struct MenuState {
     /// Cleared when a new operation starts. Never persisted.
     #[serde(skip, default)]
     pub status_message: Option<String>,
+
+    /// Whether this menu session originated from the campaign start screen.
+    ///
+    /// When `true`, navigating back from `SaveLoad` returns to
+    /// [`MenuType::StartScreen`] instead of [`MenuType::Main`], and pressing
+    /// Escape on `StartScreen` does not dismiss the screen into exploration.
+    #[serde(default)]
+    pub from_start_screen: bool,
 }
 
 /// Menu screen types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MenuType {
+    /// Initial campaign start screen with New Game / Load / Exit
+    StartScreen,
+
     /// Main menu with Resume/Save/Load/Settings/Quit
     Main,
 
@@ -100,7 +111,37 @@ impl MenuState {
             selected_index: 0,
             save_list: Vec::new(),
             status_message: None,
+            from_start_screen: false,
         }
+    }
+
+    /// Create a new `MenuState` for the initial campaign start screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::application::menu::{MenuState, MenuType};
+    ///
+    /// let ms = MenuState::start_screen();
+    /// assert_eq!(ms.current_submenu, MenuType::StartScreen);
+    /// assert!(ms.from_start_screen);
+    /// assert!(ms.is_start_screen_flow());
+    /// ```
+    pub fn start_screen() -> Self {
+        Self {
+            previous_mode: Box::new(GameMode::Exploration),
+            current_submenu: MenuType::StartScreen,
+            selected_index: 0,
+            save_list: Vec::new(),
+            status_message: None,
+            from_start_screen: true,
+        }
+    }
+
+    /// Returns `true` when this menu session is the campaign start screen or a
+    /// submenu opened from it (such as Load Game).
+    pub fn is_start_screen_flow(&self) -> bool {
+        self.from_start_screen || self.current_submenu == MenuType::StartScreen
     }
 
     /// Get the `GameMode` to return to when closing the menu.
@@ -164,6 +205,7 @@ impl Default for MenuState {
             selected_index: 0,
             save_list: Vec::new(),
             status_message: None,
+            from_start_screen: false,
         }
     }
 }

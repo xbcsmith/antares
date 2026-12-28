@@ -373,7 +373,10 @@ impl ObjectsEditorState {
                             ui,
                             StandardListItemConfig::new(&entry.definition.name)
                                 .selected(selected)
-                                .with_badges(vec![MetadataBadge::new(&entry.name)]),
+                                .with_badges(vec![
+                                    MetadataBadge::new(&entry.name)
+                                        .with_color(egui::Color32::from_rgb(100, 150, 200)),
+                                ]),
                         );
                         if clicked {
                             pending_selection = Some(idx);

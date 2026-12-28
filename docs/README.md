@@ -19,6 +19,9 @@ Welcome to the Antares RPG documentation. This guide will help you  find what yo
 - [Creating Campaigns](tutorials/creating_campaigns.md) - Comprehensive campaign tutorial
 
 **How-To Guides** (Task-oriented - Solve specific problems):
+- [Creating Character Portraits](how-to/create_character_portraits.md) - HUD and full-length character portraits
+- [Creating Dialogue Trees](how-to/create_dialogue_trees.md) - Branching RON dialogue authoring and validation
+- [Implementing NPC Combat Triggers](how-to/implement_npc_combat_trigger.md) - Flag-driven NPC-to-monster combat swaps
 - [Creating Maps](how-to/creating_maps.md) - Map creation guide
 - [Using Quest and Dialogue Tools](how-to/using_quest_and_dialogue_tools.md) - Quest/dialogue editing
 - [Using SDK Tools](how-to/using_sdk_tools.md) - SDK command-line tools

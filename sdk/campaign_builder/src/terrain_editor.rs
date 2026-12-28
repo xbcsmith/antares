@@ -355,12 +355,36 @@ impl TerrainEditorState {
                                     .with_icon("🗺")
                                     .with_id(def.id)
                                     .with_badges(vec![
-                                        MetadataBadge::new(mesh_style_name(def.mesh_style)),
-                                        MetadataBadge::new(vegetation_name(def.vegetation)),
+                                        MetadataBadge::new(mesh_style_name(def.mesh_style))
+                                            .with_color(match def.mesh_style {
+                                                TerrainMeshStyle::Flat => {
+                                                    egui::Color32::from_rgb(160, 130, 80)
+                                                }
+                                                TerrainMeshStyle::Water => {
+                                                    egui::Color32::from_rgb(60, 130, 220)
+                                                }
+                                                TerrainMeshStyle::Mountain => {
+                                                    egui::Color32::from_rgb(140, 140, 150)
+                                                }
+                                            }),
+                                        MetadataBadge::new(vegetation_name(def.vegetation))
+                                            .with_color(match def.vegetation {
+                                                TerrainVegetation::None => {
+                                                    egui::Color32::from_rgb(150, 150, 150)
+                                                }
+                                                TerrainVegetation::GrassCover => {
+                                                    egui::Color32::from_rgb(100, 200, 120)
+                                                }
+                                                TerrainVegetation::Forest => {
+                                                    egui::Color32::from_rgb(40, 140, 60)
+                                                }
+                                            }),
                                         if def.blocked {
                                             MetadataBadge::new("blocked")
+                                                .with_color(egui::Color32::from_rgb(200, 80, 80))
                                         } else {
                                             MetadataBadge::new("passable")
+                                                .with_color(egui::Color32::from_rgb(100, 200, 100))
                                         },
                                     ]),
                             );

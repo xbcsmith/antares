@@ -78,6 +78,10 @@ pub struct ArchitecturalWallConfig {
     pub snow_coverage: f32,
     /// Deterministic per-tile seed for window and variation placement.
     pub seed: u64,
+    /// Optional textured surface (typically cloned from the terrain material
+    /// cache for the tile's wall terrain). When `None`, the flat
+    /// warm-sandstone fallback is used.
+    pub surface: Option<StandardMaterial>,
 }
 
 impl Default for ArchitecturalWallConfig {
@@ -90,6 +94,7 @@ impl Default for ArchitecturalWallConfig {
             roof_style: WallRoofStyle::default(),
             snow_coverage: 0.0,
             seed: 0,
+            surface: None,
         }
     }
 }
@@ -244,6 +249,36 @@ fn wall_material() -> StandardMaterial {
     }
 }
 
+/// Builds the wall material from an optional textured `surface`.
+///
+/// A supplied surface keeps its `base_color_texture`; its colour is replaced by
+/// a neutral light tint and roughness is set
+/// to the matte architectural value. `None` yields [`wall_material`].
+///
+/// # Examples
+///
+/// ```
+/// use antares::game::systems::procedural_architecture::wall_surface_material;
+/// use bevy::prelude::*;
+///
+/// let fallback = wall_surface_material(None);
+/// assert!(fallback.base_color_texture.is_none());
+///
+/// let src = StandardMaterial { base_color_texture: Some(Handle::default()), ..default() };
+/// let m = wall_surface_material(Some(&src));
+/// assert!(m.base_color_texture.is_some());
+/// ```
+pub fn wall_surface_material(surface: Option<&StandardMaterial>) -> StandardMaterial {
+    let Some(src) = surface else {
+        return wall_material();
+    };
+    let mut mat = src.clone();
+    mat.base_color = Color::srgb(0.85, 0.85, 0.85);
+    mat.perceptual_roughness = 0.88;
+    mat.reflectance = 0.08;
+    mat
+}
+
 /// Spawns a fully-formed architectural wall entity at the given tile position.
 ///
 /// The entity receives:
@@ -295,7 +330,7 @@ pub fn spawn_architectural_wall(
     build_wall_mesh(&mut builder, &config);
 
     let mesh_handle = meshes.add(builder.finish());
-    let mat_handle = materials.add(wall_material());
+    let mat_handle = materials.add(wall_surface_material(config.surface.as_ref()));
 
     let transform = Transform::from_xyz(
         position.x as f32 + TILE_CENTER_OFFSET,
@@ -462,6 +497,7 @@ mod tests {
                 roof_style,
                 snow_coverage: 0.0,
                 seed: 42,
+                surface: None,
             };
             let mut builder = crate::game::systems::proc_mesh_core::ProcMeshBuilder::new();
             // Build the mesh geometry directly (test the builder logic, not Bevy entity spawning)

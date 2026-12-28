@@ -30,6 +30,13 @@ use bevy::prelude::*;
 #[derive(Component, Debug)]
 pub struct MenuRoot;
 
+/// Marker component for the campaign start screen panel
+///
+/// Attached to the centered container on the initial campaign launch screen
+/// (Antares icon, title, campaign name, New Game / Load / Exit).
+#[derive(Component, Debug)]
+pub struct StartScreenPanel;
+
 /// Marker component for the main menu panel
 ///
 /// This identifies the primary action panel (Resume / Save / Load / Settings / Quit).
@@ -82,6 +89,8 @@ pub enum MenuButton {
     Cancel,
     /// Select a save slot by index
     SelectSave(usize),
+    /// Start the freshly initialized campaign from the start screen
+    StartNewGame,
     /// Start a new game
     NewGame,
     /// Delete a save game
@@ -295,6 +304,46 @@ pub const TITLE_TEXT_COLOR: Color = Color::srgb(0.96, 0.76, 0.02);
 
 /// Accent / separator color — orange-gold rim colour from the icon
 pub const MENU_ACCENT_COLOR: Color = Color::srgb(0.96, 0.76, 0.02);
+
+// ============================================================================
+// Start Screen UI Constants
+// ============================================================================
+
+/// Full-screen opaque background color for the campaign start screen
+pub const START_SCREEN_BG_COLOR: Color = Color::srgb(0.07, 0.07, 0.07);
+
+/// Width and height (in logical pixels) of the Antares icon on the start screen
+pub const START_SCREEN_ICON_SIZE: f32 = 140.0;
+
+/// Title font size ("Antares") on the start screen
+pub const START_SCREEN_TITLE_FONT_SIZE: f32 = 48.0;
+
+/// Campaign name subtitle font size on the start screen
+pub const START_SCREEN_SUBTITLE_FONT_SIZE: f32 = 18.0;
+
+/// Campaign name subtitle text color on the start screen
+pub const START_SCREEN_SUBTITLE_COLOR: Color = Color::srgb(0.62, 0.62, 0.62);
+
+/// Start screen button width in pixels
+pub const START_SCREEN_BUTTON_WIDTH: f32 = 240.0;
+
+/// Start screen button height in pixels
+pub const START_SCREEN_BUTTON_HEIGHT: f32 = 44.0;
+
+/// Vertical spacing between start screen buttons in pixels
+pub const START_SCREEN_BUTTON_SPACING: f32 = 12.0;
+
+/// Start screen button font size
+pub const START_SCREEN_BUTTON_FONT_SIZE: f32 = 18.0;
+
+/// Start screen button background color when idle
+pub const START_SCREEN_BUTTON_NORMAL_COLOR: Color = Color::srgb(0.20, 0.20, 0.20);
+
+/// Start screen button background color when hovered or keyboard-selected
+pub const START_SCREEN_BUTTON_HOVER_COLOR: Color = Color::srgb(0.32, 0.32, 0.32);
+
+/// Start screen button label text color
+pub const START_SCREEN_BUTTON_TEXT_COLOR: Color = Color::srgb(0.88, 0.88, 0.88);
 
 // ============================================================================
 // Tests

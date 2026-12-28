@@ -6,6 +6,35 @@ history for the full record.
 
 ---
 
+## Campaign Start Screen (`menu.rs`, `antares.rs`)
+
+### What changed
+
+- **Start Screen State (`src/application/menu.rs`, `src/application/mod.rs`)**:
+  - Added `MenuType::StartScreen` and `MenuState::from_start_screen` (with
+    `MenuState::start_screen()` and `MenuState::is_start_screen_flow()`).
+  - Added `GameState::enter_start_screen()`.
+- **Start Screen UI (`src/game/components/menu.rs`, `src/game/systems/menu.rs`)**:
+  - Added `StartScreenPanel`, `MenuButton::StartNewGame`, and start-screen
+    layout/color constants matching the Acrux dark launch screen style.
+  - Embedded `assets/icons/antares_sun.png` (`include_bytes!`) and decoded it
+    into a Bevy `Image` asset so the circular Antares icon always renders for
+    every campaign regardless of `BEVY_ASSET_ROOT`.
+  - Implemented `spawn_start_screen` with the Antares icon, `"Antares"` title,
+    active campaign name subtitle, and stacked `"New Game"`, `"Load"`, and
+    `"Exit"` buttons (mouse + keyboard Arrow/Enter/Backspace support).
+  - Updated `spawn_save_load_menu` so opening Load from the start screen uses
+    the opaque start-screen background, `"LOAD GAME"` heading, omits `"Save"`,
+    and returns to `StartScreen` on `"Back"` / `Backspace` / `Escape`.
+- **Startup & Guards (`src/bin/antares.rs`, `src/game/systems/input/menu_toggle.rs`, `src/game/systems/ui.rs`)**:
+  - `AntaresPlugin::build` enters `StartScreen` on campaign launch.
+  - `toggle_menu_state` keeps `Escape` from dismissing `StartScreen` into
+    exploration and returns from `SaveLoad` back to `StartScreen`.
+  - `sync_game_log_panel_visibility` hides the game log panel while in the
+    start-screen flow.
+
+---
+
 ## Map Rendering Integration — Phases 2–4 (`map.rs` multi-phase wiring)
 
 ### What changed
@@ -2306,3 +2335,24 @@ cargo check --all-targets --all-features                → 0 errors
 cargo clippy --all-targets --all-features -- -D warnings → 0 warnings
 cargo nextest run --all-features                        → all tests pass
 ```
+
+## Wall Textures and Roof Styles in the SDK Map Editor
+
+**Problem**: After the environment rendering upgrade, architectural walls used a
+flat untextured sandstone material (stone texture lost), and neither
+`roof_style` nor any wall surface could be authored in the Campaign Builder.
+
+**Changes**:
+
+- `TileVisualMetadata.wall_terrain: Option<TerrainId>` (+ `wall_terrain()`
+  accessor, default `TERRAIN_STONE`) selects the terrain whose texture skins a
+  wall tile. Omitted from RON when unset.
+- `ArchitecturalWallConfig.surface` carries a textured `StandardMaterial`;
+  `wall_surface_material` keeps its `base_color_texture` and applies matte
+  roughness. `spawn_map` fills it from `TerrainMaterialCache`; with no cached
+  material the old sandstone fallback is used.
+- SDK map editor: map-level "Default Roof" picker (outdoor maps), and an
+  "Architecture" inspector section for Normal/Torch wall tiles with per-tile
+  Roof (map default / Pitched / Crenellated / Flat) and Wall Texture (any
+  terrain) pickers. Edits apply to the multi-selection and are skipped for
+  non-wall tiles (`MapEditorState::apply_architecture_change`).

@@ -12,8 +12,10 @@
 //! - Settings menu with volume sliders
 //! - Proper cleanup when exiting menu mode
 
+use bevy::asset::RenderAssetUsages;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use chrono::Local;
 
 use crate::application::GameMode;
@@ -30,6 +32,30 @@ use crate::game::systems::ui_helpers::{BODY_FONT_SIZE, text_style_with_font};
 /// Bevy resolves paths relative to `BEVY_ASSET_ROOT` (the campaign dir), so the
 /// path must include the `assets/` subdirectory prefix.
 const ANTARES_ICON_PATH: &str = "assets/icons/antares_icon.png";
+
+/// Embedded PNG bytes for the Antares sun icon displayed on the campaign start
+/// screen. Embedding ensures the icon always renders for every campaign,
+/// regardless of whether the campaign directory copies the icon into its own
+/// `assets/icons/` folder.
+const ANTARES_SUN_ICON_BYTES: &[u8] = include_bytes!("../../../assets/icons/antares_sun.png");
+
+/// Decodes the embedded Antares start-screen icon PNG into a Bevy [`Image`].
+fn decode_start_screen_icon() -> Result<Image, image::ImageError> {
+    let dynamic = image::load_from_memory(ANTARES_SUN_ICON_BYTES)?;
+    let rgba = dynamic.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    Ok(Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        rgba.into_raw(),
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::RENDER_WORLD,
+    ))
+}
 
 /// Plugin for the in-game menu system
 pub struct MenuPlugin;
@@ -256,11 +282,14 @@ fn submenu_transition_cleanup(
     *previous_submenu = Some(current_submenu);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn menu_setup(
     mut commands: Commands,
     global_state: Res<GlobalState>,
     asset_server: Res<AssetServer>,
     font_handles: Res<CampaignFontHandles>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut start_icon_handle: bevy::ecs::system::Local<Option<Handle<Image>>>,
     existing_menu: Query<Entity, With<MenuRoot>>,
     children_query: Query<&Children>,
 ) {
@@ -310,6 +339,37 @@ fn menu_setup(
     let menu_font: Option<Handle<Font>> = font_handles.game_menu_font.clone();
 
     match menu_state.current_submenu {
+        MenuType::StartScreen => {
+            debug!(
+                "menu_setup: spawning StartScreen (selected_index={})",
+                menu_state.selected_index
+            );
+            if start_icon_handle.is_none()
+                && let Some(ref mut image_assets) = images
+            {
+                match decode_start_screen_icon() {
+                    Ok(icon_img) => {
+                        *start_icon_handle = Some(image_assets.add(icon_img));
+                    }
+                    Err(e) => {
+                        warn!("Failed to decode embedded start screen icon: {}", e);
+                    }
+                }
+            }
+            let campaign_name = global_state
+                .0
+                .campaign
+                .as_ref()
+                .map(|c| c.name.as_str())
+                .unwrap_or("Antares");
+            spawn_start_screen(
+                &mut commands,
+                menu_state,
+                campaign_name,
+                start_icon_handle.clone(),
+                menu_font,
+            );
+        }
         MenuType::Main => {
             debug!(
                 "menu_setup: spawning Main menu (selected_index={})",
@@ -329,6 +389,137 @@ fn menu_setup(
             spawn_settings_menu(&mut commands, &global_state.0, menu_font)
         }
     }
+}
+
+/// Spawn the full-screen campaign start screen (`New Game` / `Load` / `Exit`).
+fn spawn_start_screen(
+    commands: &mut Commands,
+    menu_state: &MenuState,
+    campaign_name: &str,
+    icon_handle: Option<Handle<Image>>,
+    font: Option<Handle<Font>>,
+) {
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(START_SCREEN_BG_COLOR),
+            ZIndex(100),
+            MenuRoot,
+        ))
+        .with_children(|parent| {
+            parent
+                .spawn((
+                    Node {
+                        position_type: PositionType::Relative,
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        row_gap: Val::Px(8.0),
+                        ..default()
+                    },
+                    StartScreenPanel,
+                ))
+                .with_children(|panel| {
+                    // Antares icon
+                    if let Some(handle) = icon_handle {
+                        panel.spawn((
+                            Node {
+                                width: Val::Px(START_SCREEN_ICON_SIZE),
+                                height: Val::Px(START_SCREEN_ICON_SIZE),
+                                margin: UiRect::bottom(Val::Px(12.0)),
+                                ..default()
+                            },
+                            ImageNode::new(handle),
+                        ));
+                    }
+
+                    // Title: "Antares"
+                    panel.spawn((
+                        Text::new("Antares"),
+                        text_style_with_font(
+                            font.clone(),
+                            START_SCREEN_TITLE_FONT_SIZE,
+                            Color::WHITE,
+                        ),
+                    ));
+
+                    // Subtitle: active campaign name
+                    panel.spawn((
+                        Node {
+                            margin: UiRect::bottom(Val::Px(28.0)),
+                            ..default()
+                        },
+                        Text::new(campaign_name.to_string()),
+                        text_style_with_font(
+                            font.clone(),
+                            START_SCREEN_SUBTITLE_FONT_SIZE,
+                            START_SCREEN_SUBTITLE_COLOR,
+                        ),
+                    ));
+
+                    // Stacked action buttons: New Game, Load, Exit
+                    panel
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(START_SCREEN_BUTTON_SPACING),
+                            ..default()
+                        })
+                        .with_children(|button_col| {
+                            let buttons = [
+                                (MenuButton::StartNewGame, "New Game", 0),
+                                (MenuButton::LoadGame, "Load", 1),
+                                (MenuButton::Quit, "Exit", 2),
+                            ];
+
+                            for (btn_type, btn_text, btn_idx) in &buttons {
+                                let is_selected = menu_state.selected_index == *btn_idx;
+                                let bg_color = if is_selected {
+                                    START_SCREEN_BUTTON_HOVER_COLOR
+                                } else {
+                                    START_SCREEN_BUTTON_NORMAL_COLOR
+                                };
+
+                                button_col
+                                    .spawn((
+                                        Button,
+                                        Node {
+                                            width: Val::Px(START_SCREEN_BUTTON_WIDTH),
+                                            height: Val::Px(START_SCREEN_BUTTON_HEIGHT),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            border_radius: BorderRadius::all(Val::Px(4.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(bg_color),
+                                        *btn_type,
+                                    ))
+                                    .with_children(|button_root| {
+                                        button_root.spawn((
+                                            Text::new((*btn_text).to_string()),
+                                            text_style_with_font(
+                                                font.clone(),
+                                                START_SCREEN_BUTTON_FONT_SIZE,
+                                                START_SCREEN_BUTTON_TEXT_COLOR,
+                                            ),
+                                        ));
+                                    });
+                            }
+                        });
+                });
+        });
+
+    debug!(
+        "Spawned start screen UI (campaign: {}, selected_index: {})",
+        campaign_name, menu_state.selected_index
+    );
 }
 
 /// Spawn the main menu UI
@@ -512,6 +703,17 @@ fn spawn_save_load_menu(
     menu_state: &MenuState,
     font: Option<Handle<Font>>,
 ) {
+    let overlay_bg = if menu_state.from_start_screen {
+        START_SCREEN_BG_COLOR
+    } else {
+        Color::srgba(0.0, 0.0, 0.0, 0.5)
+    };
+    let title_text = if menu_state.from_start_screen {
+        "LOAD GAME"
+    } else {
+        "SAVE / LOAD GAME"
+    };
+
     commands
         .spawn((
             Node {
@@ -522,7 +724,7 @@ fn spawn_save_load_menu(
                 align_items: AlignItems::Center,
                 ..default()
             },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.5)),
+            BackgroundColor(overlay_bg),
             ZIndex(100),
             MenuRoot,
         ))
@@ -554,7 +756,7 @@ fn spawn_save_load_menu(
                         })
                         .with_children(|title| {
                             title.spawn((
-                                Text::new("SAVE / LOAD GAME"),
+                                Text::new(title_text),
                                 text_style_with_font(font.clone(), TITLE_FONT_SIZE, Color::WHITE),
                             ));
                         });
@@ -712,26 +914,32 @@ fn spawn_save_load_menu(
                             ..default()
                         })
                         .with_children(|buttons| {
-                            buttons
-                                .spawn((
-                                    Button,
-                                    Node {
-                                        width: Val::Px(BUTTON_WIDTH / 4.0 - 10.0),
-                                        height: Val::Px(BUTTON_HEIGHT),
-                                        justify_content: JustifyContent::Center,
-                                        align_items: AlignItems::Center,
-                                        border_radius: BorderRadius::all(Val::Px(4.0)),
-                                        ..default()
-                                    },
-                                    BackgroundColor(BUTTON_NORMAL_COLOR),
-                                    MenuButton::Confirm,
-                                ))
-                                .with_children(|button_root| {
-                                    button_root.spawn((
-                                        Text::new("Save"),
-                                        text_style_with_font(font.clone(), 18.0, BUTTON_TEXT_COLOR),
-                                    ));
-                                });
+                            if !menu_state.from_start_screen {
+                                buttons
+                                    .spawn((
+                                        Button,
+                                        Node {
+                                            width: Val::Px(BUTTON_WIDTH / 4.0 - 10.0),
+                                            height: Val::Px(BUTTON_HEIGHT),
+                                            justify_content: JustifyContent::Center,
+                                            align_items: AlignItems::Center,
+                                            border_radius: BorderRadius::all(Val::Px(4.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(BUTTON_NORMAL_COLOR),
+                                        MenuButton::Confirm,
+                                    ))
+                                    .with_children(|button_root| {
+                                        button_root.spawn((
+                                            Text::new("Save"),
+                                            text_style_with_font(
+                                                font.clone(),
+                                                18.0,
+                                                BUTTON_TEXT_COLOR,
+                                            ),
+                                        ));
+                                    });
+                            }
 
                             buttons
                                 .spawn((
@@ -1631,7 +1839,12 @@ fn handle_button_press(
         MenuButton::Back => {
             if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
                 debug!("Back pressed");
-                menu_state.set_submenu(MenuType::Main);
+                let target = if menu_state.from_start_screen {
+                    MenuType::StartScreen
+                } else {
+                    MenuType::Main
+                };
+                menu_state.set_submenu(target);
             }
         }
         MenuButton::Confirm => {
@@ -1664,6 +1877,10 @@ fn handle_button_press(
                 debug!("Selected save slot: {}", index);
                 menu_state.selected_index = *index;
             }
+        }
+        MenuButton::StartNewGame => {
+            debug!("Start New Game pressed from start screen");
+            global_state.0.mode = GameMode::Exploration;
         }
         MenuButton::NewGame => {
             debug!("New Game pressed");
@@ -1731,13 +1948,18 @@ fn handle_button_press(
         MenuButton::Cancel => {
             debug!("Cancel pressed");
             if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
+                let target = if menu_state.from_start_screen {
+                    MenuType::StartScreen
+                } else {
+                    MenuType::Main
+                };
                 match menu_state.current_submenu {
                     MenuType::Settings => {
                         debug!("Settings reset - returning to main menu");
-                        menu_state.set_submenu(MenuType::Main);
+                        menu_state.set_submenu(target);
                     }
                     _ => {
-                        menu_state.set_submenu(MenuType::Main);
+                        menu_state.set_submenu(target);
                     }
                 }
             }
@@ -1997,17 +2219,23 @@ fn apply_settings(
     }
 }
 
-/// Update button colors based on selection
+/// Update button colors based on selection and hover state
 fn update_button_colors(
-    mut button_query: Query<(&MenuButton, &mut BackgroundColor)>,
+    mut button_query: Query<(&MenuButton, Option<&Interaction>, &mut BackgroundColor)>,
     global_state: Res<GlobalState>,
 ) {
     let GameMode::Menu(menu_state) = &global_state.0.mode else {
         return;
     };
 
-    for (button, mut bg_color) in button_query.iter_mut() {
+    for (button, interaction, mut bg_color) in button_query.iter_mut() {
         let button_index = match menu_state.current_submenu {
+            MenuType::StartScreen => match button {
+                MenuButton::StartNewGame => Some(0),
+                MenuButton::LoadGame => Some(1),
+                MenuButton::Quit => Some(2),
+                _ => None,
+            },
             MenuType::Main => match button {
                 MenuButton::Resume => Some(0),
                 MenuButton::NewGame => Some(1),
@@ -2025,7 +2253,18 @@ fn update_button_colors(
         };
 
         if let Some(idx) = button_index {
-            if idx == menu_state.selected_index {
+            let hovered = matches!(
+                interaction,
+                Some(Interaction::Hovered | Interaction::Pressed)
+            );
+            let highlighted = idx == menu_state.selected_index || hovered;
+            if menu_state.current_submenu == MenuType::StartScreen {
+                *bg_color = BackgroundColor(if highlighted {
+                    START_SCREEN_BUTTON_HOVER_COLOR
+                } else {
+                    START_SCREEN_BUTTON_NORMAL_COLOR
+                });
+            } else if highlighted {
                 *bg_color = BackgroundColor(BUTTON_HOVER_COLOR);
             } else {
                 *bg_color = BackgroundColor(BUTTON_NORMAL_COLOR);
@@ -2053,6 +2292,8 @@ fn handle_menu_keyboard(
                 menu_state.current_submenu,
                 menu_state.selected_index,
                 match menu_state.current_submenu {
+                    // Start screen has three items: New Game, Load, Exit
+                    MenuType::StartScreen => 3,
                     // There are six items on the main menu: Resume, New Game, Save, Load, Settings, Quit
                     MenuType::Main => 6,
                     MenuType::SaveLoad => menu_state.save_list.len().max(1),
@@ -2067,10 +2308,15 @@ fn handle_menu_keyboard(
 
     // Handle keyboard input
     if keyboard.just_pressed(KeyCode::Backspace) {
-        if let GameMode::Menu(menu_state) = &mut global_state.0.mode
-            && menu_state.current_submenu != MenuType::Main
-        {
-            menu_state.set_submenu(MenuType::Main);
+        if let GameMode::Menu(menu_state) = &mut global_state.0.mode {
+            let root_submenu = if menu_state.from_start_screen {
+                MenuType::StartScreen
+            } else {
+                MenuType::Main
+            };
+            if menu_state.current_submenu != root_submenu {
+                menu_state.set_submenu(root_submenu);
+            }
         }
         return;
     }
@@ -2092,6 +2338,21 @@ fn handle_menu_keyboard(
     if keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space) {
         // Handle selection based on current menu state
         match submenu {
+            MenuType::StartScreen => {
+                let sel_button = match selected_index {
+                    0 => MenuButton::StartNewGame,
+                    1 => MenuButton::LoadGame,
+                    2 => MenuButton::Quit,
+                    _ => return,
+                };
+                handle_button_press(
+                    &sel_button,
+                    &mut global_state,
+                    save_manager.as_deref(),
+                    game_log.as_deref_mut(),
+                    combat_res.as_deref_mut(),
+                );
+            }
             MenuType::Main => {
                 // Map the selected index to the corresponding MenuButton and reuse the unified handler.
                 let sel_button = match selected_index {
@@ -2830,5 +3091,84 @@ mod tests {
             FontSource::Handle(Handle::default()),
             "menu_font = None must produce default TextFont handle"
         );
+    }
+
+    #[test]
+    fn test_decode_start_screen_icon_succeeds() {
+        let image = decode_start_screen_icon().expect("embedded antares_sun.png should decode");
+        assert!(image.width() > 0);
+        assert!(image.height() > 0);
+    }
+
+    #[test]
+    fn test_start_screen_button_transitions() {
+        // New Game transitions directly to Exploration.
+        let mut gs = GlobalState(GameState::new());
+        gs.0.enter_start_screen();
+        handle_button_press(&MenuButton::StartNewGame, &mut gs, None, None, None);
+        assert!(matches!(gs.0.mode, GameMode::Exploration));
+
+        // Load opens SaveLoad while preserving from_start_screen, and Back returns to StartScreen.
+        gs.0.enter_start_screen();
+        handle_button_press(&MenuButton::LoadGame, &mut gs, None, None, None);
+        assert!(matches!(
+            gs.0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::SaveLoad && ms.from_start_screen
+        ));
+        handle_button_press(&MenuButton::Back, &mut gs, None, None, None);
+        assert!(matches!(
+            gs.0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.from_start_screen
+        ));
+    }
+
+    #[test]
+    fn test_start_screen_keyboard_navigation_and_selection() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        let mut state = GameState::new();
+        state.enter_start_screen();
+        app.insert_resource(GlobalState(state));
+        app.insert_resource(ButtonInput::<KeyCode>::default());
+        app.add_systems(Update, handle_menu_keyboard);
+
+        // Down arrow moves selection 0 -> 1 (Load).
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::ArrowDown);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+
+        assert!(matches!(
+            app.world().resource::<GlobalState>().0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.selected_index == 1
+        ));
+
+        // Enter activates Load -> SaveLoad submenu.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Enter);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .clear();
+
+        assert!(matches!(
+            app.world().resource::<GlobalState>().0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::SaveLoad && ms.from_start_screen
+        ));
+
+        // Backspace returns to StartScreen.
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::Backspace);
+        app.update();
+
+        assert!(matches!(
+            app.world().resource::<GlobalState>().0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.from_start_screen
+        ));
     }
 }

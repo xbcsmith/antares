@@ -530,6 +530,13 @@ pub struct TileVisualMetadata {
     /// Per-tile roof style override (overrides map-level `roof_style` if set).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roof_style: Option<WallRoofStyle>,
+
+    /// Terrain whose texture is used for this tile's architectural wall
+    /// surface (default: [`crate::domain::world::TERRAIN_STONE`]).
+    ///
+    /// Only consulted for `WallType::Normal` / `WallType::Torch` tiles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wall_terrain: Option<TerrainId>,
 }
 
 impl TileVisualMetadata {
@@ -695,6 +702,7 @@ impl TileVisualMetadata {
             || self.foliage_density.is_some()
             || self.snow_coverage.is_some()
             || self.roof_style.is_some()
+            || self.wall_terrain.is_some()
     }
 
     /// Get effective scale (defaults to 1.0)
@@ -904,6 +912,24 @@ impl TileVisualMetadata {
     /// ```
     pub fn roof_style(&self) -> Option<WallRoofStyle> {
         self.roof_style
+    }
+
+    /// Returns the terrain whose texture skins this tile's wall, falling back
+    /// to [`crate::domain::world::TERRAIN_STONE`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::domain::world::{TileVisualMetadata, TERRAIN_SAND, TERRAIN_STONE};
+    ///
+    /// let mut meta = TileVisualMetadata::default();
+    /// assert_eq!(meta.wall_terrain(), TERRAIN_STONE);
+    /// meta.wall_terrain = Some(TERRAIN_SAND);
+    /// assert_eq!(meta.wall_terrain(), TERRAIN_SAND);
+    /// ```
+    pub fn wall_terrain(&self) -> TerrainId {
+        self.wall_terrain
+            .unwrap_or(crate::domain::world::terrain::TERRAIN_STONE)
     }
 }
 

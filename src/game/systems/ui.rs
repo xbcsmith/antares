@@ -637,7 +637,10 @@ fn sync_game_log_panel_visibility(
     let in_fullscreen_log = global_state
         .as_ref()
         .is_some_and(|state| matches!(state.0.mode, GameMode::GameLog));
-    let should_show = ui_state.visible && !in_combat && !in_fullscreen_log;
+    let in_start_screen = global_state.as_ref().is_some_and(
+        |state| matches!(state.0.mode, GameMode::Menu(ref ms) if ms.is_start_screen_flow()),
+    );
+    let should_show = ui_state.visible && !in_combat && !in_fullscreen_log && !in_start_screen;
 
     for mut visibility in &mut panel_query {
         *visibility = if should_show {

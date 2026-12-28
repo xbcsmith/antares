@@ -424,6 +424,7 @@ fn test_visual_metadata_serialization_roundtrip() {
         snow_coverage: None,
         grass_blade_config: None,
         roof_style: None,
+        wall_terrain: None,
     };
 
     // Serialize to RON
@@ -523,6 +524,7 @@ fn test_map_round_trip_preserves_visual() {
         snow_coverage: None,
         grass_blade_config: None,
         roof_style: None,
+        wall_terrain: None,
     };
 
     // Serialize to RON
