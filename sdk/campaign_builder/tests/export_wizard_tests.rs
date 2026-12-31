@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use campaign_builder::packager::{
-    increment_version, ExportWizard, ExportWizardStep, VersionIncrement,
+    ExportWizard, ExportWizardStep, VersionIncrement, increment_version,
 };
 
 /// Returns the path to the stable `data/test_campaign` fixture directory.

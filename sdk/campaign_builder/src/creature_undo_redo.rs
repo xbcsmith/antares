@@ -386,23 +386,25 @@ impl CreatureUndoRedoManager {
 
     /// Undo the last command
     pub fn undo(&mut self, creature: &mut CreatureDefinition) -> Result<(), CreatureCommandError> {
-        if let Some(command) = self.stack.pop_undo() {
-            command.undo(creature)?;
-            self.stack.push_to_redo(command);
-            Ok(())
-        } else {
-            Err(CreatureCommandError::NothingToUndo)
+        match self.stack.pop_undo() {
+            Some(command) => {
+                command.undo(creature)?;
+                self.stack.push_to_redo(command);
+                Ok(())
+            }
+            _ => Err(CreatureCommandError::NothingToUndo),
         }
     }
 
     /// Redo the last undone command
     pub fn redo(&mut self, creature: &mut CreatureDefinition) -> Result<(), CreatureCommandError> {
-        if let Some(command) = self.stack.pop_redo() {
-            command.execute(creature)?;
-            self.stack.push_to_undo(command);
-            Ok(())
-        } else {
-            Err(CreatureCommandError::NothingToRedo)
+        match self.stack.pop_redo() {
+            Some(command) => {
+                command.execute(creature)?;
+                self.stack.push_to_undo(command);
+                Ok(())
+            }
+            _ => Err(CreatureCommandError::NothingToRedo),
         }
     }
 

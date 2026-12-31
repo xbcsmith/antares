@@ -3,9 +3,9 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_condition_selector, dispatch_list_action, handle_reload, show_standard_list_item,
     DispatchActionState, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig,
-    ToolbarAction, TwoColumnLayout,
+    ToolbarAction, TwoColumnLayout, autocomplete_condition_selector, dispatch_list_action,
+    handle_reload, show_standard_list_item,
 };
 use antares::domain::conditions::ConditionDefinition;
 use antares::domain::magic::types::{
@@ -119,15 +119,15 @@ impl SpellsEditorState {
                 if !search_lower.is_empty() && !spell.name.to_lowercase().contains(&search_lower) {
                     return false;
                 }
-                if let Some(school) = self.filter_school {
-                    if spell.school != school {
-                        return false;
-                    }
+                if let Some(school) = self.filter_school
+                    && spell.school != school
+                {
+                    return false;
                 }
-                if let Some(level) = self.filter_level {
-                    if spell.level != level {
-                        return false;
-                    }
+                if let Some(level) = self.filter_level
+                    && spell.level != level
+                {
+                    return false;
                 }
                 true
             })
@@ -433,11 +433,11 @@ impl SpellsEditorState {
         // Handle action button clicks after closures
         if let Some(action) = action_requested {
             if action == ItemAction::Edit {
-                if let Some(idx) = self.selected_spell {
-                    if idx < spells.len() {
-                        self.mode = SpellsEditorMode::Edit;
-                        self.edit_buffer = spells[idx].clone();
-                    }
+                if let Some(idx) = self.selected_spell
+                    && idx < spells.len()
+                {
+                    self.mode = SpellsEditorMode::Edit;
+                    self.edit_buffer = spells[idx].clone();
                 }
             } else {
                 let mut dispatch_state = DispatchActionState {
@@ -784,10 +784,10 @@ impl SpellsEditorState {
                     if ui.button("💾 Save").clicked() {
                         if is_add {
                             spells.push(self.edit_buffer.clone());
-                        } else if let Some(idx) = self.selected_spell {
-                            if idx < spells.len() {
-                                spells[idx] = self.edit_buffer.clone();
-                            }
+                        } else if let Some(idx) = self.selected_spell
+                            && idx < spells.len()
+                        {
+                            spells[idx] = self.edit_buffer.clone();
                         }
                         self.save_spells(
                             spells,
@@ -1158,11 +1158,11 @@ impl SpellsEditorState {
             let spells_path = dir.join(spells_file);
 
             // Create parent directories if necessary
-            if let Some(parent) = spells_path.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    *status_message = format!("Failed to create directory: {}", e);
-                    return;
-                }
+            if let Some(parent) = spells_path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create directory: {}", e);
+                return;
             }
 
             match ron::ser::to_string_pretty(spells, Default::default()) {

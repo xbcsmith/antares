@@ -18,8 +18,8 @@ use crate::domain::races::{
     RaceDatabase, RaceDefinition, Resistances, SizeCategory, StatModifiers,
 };
 use crate::sdk::cli::editor_helpers::{
-    filter_valid_proficiencies, filter_valid_tags, input_multistring_values, read_line, truncate,
-    STANDARD_ITEM_TAGS, STANDARD_PROFICIENCY_IDS,
+    STANDARD_ITEM_TAGS, STANDARD_PROFICIENCY_IDS, filter_valid_proficiencies, filter_valid_tags,
+    input_multistring_values, read_line, truncate,
 };
 use clap::Args;
 use std::io::{self, Write};
@@ -529,11 +529,11 @@ impl RaceEditor {
         print!("Saving to {}... ", self.file_path.display());
         io::stdout().flush().unwrap();
 
-        if let Some(parent) = self.file_path.parent() {
-            if let Err(e) = std::fs::create_dir_all(parent) {
-                println!("\nFailed to create directory: {}", e);
-                return false;
-            }
+        if let Some(parent) = self.file_path.parent()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            println!("\nFailed to create directory: {}", e);
+            return false;
         }
 
         // Normalized to match the class editor serialization config.

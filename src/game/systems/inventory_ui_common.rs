@@ -256,7 +256,7 @@ pub(crate) fn find_text_pos(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::game::systems::ui_helpers::{root_ui, selectable_row, RowHighlight};
+    use crate::game::systems::ui_helpers::{RowHighlight, root_ui, selectable_row};
 
     #[test]
     fn test_item_row_with_actions_reserves_button_space_without_overlap() {

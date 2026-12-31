@@ -563,11 +563,10 @@ impl Monster {
                         attribute: attr,
                         value,
                     } = effect
+                        && attr == attribute
                     {
-                        if attr == attribute {
-                            let modified = (*value as f32 * active.magnitude).round() as i16;
-                            total_modifier = total_modifier.saturating_add(modified);
-                        }
+                        let modified = (*value as f32 * active.magnitude).round() as i16;
+                        total_modifier = total_modifier.saturating_add(modified);
                     }
                 }
             }
@@ -585,10 +584,10 @@ impl Monster {
         for active in &self.active_conditions {
             if let Some(def) = condition_defs.iter().find(|d| d.id == active.condition_id) {
                 for effect in &def.effects {
-                    if let crate::domain::conditions::ConditionEffect::StatusEffect(s) = effect {
-                        if s == status {
-                            return true;
-                        }
+                    if let crate::domain::conditions::ConditionEffect::StatusEffect(s) = effect
+                        && s == status
+                    {
+                        return true;
                     }
                 }
             }

@@ -291,13 +291,13 @@ impl CreatureVariation {
         }
 
         // Validate scale override is positive
-        if let Some(scale) = self.scale_override {
-            if scale <= 0.0 {
-                return Err(ValidationError::OutOfRange(format!(
-                    "Scale override must be positive, got {}",
-                    scale
-                )));
-            }
+        if let Some(scale) = self.scale_override
+            && scale <= 0.0
+        {
+            return Err(ValidationError::OutOfRange(format!(
+                "Scale override must be positive, got {}",
+                scale
+            )));
         }
 
         // Validate mesh scale overrides are positive
@@ -560,10 +560,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Color override mesh index 5 out of bounds"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Color override mesh index 5 out of bounds")
+        );
     }
 
     #[test]
@@ -574,10 +576,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Scale override mesh index 10 out of bounds"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Scale override mesh index 10 out of bounds")
+        );
     }
 
     #[test]
@@ -588,10 +592,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Scale override must be positive"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Scale override must be positive")
+        );
     }
 
     #[test]
@@ -602,10 +608,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Scale override must be positive"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Scale override must be positive")
+        );
     }
 
     #[test]
@@ -616,10 +624,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("must have all positive components"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("must have all positive components")
+        );
     }
 
     #[test]
@@ -630,10 +640,12 @@ mod tests {
 
         let result = variation.validate(&base);
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("must have all positive components"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("must have all positive components")
+        );
     }
 
     #[test]

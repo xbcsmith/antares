@@ -38,8 +38,8 @@
 use eframe::egui;
 use egui::text::LayoutJob;
 use egui::{Context, FontId, Id, Key, Modifiers, Popup, PopupCloseBehavior, TextEdit, Widget};
-use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
+use fuzzy_matcher::skim::SkimMatcherV2;
 use std::cmp::Reverse;
 
 /// Used to set properties on the internal [`TextEdit`].

@@ -289,8 +289,8 @@ mod tests {
     use crate::domain::types::Position;
     use crate::domain::world::{DroppedItem as DomainDroppedItem, Map};
     use crate::game::systems::item_world_events::{
-        despawn_picked_up_item_system, load_map_dropped_items_system, ItemDroppedEvent,
-        ItemPickedUpEvent,
+        ItemDroppedEvent, ItemPickedUpEvent, despawn_picked_up_item_system,
+        load_map_dropped_items_system,
     };
 
     // ───────────────────────────────────────────────────────────────────────

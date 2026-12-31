@@ -703,10 +703,10 @@ pub fn experience_for_level_class(
     base_xp: u64,
     xp_multiplier: f64,
 ) -> u64 {
-    if let Some(db) = db {
-        if let Some(xp) = db.threshold_for_class(class_id, level) {
-            return xp;
-        }
+    if let Some(db) = db
+        && let Some(xp) = db.threshold_for_class(class_id, level)
+    {
+        return xp;
     }
     experience_for_level_parametric(level, base_xp, xp_multiplier)
 }

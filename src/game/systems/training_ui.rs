@@ -42,19 +42,19 @@
 //! Pressing **Escape**, clicking **Leave Training Grounds**, or successfully
 //! training all eligible members returns to [`GameMode::Exploration`].
 
-use crate::application::resources::{perform_training_service, GameContent};
 use crate::application::GameMode;
 use crate::application::TrainingState;
+use crate::application::resources::{GameContent, perform_training_service};
 use crate::domain::character::{Character, Party};
 use crate::domain::levels::LevelDatabase;
 use crate::domain::progression::experience_for_level_with_config;
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui::GameLog;
 use crate::game::systems::ui_helpers::{
-    gated_button, selectable_row, title_bar_with_hints, RowHighlight,
+    RowHighlight, gated_button, selectable_row, title_bar_with_hints,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 use rand::rng;
 
 // ── Marker component ──────────────────────────────────────────────────────────

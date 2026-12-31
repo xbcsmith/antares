@@ -9,9 +9,9 @@
 //! modification time, length or selected scene changes.
 
 use crate::mesh_bounds::{
-    adjust_for_glb, fit_scale, inline_bounds, inspect_glb_file, placement_profile,
-    posed_definition, size_in_game, snap_y_offset, uses_glb, validate_glb_path, GlbInspection,
-    MeshBounds, MeshBoundsError, PlacementContext, FIT_TILE_TARGET,
+    FIT_TILE_TARGET, GlbInspection, MeshBounds, MeshBoundsError, PlacementContext, adjust_for_glb,
+    fit_scale, inline_bounds, inspect_glb_file, placement_profile, posed_definition, size_in_game,
+    snap_y_offset, uses_glb, validate_glb_path,
 };
 use crate::mesh_store::MeshKind;
 use antares::domain::visual::{CreatureDefinition, DEFAULT_GLB_AXIS_SCALE};
@@ -111,12 +111,11 @@ pub fn validate_mesh_edit(
         return Ok(());
     };
     validate_glb_path(path)?;
-    if let Some(dir) = campaign_dir {
-        if let Ok(inspection) = inspect_glb_file(&dir.join(path), definition.glb_scene_index) {
-            if let Err(error @ MeshBoundsError::NoScene { .. }) = inspection.bounds {
-                return Err(error.into());
-            }
-        }
+    if let Some(dir) = campaign_dir
+        && let Ok(inspection) = inspect_glb_file(&dir.join(path), definition.glb_scene_index)
+        && let Err(error @ MeshBoundsError::NoScene { .. }) = inspection.bounds
+    {
+        return Err(error.into());
     }
     Ok(())
 }
@@ -202,10 +201,10 @@ impl GlbCache {
             length: metadata.len(),
             scene_index,
         };
-        if let Some((cached, result)) = &self.entry {
-            if *cached == key {
-                return result.clone();
-            }
+        if let Some((cached, result)) = &self.entry
+            && *cached == key
+        {
+            return result.clone();
         }
         self.parses += 1;
         let result = inspect_glb_file(path, scene_index);
@@ -415,11 +414,11 @@ impl MeshDefinitionEditorState {
                             .suffix(" tiles"),
                     );
                     let fit = ui.add_enabled(measurement.posed.is_ok(), egui::Button::new("Fit"));
-                    if fit.clicked() {
-                        if let Ok(bounds) = &measurement.posed {
-                            self.apply_fit(definition, bounds, context);
-                            ui.ctx().request_repaint();
-                        }
+                    if fit.clicked()
+                        && let Ok(bounds) = &measurement.posed
+                    {
+                        self.apply_fit(definition, bounds, context);
+                        ui.ctx().request_repaint();
                     }
                 });
                 ui.end_row();
@@ -435,12 +434,12 @@ impl MeshDefinitionEditorState {
                         glb && measurement.model.is_ok(),
                         egui::Button::new("Snap to floor"),
                     );
-                    if snap.clicked() {
-                        if let Ok(bounds) = &measurement.model {
-                            definition.glb_y_offset = snap_y_offset(bounds);
-                            self.message = None;
-                            ui.ctx().request_repaint();
-                        }
+                    if snap.clicked()
+                        && let Ok(bounds) = &measurement.model
+                    {
+                        definition.glb_y_offset = snap_y_offset(bounds);
+                        self.message = None;
+                        ui.ctx().request_repaint();
                     }
                 });
                 ui.end_row();
@@ -508,16 +507,16 @@ impl MeshDefinitionEditorState {
                         .on_disabled_hover_text(
                             "A GLB file needs an open campaign and no inline meshes",
                         );
-                    if browse.clicked() {
-                        if let Some(dir) = context.campaign_dir {
-                            let picked = rfd::FileDialog::new()
-                                .add_filter("Binary glTF", &["glb"])
-                                .set_directory(dir.join("assets"))
-                                .pick_file();
-                            if let Some(picked) = picked {
-                                self.set_glb_file(definition, dir, &picked);
-                                ui.ctx().request_repaint();
-                            }
+                    if browse.clicked()
+                        && let Some(dir) = context.campaign_dir
+                    {
+                        let picked = rfd::FileDialog::new()
+                            .add_filter("Binary glTF", &["glb"])
+                            .set_directory(dir.join("assets"))
+                            .pick_file();
+                        if let Some(picked) = picked {
+                            self.set_glb_file(definition, dir, &picked);
+                            ui.ctx().request_repaint();
                         }
                     }
                     ui.label(definition.glb_path.as_deref().unwrap_or("none"));

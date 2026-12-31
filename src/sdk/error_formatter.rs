@@ -200,13 +200,13 @@ impl ErrorFormatter {
                     format!("Check that 'data/classes.ron' contains class '{class_id}'"),
                 ];
 
-                if let Some(ctx) = context {
-                    if !ctx.available_ids.is_empty() {
-                        suggestions.push(format!(
-                            "Available class IDs: {}",
-                            self.format_id_list(&ctx.available_ids)
-                        ));
-                    }
+                if let Some(ctx) = context
+                    && !ctx.available_ids.is_empty()
+                {
+                    suggestions.push(format!(
+                        "Available class IDs: {}",
+                        self.format_id_list(&ctx.available_ids)
+                    ));
                 }
 
                 suggestions
@@ -236,19 +236,18 @@ impl ErrorFormatter {
                     format!("Check that 'data/items.ron' contains item {item_id}"),
                 ];
 
-                if let Some(context) = context {
-                    if !context.available_ids.is_empty() {
-                        let similar =
-                            self.find_similar_id(u32::from(*item_id), &context.available_ids);
-                        if let Some(similar_id) = similar {
-                            suggestions.insert(
-                                0,
-                                format!(
-                                    "Did you mean item ID {}? (similar to {})",
-                                    similar_id, item_id
-                                ),
-                            );
-                        }
+                if let Some(context) = context
+                    && !context.available_ids.is_empty()
+                {
+                    let similar = self.find_similar_id(u32::from(*item_id), &context.available_ids);
+                    if let Some(similar_id) = similar {
+                        suggestions.insert(
+                            0,
+                            format!(
+                                "Did you mean item ID {}? (similar to {})",
+                                similar_id, item_id
+                            ),
+                        );
                     }
                 }
 
@@ -402,8 +401,14 @@ impl ErrorFormatter {
                         "NPC '{}' stock template references item ID {} which does not exist",
                         context, item_id
                     ),
-                    format!("Add item {} to 'data/items.ron' or campaign items.ron", item_id),
-                    format!("Or remove item {} from the stock template in 'data/npc_stock_templates.ron'", item_id),
+                    format!(
+                        "Add item {} to 'data/items.ron' or campaign items.ron",
+                        item_id
+                    ),
+                    format!(
+                        "Or remove item {} from the stock template in 'data/npc_stock_templates.ron'",
+                        item_id
+                    ),
                     "Use 'campaign_validator' to check all stock template references".to_string(),
                 ]
             }
@@ -506,7 +511,8 @@ impl ErrorFormatter {
                         "Or update map {} event '{}' to reference an item with `is_key_item: true`",
                         map_id, lock_id
                     ),
-                    "Key items use ItemType::Quest(QuestData { is_key_item: true, .. })".to_string(),
+                    "Key items use ItemType::Quest(QuestData { is_key_item: true, .. })"
+                        .to_string(),
                     "Run 'cargo nextest run --all-features' to verify the fix".to_string(),
                 ]
             }

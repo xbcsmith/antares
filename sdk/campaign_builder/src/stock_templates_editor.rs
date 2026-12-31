@@ -34,7 +34,7 @@
 //! - Every `ComboBox` uses `from_id_salt`
 
 use crate::ui_helpers::{
-    show_standard_list_item, ItemAction, MetadataBadge, StandardListItemConfig,
+    ItemAction, MetadataBadge, StandardListItemConfig, show_standard_list_item,
 };
 use antares::domain::items::types::Item;
 use antares::domain::world::npc_runtime::{MerchantStockTemplate, TemplateStockEntry};
@@ -458,28 +458,28 @@ impl StockTemplatesEditorState {
         // before that call has had a chance to run, or the file was absent at
         // open time but has since appeared on disk.
         let mut auto_loaded = false;
-        if self.needs_initial_load {
-            if let Some(dir) = campaign_dir {
-                let path = dir.join(templates_file);
-                if path.exists() {
-                    match self.load_from_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                            // Signal the caller to sync its mirror list so other
-                            // editors (e.g. NPC editor) see the freshly loaded
-                            // templates immediately, even if the StockTemplates
-                            // tab has never been visited.
-                            auto_loaded = true;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Auto-load failed: {}", e)];
-                        }
+        if self.needs_initial_load
+            && let Some(dir) = campaign_dir
+        {
+            let path = dir.join(templates_file);
+            if path.exists() {
+                match self.load_from_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                        // Signal the caller to sync its mirror list so other
+                        // editors (e.g. NPC editor) see the freshly loaded
+                        // templates immediately, even if the StockTemplates
+                        // tab has never been visited.
+                        auto_loaded = true;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Auto-load failed: {}", e)];
                     }
                 }
-                // Mark as loaded regardless of whether the file existed so we
-                // don't retry every frame.
-                self.needs_initial_load = false;
             }
+            // Mark as loaded regardless of whether the file existed so we
+            // don't retry every frame.
+            self.needs_initial_load = false;
         }
 
         let inner_needs_save = match self.mode {
@@ -544,10 +544,9 @@ impl StockTemplatesEditorState {
             if ui
                 .add_enabled(has_selection, egui::Button::new("✏ Edit"))
                 .clicked()
+                && let Some(idx) = self.selected_template
             {
-                if let Some(idx) = self.selected_template {
-                    self.start_edit_template(idx);
-                }
+                self.start_edit_template(idx);
             }
 
             if ui
@@ -559,31 +558,31 @@ impl StockTemplatesEditorState {
 
             ui.separator();
 
-            if ui.button("💾 Save to File").clicked() {
-                if let Some(dir) = campaign_dir {
-                    let path = dir.join(templates_file);
-                    match self.save_to_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Save failed: {}", e)];
-                        }
+            if ui.button("💾 Save to File").clicked()
+                && let Some(dir) = campaign_dir
+            {
+                let path = dir.join(templates_file);
+                match self.save_to_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Save failed: {}", e)];
                     }
                 }
             }
 
-            if ui.button("📂 Load from File").clicked() {
-                if let Some(dir) = campaign_dir {
-                    let path = dir.join(templates_file);
-                    match self.load_from_file(&path) {
-                        Ok(()) => {
-                            self.has_unsaved_changes = false;
-                            needs_save = true;
-                        }
-                        Err(e) => {
-                            self.validation_errors = vec![format!("Load failed: {}", e)];
-                        }
+            if ui.button("📂 Load from File").clicked()
+                && let Some(dir) = campaign_dir
+            {
+                let path = dir.join(templates_file);
+                match self.load_from_file(&path) {
+                    Ok(()) => {
+                        self.has_unsaved_changes = false;
+                        needs_save = true;
+                    }
+                    Err(e) => {
+                        self.validation_errors = vec![format!("Load failed: {}", e)];
                     }
                 }
             }
@@ -1040,15 +1039,15 @@ impl StockTemplatesEditorState {
                     if let Some(idx) = remove_idx {
                         self.edit_buffer.entries.remove(idx);
                     }
-                    if let Some(idx) = swap_up {
-                        if idx > 0 {
-                            self.edit_buffer.entries.swap(idx, idx - 1);
-                        }
+                    if let Some(idx) = swap_up
+                        && idx > 0
+                    {
+                        self.edit_buffer.entries.swap(idx, idx - 1);
                     }
-                    if let Some(idx) = swap_down {
-                        if idx + 1 < self.edit_buffer.entries.len() {
-                            self.edit_buffer.entries.swap(idx, idx + 1);
-                        }
+                    if let Some(idx) = swap_down
+                        && idx + 1 < self.edit_buffer.entries.len()
+                    {
+                        self.edit_buffer.entries.swap(idx, idx + 1);
                     }
 
                     ui.separator();
@@ -1254,10 +1253,10 @@ impl StockTemplatesEditorState {
                                             Some(self.templates.len().saturating_sub(1));
                                     }
                                     StockTemplatesEditorMode::Edit => {
-                                        if let Some(idx) = self.selected_template {
-                                            if idx < self.templates.len() {
-                                                self.templates[idx] = template;
-                                            }
+                                        if let Some(idx) = self.selected_template
+                                            && idx < self.templates.len()
+                                        {
+                                            self.templates[idx] = template;
                                         }
                                     }
                                     StockTemplatesEditorMode::List => {}

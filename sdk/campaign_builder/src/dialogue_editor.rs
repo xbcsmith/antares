@@ -48,9 +48,9 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_quest_selector, autocomplete_spell_selector, dispatch_list_action,
-    show_standard_list_item, ActionButtons, DispatchActionState, EditorToolbar, ItemAction,
-    MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    ActionButtons, DispatchActionState, EditorToolbar, ItemAction, MetadataBadge,
+    StandardListItemConfig, ToolbarAction, TwoColumnLayout, autocomplete_quest_selector,
+    autocomplete_spell_selector, dispatch_list_action, show_standard_list_item,
 };
 use antares::domain::dialogue::{
     DialogueAction, DialogueChoice, DialogueCondition, DialogueId, DialogueNode, DialogueTree,
@@ -653,10 +653,10 @@ impl DialogueEditorState {
 
                 if let Some(node) = dialogue.nodes.get(&node_id) {
                     for choice in &node.choices {
-                        if let Some(target) = choice.target_node {
-                            if !reachable.contains(&target) {
-                                to_visit.push(target);
-                            }
+                        if let Some(target) = choice.target_node
+                            && !reachable.contains(&target)
+                        {
+                            to_visit.push(target);
                         }
                     }
                 }
@@ -701,10 +701,10 @@ impl DialogueEditorState {
 
             if let Some(node) = dialogue.nodes.get(&node_id) {
                 for choice in &node.choices {
-                    if let Some(target) = choice.target_node {
-                        if !reachable.contains(&target) {
-                            to_visit.push(target);
-                        }
+                    if let Some(target) = choice.target_node
+                        && !reachable.contains(&target)
+                    {
+                        to_visit.push(target);
                     }
                 }
             }
@@ -743,13 +743,13 @@ impl DialogueEditorState {
         // Check all choice targets exist
         for (node_id, node) in &dialogue.nodes {
             for (idx, choice) in node.choices.iter().enumerate() {
-                if let Some(target) = choice.target_node {
-                    if !dialogue.nodes.contains_key(&target) {
-                        errors.push(format!(
-                            "Node {} choice {} references non-existent node {}",
-                            node_id, idx, target
-                        ));
-                    }
+                if let Some(target) = choice.target_node
+                    && !dialogue.nodes.contains_key(&target)
+                {
+                    errors.push(format!(
+                        "Node {} choice {} references non-existent node {}",
+                        node_id, idx, target
+                    ));
                 }
             }
         }
@@ -1222,37 +1222,37 @@ impl DialogueEditorState {
     pub fn validate_current_dialogue(&mut self) {
         self.validation_errors.clear();
 
-        if let Some(idx) = self.selected_dialogue {
-            if idx < self.dialogues.len() {
-                let dialogue = &self.dialogues[idx];
+        if let Some(idx) = self.selected_dialogue
+            && idx < self.dialogues.len()
+        {
+            let dialogue = &self.dialogues[idx];
 
-                if dialogue.name.is_empty() {
-                    self.validation_errors
-                        .push("Dialogue name cannot be empty".to_string());
-                }
+            if dialogue.name.is_empty() {
+                self.validation_errors
+                    .push("Dialogue name cannot be empty".to_string());
+            }
 
-                if !dialogue.has_nodes() {
-                    self.validation_errors
-                        .push("Dialogue must have at least one node".to_string());
-                }
+            if !dialogue.has_nodes() {
+                self.validation_errors
+                    .push("Dialogue must have at least one node".to_string());
+            }
 
-                // Validate root node exists
-                if dialogue.get_node(dialogue.root_node).is_none() {
-                    self.validation_errors
-                        .push(format!("Root node {} does not exist", dialogue.root_node));
-                }
+            // Validate root node exists
+            if dialogue.get_node(dialogue.root_node).is_none() {
+                self.validation_errors
+                    .push(format!("Root node {} does not exist", dialogue.root_node));
+            }
 
-                // Validate all choice targets exist
-                for node in dialogue.nodes.values() {
-                    for choice in &node.choices {
-                        if let Some(target) = choice.target_node {
-                            if dialogue.get_node(target).is_none() {
-                                self.validation_errors.push(format!(
-                                    "Choice in node {} targets non-existent node {}",
-                                    node.id, target
-                                ));
-                            }
-                        }
+            // Validate all choice targets exist
+            for node in dialogue.nodes.values() {
+                for choice in &node.choices {
+                    if let Some(target) = choice.target_node
+                        && dialogue.get_node(target).is_none()
+                    {
+                        self.validation_errors.push(format!(
+                            "Choice in node {} targets non-existent node {}",
+                            node.id, target
+                        ));
                     }
                 }
             }
@@ -1899,20 +1899,18 @@ impl DialogueEditorState {
         if cancel_import {
             self.show_import_dialog = false;
         }
-        if import_complete {
-            if let Some(result) = import_result {
-                match result {
-                    Ok(mut dialogue) => {
-                        let new_id = self.next_available_dialogue_id();
-                        dialogue.id = new_id;
-                        self.dialogues.push(dialogue);
-                        *dialogues = self.dialogues.clone();
-                        *status_message = format!("Imported dialogue {}", new_id);
-                        self.show_import_dialog = false;
-                    }
-                    Err(e) => {
-                        *status_message = format!("Import failed: {}", e);
-                    }
+        if import_complete && let Some(result) = import_result {
+            match result {
+                Ok(mut dialogue) => {
+                    let new_id = self.next_available_dialogue_id();
+                    dialogue.id = new_id;
+                    self.dialogues.push(dialogue);
+                    *dialogues = self.dialogues.clone();
+                    *status_message = format!("Imported dialogue {}", new_id);
+                    self.show_import_dialog = false;
+                }
+                Err(e) => {
+                    *status_message = format!("Import failed: {}", e);
                 }
             }
         }
@@ -2664,122 +2662,120 @@ impl DialogueEditorState {
         let mut cancel_node_clicked = false;
         let mut add_action_clicked = false;
 
-        if self.editing_node {
-            if let Some(selected_node_id) = self.selected_node {
-                ui.separator();
-                ui.heading(format!("Edit Node {}", selected_node_id));
+        if self.editing_node
+            && let Some(selected_node_id) = self.selected_node
+        {
+            ui.separator();
+            ui.heading(format!("Edit Node {}", selected_node_id));
 
-                ui.horizontal(|ui| {
-                    ui.label("Node Text:");
-                });
+            ui.horizontal(|ui| {
+                ui.label("Node Text:");
+            });
+            ui.add(
+                egui::TextEdit::multiline(&mut self.node_buffer.text)
+                    .desired_width(ui.available_width())
+                    .desired_rows(3),
+            );
+
+            ui.horizontal(|ui| {
+                ui.label("Speaker Override:");
                 ui.add(
-                    egui::TextEdit::multiline(&mut self.node_buffer.text)
-                        .desired_width(ui.available_width())
-                        .desired_rows(3),
+                    egui::TextEdit::singleline(&mut self.node_buffer.speaker_override)
+                        .hint_text("Leave empty to use dialogue speaker")
+                        .desired_width(250.0),
                 );
+            });
 
-                ui.horizontal(|ui| {
-                    ui.label("Speaker Override:");
-                    ui.add(
-                        egui::TextEdit::singleline(&mut self.node_buffer.speaker_override)
-                            .hint_text("Leave empty to use dialogue speaker")
-                            .desired_width(250.0),
-                    );
-                });
+            ui.checkbox(&mut self.node_buffer.is_terminal, "Terminal Node");
 
-                ui.checkbox(&mut self.node_buffer.is_terminal, "Terminal Node");
+            ui.horizontal(|ui| {
+                if ui.button("✓ Save").clicked() {
+                    save_node_clicked = true;
+                }
+                if ui.button("✗ Cancel").clicked() {
+                    cancel_node_clicked = true;
+                }
+            });
 
-                ui.horizontal(|ui| {
-                    if ui.button("✓ Save").clicked() {
-                        save_node_clicked = true;
-                    }
-                    if ui.button("✗ Cancel").clicked() {
-                        cancel_node_clicked = true;
-                    }
-                });
+            ui.add_space(5.0);
+            ui.separator();
+            ui.label("Add Action to Node:");
 
-                ui.add_space(5.0);
-                ui.separator();
-                ui.label("Add Action to Node:");
-
-                ui.horizontal(|ui| {
-                    ui.label("Action Type:");
-                    egui::ComboBox::from_id_salt("node_action_type")
-                        .selected_text(self.action_buffer.action_type.as_str())
-                        .show_ui(ui, |ui| {
-                            for action_type in [
-                                ActionType::StartQuest,
-                                ActionType::CompleteQuestStage,
-                                ActionType::GiveItems,
-                                ActionType::TakeItems,
-                                ActionType::GiveGold,
-                                ActionType::TakeGold,
-                                ActionType::SetFlag,
-                                ActionType::ChangeReputation,
-                                ActionType::TriggerEvent,
-                                ActionType::GrantExperience,
-                                ActionType::LearnSpell,
-                            ] {
-                                ui.push_id(action_type.as_str(), |ui| {
-                                    ui.selectable_value(
-                                        &mut self.action_buffer.action_type,
-                                        action_type,
-                                        action_type.as_str(),
-                                    );
-                                });
-                            }
-                        });
-                });
-
-                // Show spell picker for LearnSpell
-                if self.action_buffer.action_type == ActionType::LearnSpell {
-                    let spells = self.available_spells.clone();
-                    let mut spell_id: SpellId = self.action_buffer.spell_id.parse().unwrap_or(0);
-                    autocomplete_spell_selector(
-                        ui,
-                        "node_action_spell",
-                        "Spell:",
-                        &mut spell_id,
-                        &spells,
-                    );
-                    self.action_buffer.spell_id = spell_id.to_string();
-                    ui.horizontal(|ui| {
-                        ui.label("Target Character ID (optional, empty = first eligible):");
-                        ui.text_edit_singleline(&mut self.action_buffer.target_character_id);
+            ui.horizontal(|ui| {
+                ui.label("Action Type:");
+                egui::ComboBox::from_id_salt("node_action_type")
+                    .selected_text(self.action_buffer.action_type.as_str())
+                    .show_ui(ui, |ui| {
+                        for action_type in [
+                            ActionType::StartQuest,
+                            ActionType::CompleteQuestStage,
+                            ActionType::GiveItems,
+                            ActionType::TakeItems,
+                            ActionType::GiveGold,
+                            ActionType::TakeGold,
+                            ActionType::SetFlag,
+                            ActionType::ChangeReputation,
+                            ActionType::TriggerEvent,
+                            ActionType::GrantExperience,
+                            ActionType::LearnSpell,
+                        ] {
+                            ui.push_id(action_type.as_str(), |ui| {
+                                ui.selectable_value(
+                                    &mut self.action_buffer.action_type,
+                                    action_type,
+                                    action_type.as_str(),
+                                );
+                            });
+                        }
                     });
-                }
+            });
 
-                // Show quest selector for quest-related actions
-                if matches!(
-                    self.action_buffer.action_type,
-                    ActionType::StartQuest | ActionType::CompleteQuestStage
-                ) {
-                    let quests = self.quests.clone();
-                    autocomplete_quest_selector(
-                        ui,
-                        "node_action_quest",
-                        "Quest:",
-                        &mut self.action_buffer.quest_id,
-                        &quests,
-                    );
-                }
+            // Show spell picker for LearnSpell
+            if self.action_buffer.action_type == ActionType::LearnSpell {
+                let spells = self.available_spells.clone();
+                let mut spell_id: SpellId = self.action_buffer.spell_id.parse().unwrap_or(0);
+                autocomplete_spell_selector(
+                    ui,
+                    "node_action_spell",
+                    "Spell:",
+                    &mut spell_id,
+                    &spells,
+                );
+                self.action_buffer.spell_id = spell_id.to_string();
+                ui.horizontal(|ui| {
+                    ui.label("Target Character ID (optional, empty = first eligible):");
+                    ui.text_edit_singleline(&mut self.action_buffer.target_character_id);
+                });
+            }
 
-                if ui.button("➕ Add Action to Node").clicked() {
-                    add_action_clicked = true;
-                }
+            // Show quest selector for quest-related actions
+            if matches!(
+                self.action_buffer.action_type,
+                ActionType::StartQuest | ActionType::CompleteQuestStage
+            ) {
+                let quests = self.quests.clone();
+                autocomplete_quest_selector(
+                    ui,
+                    "node_action_quest",
+                    "Quest:",
+                    &mut self.action_buffer.quest_id,
+                    &quests,
+                );
+            }
+
+            if ui.button("➕ Add Action to Node").clicked() {
+                add_action_clicked = true;
             }
         }
 
         // Process node actions outside the panel
-        if save_node_clicked {
-            if let Some(node_id) = self.selected_node {
-                match self.save_node(dialogue_idx, node_id) {
-                    Ok(()) => {
-                        *status_message = format!("Node {} saved", node_id);
-                    }
-                    Err(e) => {
-                        *status_message = format!("Failed to save node: {}", e);
-                    }
+        if save_node_clicked && let Some(node_id) = self.selected_node {
+            match self.save_node(dialogue_idx, node_id) {
+                Ok(()) => {
+                    *status_message = format!("Node {} saved", node_id);
+                }
+                Err(e) => {
+                    *status_message = format!("Failed to save node: {}", e);
                 }
             }
         }
@@ -2791,21 +2787,19 @@ impl DialogueEditorState {
             *status_message = "Node editing cancelled".to_string();
         }
 
-        if add_action_clicked {
-            if let Some(node_id) = self.selected_node {
-                match self.build_action_from_buffer() {
-                    Ok(action) => {
-                        if let Some(dialogue) = self.dialogues.get_mut(dialogue_idx) {
-                            if let Some(node) = dialogue.nodes.get_mut(&node_id) {
-                                node.add_action(action);
-                                self.action_buffer = ActionEditBuffer::default();
-                                *status_message = format!("Action added to node {}", node_id);
-                            }
-                        }
+        if add_action_clicked && let Some(node_id) = self.selected_node {
+            match self.build_action_from_buffer() {
+                Ok(action) => {
+                    if let Some(dialogue) = self.dialogues.get_mut(dialogue_idx)
+                        && let Some(node) = dialogue.nodes.get_mut(&node_id)
+                    {
+                        node.add_action(action);
+                        self.action_buffer = ActionEditBuffer::default();
+                        *status_message = format!("Action added to node {}", node_id);
                     }
-                    Err(e) => {
-                        *status_message = format!("Failed to build action: {}", e);
-                    }
+                }
+                Err(e) => {
+                    *status_message = format!("Failed to build action: {}", e);
                 }
             }
         }
@@ -2869,19 +2863,17 @@ impl DialogueEditorState {
                 }
             }
         }
-        if save_choice_clicked {
-            if let Some(dialogue_idx) = self.selected_dialogue {
-                if let Some(node_id) = self.selected_node {
-                    if let Some(choice_idx) = self.selected_choice {
-                        match self.save_choice(dialogue_idx, node_id, choice_idx) {
-                            Ok(()) => {
-                                *status_message = "Choice saved".to_string();
-                            }
-                            Err(e) => {
-                                *status_message = format!("Failed to save choice: {}", e);
-                            }
-                        }
-                    }
+        if save_choice_clicked
+            && let Some(dialogue_idx) = self.selected_dialogue
+            && let Some(node_id) = self.selected_node
+            && let Some(choice_idx) = self.selected_choice
+        {
+            match self.save_choice(dialogue_idx, node_id, choice_idx) {
+                Ok(()) => {
+                    *status_message = "Choice saved".to_string();
+                }
+                Err(e) => {
+                    *status_message = format!("Failed to save choice: {}", e);
                 }
             }
         }
@@ -3473,10 +3465,12 @@ mod tests {
         // Try to add node without selecting dialogue
         let result = editor.add_node();
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("No dialogue selected"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("No dialogue selected")
+        );
     }
 
     #[test]

@@ -43,20 +43,20 @@
 //!    - **Esc**                 — exit SpellBook and restore previous mode.
 //! 3. [`spellbook_ui_system`] renders the three-column egui panel every frame.
 
+use crate::application::GameMode;
 use crate::application::resources::GameContent;
 use crate::application::spell_book_state::SpellBookState;
-use crate::application::GameMode;
 use crate::domain::items::types::{ConsumableEffect, ItemType};
 use crate::domain::magic::learning::can_learn_spell;
 use crate::domain::magic::types::{Spell, SpellContext};
 use crate::domain::types::SpellId;
 use crate::game::resources::GlobalState;
 use crate::game::systems::ui_helpers::{
-    gated_button, selectable_row, three_column, RowHighlight, BODY_FONT_SIZE, UI_HEADER_COLOR,
-    UI_HINT_COLOR, UI_TITLE_COLOR,
+    BODY_FONT_SIZE, RowHighlight, UI_HEADER_COLOR, UI_HINT_COLOR, UI_TITLE_COLOR, gated_button,
+    selectable_row, three_column,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -210,10 +210,11 @@ pub fn spellbook_input_system(
     }
 
     // ── Enter / Space: confirm selection ─────────────────────────────────────
-    if confirm && !spell_ids.is_empty() {
-        if let GameMode::SpellBook(ref mut sb) = global_state.0.mode {
-            sb.selected_spell_id = spell_ids.get(sb.selected_row).copied();
-        }
+    if confirm
+        && !spell_ids.is_empty()
+        && let GameMode::SpellBook(ref mut sb) = global_state.0.mode
+    {
+        sb.selected_spell_id = spell_ids.get(sb.selected_row).copied();
     }
 }
 
@@ -278,13 +279,14 @@ fn spellbook_ui_system(
     let spell_ids = collect_spell_ids_from_state(&global_state.0, content.as_deref());
     // Ensure initial open / tab switch auto-populates selected_spell_id for row 0
     // so the detail panel and Cast Spell button stay in sync with the highlight.
-    if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
-        if sb_mut.selected_spell_id.is_none() && !spell_ids.is_empty() {
-            sb_mut.selected_spell_id = spell_ids
-                .get(sb_mut.selected_row)
-                .or_else(|| spell_ids.first())
-                .copied();
-        }
+    if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode
+        && sb_mut.selected_spell_id.is_none()
+        && !spell_ids.is_empty()
+    {
+        sb_mut.selected_spell_id = spell_ids
+            .get(sb_mut.selected_row)
+            .or_else(|| spell_ids.first())
+            .copied();
     }
 
     let sb = match &global_state.0.mode {
@@ -398,11 +400,11 @@ fn spellbook_ui_system(
         if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
             sb_mut.selected_spell_id = next_ids.first().copied();
         }
-    } else if let Some((row_idx, spell_id)) = clicked_spell {
-        if let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode {
-            sb_mut.selected_row = row_idx;
-            sb_mut.selected_spell_id = Some(spell_id);
-        }
+    } else if let Some((row_idx, spell_id)) = clicked_spell
+        && let GameMode::SpellBook(ref mut sb_mut) = global_state.0.mode
+    {
+        sb_mut.selected_row = row_idx;
+        sb_mut.selected_spell_id = Some(spell_id);
     }
 
     if cast_clicked {
@@ -649,11 +651,11 @@ fn render_spell_list(
         .iter()
         .filter_map(|slot| {
             let item_def = item_db.get_item(slot.item_id)?;
-            if let ItemType::Consumable(ref consumable) = item_def.item_type {
-                if let ConsumableEffect::LearnSpell(spell_id) = consumable.effect {
-                    let eligible = can_learn_spell(character, spell_id, spell_db, class_db).is_ok();
-                    return Some((item_def.name.clone(), spell_id, eligible));
-                }
+            if let ItemType::Consumable(ref consumable) = item_def.item_type
+                && let ConsumableEffect::LearnSpell(spell_id) = consumable.effect
+            {
+                let eligible = can_learn_spell(character, spell_id, spell_db, class_db).is_ok();
+                return Some((item_def.name.clone(), spell_id, eligible));
             }
             None
         })
@@ -794,8 +796,8 @@ fn render_detail_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::spell_book_state::SpellBookState;
     use crate::application::GameState;
+    use crate::application::spell_book_state::SpellBookState;
     use crate::domain::character::{Alignment, Character, Sex};
     use crate::game::resources::GlobalState;
 

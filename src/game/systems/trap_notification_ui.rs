@@ -21,7 +21,7 @@
 use crate::application::GameMode;
 use crate::game::resources::GlobalState;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 

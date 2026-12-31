@@ -12,8 +12,10 @@
 //! anti-tiling and triplanar cliff projection.
 
 use crate::domain::types::{Position, TerrainId};
-use crate::domain::world::terrain::{TerrainDatabase, TerrainMeshStyle};
 use crate::domain::world::Map;
+use crate::domain::world::terrain::{
+    TERRAIN_MOUNTAIN, TERRAIN_STONE, TerrainDatabase, TerrainMeshStyle,
+};
 use bevy::asset::RenderAssetUsages;
 use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use bevy::pbr::{ExtendedMaterial, MaterialExtension};
@@ -47,8 +49,9 @@ pub const TERRAIN_SPLAT_SHADER_SOURCE: &str =
 /// Default triplanar projection sharpness exponent for steep mountain slopes.
 pub const DEFAULT_TRIPLANAR_SHARPNESS: f32 = 4.0;
 
-/// Default cosine of the slope angle where triplanar cliff projection begins (`world_normal.y < 0.75`).
-pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.75;
+/// Default cosine of the slope angle where triplanar cliff projection begins
+/// (`abs(world_normal.y) < 0.82`, roughly a 35° cliff onset).
+pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.82;
 
 /// Registers [`TERRAIN_SPLAT_SHADER_HANDLE`] in `shaders` from the embedded WGSL source.
 ///
@@ -65,13 +68,13 @@ pub const DEFAULT_TRIPLANAR_SLOPE_COS: f32 = 0.75;
 /// assert!(shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_some());
 /// ```
 pub fn register_terrain_splat_shader(shaders: &mut Assets<Shader>) {
-    if shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_none() {
-        if let Err(err) = shaders.insert(
+    if shaders.get(&TERRAIN_SPLAT_SHADER_HANDLE).is_none()
+        && let Err(err) = shaders.insert(
             TERRAIN_SPLAT_SHADER_HANDLE.id(),
             Shader::from_wgsl(TERRAIN_SPLAT_SHADER_SOURCE, "shaders/terrain_splat.wgsl"),
-        ) {
-            tracing::warn!("Failed to register terrain splat shader: {}", err);
-        }
+        )
+    {
+        tracing::warn!("Failed to register terrain splat shader: {}", err);
     }
 }
 
@@ -91,6 +94,10 @@ pub struct TerrainSplatUniform {
     pub triplanar_sharpness: f32,
     /// Cosine threshold (`world_normal.y < triplanar_slope_cos`) triggering cliff triplanar UVs.
     pub triplanar_slope_cos: f32,
+    /// Texture-array layer displayed on steep slopes (Mountain, else Stone, else `0`).
+    pub cliff_layer_index: u32,
+    /// Explicit padding so the following `[Vec4; 8]` arrays stay 16-byte aligned.
+    pub _pad_cliff: u32,
     /// Packed `uv_scale` values for up to 32 terrain layers (`[Vec4; 8]`).
     pub uv_scales: [Vec4; 8],
     /// Packed `roughness` values for up to 32 terrain layers (`[Vec4; 8]`).
@@ -105,6 +112,8 @@ impl Default for TerrainSplatUniform {
             splatting_enabled: 1,
             triplanar_sharpness: DEFAULT_TRIPLANAR_SHARPNESS,
             triplanar_slope_cos: DEFAULT_TRIPLANAR_SLOPE_COS,
+            cliff_layer_index: 0,
+            _pad_cliff: 0,
             uv_scales: [Vec4::ONE; 8],
             roughness_values: [Vec4::splat(0.85); 8],
         }
@@ -136,6 +145,8 @@ impl TerrainSplatUniform {
             splatting_enabled: u32::from(splatting_enabled),
             triplanar_sharpness: DEFAULT_TRIPLANAR_SHARPNESS,
             triplanar_slope_cos: DEFAULT_TRIPLANAR_SLOPE_COS,
+            cliff_layer_index: mapping.cliff_layer(),
+            _pad_cliff: 0,
             uv_scales,
             roughness_values,
         }
@@ -201,6 +212,16 @@ impl TerrainLayerMapping {
         self.ordered_ids.len().max(2)
     }
 
+    /// Resolves the layer shown on steep cliff faces.
+    ///
+    /// Prefers the `TERRAIN_MOUNTAIN` layer, then `TERRAIN_STONE`, then `0`.
+    pub fn cliff_layer(&self) -> u32 {
+        [TERRAIN_MOUNTAIN, TERRAIN_STONE]
+            .iter()
+            .find_map(|id| self.id_to_layer.get(id).copied())
+            .map_or(0, u32::from)
+    }
+
     /// Resolves a [`TerrainId`] to its zero-based array layer index, defaulting to `0`.
     pub fn layer_for(&self, terrain_id: TerrainId) -> u8 {
         self.id_to_layer.get(&terrain_id).copied().unwrap_or(0)
@@ -213,6 +234,7 @@ impl TerrainLayerMapping {
 /// transition within the same campaign.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct TerrainSplatAtlasCache {
+    cached_root: Option<std::path::PathBuf>,
     cached_key: Vec<TerrainId>,
     mapping: Option<TerrainLayerMapping>,
     albedo_array: Option<Handle<Image>>,
@@ -220,8 +242,19 @@ pub struct TerrainSplatAtlasCache {
 }
 
 impl TerrainSplatAtlasCache {
+    /// Clears cached atlas handles so the next map spawn rebuilds them from
+    /// the active campaign's terrain database.
+    pub fn clear(&mut self) {
+        self.cached_root = None;
+        self.cached_key.clear();
+        self.mapping = None;
+        self.albedo_array = None;
+        self.normal_array = None;
+    }
+
     /// Returns cached `(TerrainLayerMapping, albedo_handle, normal_handle)` for `terrain_db`,
-    /// building and uploading the 2D array images on first access or when the terrain set changes.
+    /// building and uploading the 2D array images on first access or when the
+    /// campaign root or terrain set changes.
     pub fn get_or_build(
         &mut self,
         campaign_root: Option<&Path>,
@@ -236,14 +269,17 @@ impl TerrainSplatAtlasCache {
         key.sort_unstable();
         key.truncate(MAX_TERRAIN_LAYERS);
 
-        if self.cached_key == key {
-            if let (Some(mapping), Some(albedo), Some(normal)) = (
+        let root_owned = campaign_root.map(Path::to_path_buf);
+
+        if self.cached_root == root_owned
+            && self.cached_key == key
+            && let (Some(mapping), Some(albedo), Some(normal)) = (
                 self.mapping.as_ref(),
                 self.albedo_array.as_ref(),
                 self.normal_array.as_ref(),
-            ) {
-                return (mapping.clone(), albedo.clone(), normal.clone());
-            }
+            )
+        {
+            return (mapping.clone(), albedo.clone(), normal.clone());
         }
 
         let (mapping, albedo_img, normal_img) =
@@ -251,6 +287,7 @@ impl TerrainSplatAtlasCache {
         let albedo_handle = images.add(albedo_img);
         let normal_handle = images.add(normal_img);
 
+        self.cached_root = root_owned;
         self.cached_key = key;
         self.mapping = Some(mapping.clone());
         self.albedo_array = Some(albedo_handle.clone());
@@ -566,7 +603,7 @@ pub fn build_rock_variant_metadata_map(map: &Map, terrain_db: &TerrainDatabase) 
                     };
                     let offset = ((tz * w + tx) * 4) as usize;
                     data[offset] = variant_byte; // R channel = rock_variant
-                                                 // G, B, A remain 0
+                    // G, B, A remain 0
                 }
             }
         }
@@ -661,10 +698,10 @@ fn load_or_synthesize_albedo_layer(
     texture_path: &str,
     fallback_color: [f32; 3],
 ) -> Vec<u8> {
-    if !texture_path.is_empty() {
-        if let Some(rgba) = load_resized_rgba8(campaign_root, texture_path) {
-            return rgba;
-        }
+    if !texture_path.is_empty()
+        && let Some(rgba) = load_resized_rgba8(campaign_root, texture_path)
+    {
+        return rgba;
     }
 
     synthesize_solid_rgba8_layer([
@@ -681,10 +718,10 @@ fn load_or_synthesize_normal_layer(
     normal_path: Option<&str>,
     fallback_roughness_u8: u8,
 ) -> Vec<u8> {
-    if let Some(path) = normal_path.filter(|p| !p.is_empty()) {
-        if let Some(rgba) = load_resized_rgba8(campaign_root, path) {
-            return rgba;
-        }
+    if let Some(path) = normal_path.filter(|p| !p.is_empty())
+        && let Some(rgba) = load_resized_rgba8(campaign_root, path)
+    {
+        return rgba;
     }
 
     synthesize_solid_rgba8_layer([128, 128, 255, fallback_roughness_u8])
@@ -740,7 +777,7 @@ fn synthesize_solid_rgba8_layer(pixel: [u8; 4]) -> Vec<u8> {
 mod tests {
     use super::*;
     use crate::domain::world::terrain::{
-        builtin_terrain_db, TERRAIN_DIRT, TERRAIN_GRASS, TERRAIN_MOUNTAIN, TERRAIN_STONE,
+        TERRAIN_DIRT, TERRAIN_GRASS, TERRAIN_MOUNTAIN, TERRAIN_STONE, builtin_terrain_db,
     };
 
     #[test]
@@ -858,8 +895,50 @@ mod tests {
     }
 
     #[test]
+    fn test_terrain_splat_uniform_cliff_layer_and_triplanar_shader_valid() {
+        let db = builtin_terrain_db();
+        let (mapping, _, _) = build_terrain_layer_atlas(None, &db);
+        let map = Map::new(1, "Cliff".to_string(), String::new(), 2, 2);
+        let uniform = TerrainSplatUniform::from_mapping(&map, &mapping, true);
+        assert_eq!(
+            uniform.cliff_layer_index,
+            u32::from(mapping.layer_for(TERRAIN_MOUNTAIN))
+        );
+        assert!(uniform.cliff_layer_index > 0);
+        assert_eq!(DEFAULT_TRIPLANAR_SLOPE_COS, 0.82);
+
+        // Fallback chain: Mountain -> Stone -> 0.
+        let cases: [(&[(TerrainId, u8)], u32); 4] = [
+            (&[(TERRAIN_STONE, 3), (TERRAIN_MOUNTAIN, 5)], 5),
+            (&[(TERRAIN_STONE, 3)], 3),
+            (&[(TERRAIN_DIRT, 2)], 0),
+            (&[], 0),
+        ];
+        for (entries, expected) in cases {
+            let partial = TerrainLayerMapping {
+                id_to_layer: entries.iter().copied().collect(),
+                ..Default::default()
+            };
+            assert_eq!(partial.cliff_layer(), expected, "entries: {entries:?}");
+        }
+
+        for needle in [
+            "cliff_layer_index",
+            "cliff_factor",
+            "sign_nonzero",
+            "n_zy.z * sign_nonzero(world_n.x)",
+            "n_xy.z * sign_nonzero(world_n.z)",
+        ] {
+            assert!(
+                TERRAIN_SPLAT_SHADER_SOURCE.contains(needle),
+                "terrain_splat.wgsl missing `{needle}`"
+            );
+        }
+    }
+
+    #[test]
     fn test_mountain_terrain_maps_to_different_layer_than_ground() {
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        use crate::domain::world::terrain::{TERRAIN_GROUND, TERRAIN_MOUNTAIN, builtin_terrain_db};
         let db = builtin_terrain_db();
         let (mapping, _, _) = build_terrain_layer_atlas(None, &db);
         let ground_layer = mapping.layer_for(TERRAIN_GROUND);
@@ -881,7 +960,7 @@ mod tests {
     #[test]
     fn test_build_rock_variant_metadata_map_mountain_tiles_encoded() {
         use crate::domain::types::Position;
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND, TERRAIN_MOUNTAIN};
+        use crate::domain::world::terrain::{TERRAIN_GROUND, TERRAIN_MOUNTAIN, builtin_terrain_db};
         use crate::domain::world::{Map, Tile, WallType};
 
         let db = builtin_terrain_db();

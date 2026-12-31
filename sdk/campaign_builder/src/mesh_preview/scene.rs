@@ -16,8 +16,8 @@
 //! - Dropped items stand upright and show no textures.
 
 use crate::mesh_bounds::{
-    apply_glb_adjustment, apply_transform, multiply, posed_definition, transform_point, uses_glb,
-    validate_glb_path, Matrix, MeshBounds, MeshBoundsError, PlacementProfile, IDENTITY,
+    IDENTITY, Matrix, MeshBounds, MeshBoundsError, PlacementProfile, apply_glb_adjustment,
+    apply_transform, multiply, posed_definition, transform_point, uses_glb, validate_glb_path,
 };
 use crate::mesh_preview::raster::{
     Camera, Frame, Lighting, Surface, Texture, Vec3, WorldTriangle, Wrap,
@@ -238,7 +238,7 @@ impl Geometry {
                     .and_then(|uvs| uvs.get(i as usize).copied())
                     .unwrap_or_default()
             };
-            for face in mesh.indices.chunks_exact(3) {
+            for face in mesh.indices.as_chunks::<3>().0 {
                 let (Some(a), Some(b), Some(c)) =
                     (corner(face[0]), corner(face[1]), corner(face[2]))
                 else {
@@ -577,7 +577,9 @@ fn faces(mode: gltf::mesh::Mode, indices: &[u32]) -> Vec<[u32; 3]> {
             .map(|w| [indices[0], w[0], w[1]])
             .collect(),
         _ => indices
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| [c[0], c[1], c[2]])
             .collect(),
     }

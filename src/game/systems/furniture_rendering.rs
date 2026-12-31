@@ -18,9 +18,9 @@ use crate::domain::world::furniture::FurnitureDatabase;
 use crate::domain::world::{DoorFrameConfig, FurnitureFlags, FurnitureMaterial, FurnitureType};
 use crate::game::components::{DoorState, FurnitureEntity, Interactable, InteractionType};
 use crate::game::systems::procedural_meshes::{
-    spawn_bench_at_y, spawn_chair_at_y, spawn_chest_at_y, spawn_door_with_frame_at_y,
-    spawn_table_at_y, spawn_throne_at_y, spawn_torch_at_y, BenchConfig, ChairConfig, ChestConfig,
-    DoorConfig, FurnitureSpawnParams, MeshSpawnContext, TableConfig, ThroneConfig, TorchConfig,
+    BenchConfig, ChairConfig, ChestConfig, DoorConfig, FurnitureSpawnParams, MeshSpawnContext,
+    TableConfig, ThroneConfig, TorchConfig, spawn_bench_at_y, spawn_chair_at_y, spawn_chest_at_y,
+    spawn_door_with_frame_at_y, spawn_table_at_y, spawn_throne_at_y, spawn_torch_at_y,
 };
 
 /// Resolves effective furniture properties by merging a [`FurnitureDatabase`]
@@ -479,8 +479,8 @@ mod tests {
 
     // ===== resolve_furniture_fields tests =====
 
-    use crate::domain::world::furniture::{FurnitureDatabase, FurnitureDefinition};
     use crate::domain::world::FurnitureCategory;
+    use crate::domain::world::furniture::{FurnitureDatabase, FurnitureDefinition};
 
     fn make_test_def(id: u32) -> FurnitureDefinition {
         FurnitureDefinition {

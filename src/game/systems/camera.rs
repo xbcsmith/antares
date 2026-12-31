@@ -734,8 +734,8 @@ mod tests {
     #[test]
     fn test_camera_and_light_track_terrain_height_field() {
         use crate::application::GameState;
-        use crate::domain::world::terrain::builtin_terrain_db;
         use crate::domain::world::Map;
+        use crate::domain::world::terrain::builtin_terrain_db;
 
         let db = builtin_terrain_db();
         let mut map = Map::new(

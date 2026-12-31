@@ -203,18 +203,18 @@ pub fn cleanup_dialogue_bubble(
     mut active_ui: ResMut<ActiveDialogueUI>,
 ) {
     // Only cleanup if no longer in Dialogue mode
-    if !matches!(global_state.0.mode, GameMode::Dialogue(_)) {
-        if let Some(panel_entity) = active_ui.bubble_entity {
-            // Despawn the UI panel root entity with safe error handling
-            commands.queue(move |world: &mut World| {
-                if world.get_entity(panel_entity).is_ok() {
-                    // Despawn will automatically remove children in Bevy
-                    world.despawn(panel_entity);
-                }
-            });
-            // Clear the resource
-            active_ui.bubble_entity = None;
-        }
+    if !matches!(global_state.0.mode, GameMode::Dialogue(_))
+        && let Some(panel_entity) = active_ui.bubble_entity
+    {
+        // Despawn the UI panel root entity with safe error handling
+        commands.queue(move |world: &mut World| {
+            if world.get_entity(panel_entity).is_ok() {
+                // Despawn will automatically remove children in Bevy
+                world.despawn(panel_entity);
+            }
+        });
+        // Clear the resource
+        active_ui.bubble_entity = None;
     }
 }
 
@@ -230,19 +230,19 @@ pub fn check_speaker_exists(
     query_entities: Query<Entity>,
     mut game_log: Option<ResMut<crate::game::systems::ui::GameLog>>,
 ) {
-    if let GameMode::Dialogue(ref dialogue_state) = global_state.0.mode {
-        if let Some(speaker_entity) = dialogue_state.speaker_entity {
-            // Check if speaker still exists
-            if query_entities.get(speaker_entity).is_err() {
-                info!(
-                    "Speaker entity {:?} despawned during dialogue, ending conversation",
-                    speaker_entity
-                );
-                if let Some(ref mut log) = game_log {
-                    log.add_dialogue("Speaker left the conversation.".to_string());
-                }
-                global_state.0.return_to_exploration();
+    if let GameMode::Dialogue(ref dialogue_state) = global_state.0.mode
+        && let Some(speaker_entity) = dialogue_state.speaker_entity
+    {
+        // Check if speaker still exists
+        if query_entities.get(speaker_entity).is_err() {
+            info!(
+                "Speaker entity {:?} despawned during dialogue, ending conversation",
+                speaker_entity
+            );
+            if let Some(ref mut log) = game_log {
+                log.add_dialogue("Speaker left the conversation.".to_string());
             }
+            global_state.0.return_to_exploration();
         }
     }
 }
@@ -373,8 +373,8 @@ mod tests {
 
     #[test]
     fn test_dialogue_panel_spawns_with_correct_structure() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::{
             ActiveDialogueUI, DialogueChoiceList, DialogueContentText, DialoguePanelRoot,
@@ -455,8 +455,8 @@ mod tests {
 
     #[test]
     fn test_dialogue_panel_displays_speaker_name() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::ActiveDialogueUI;
         use crate::game::resources::GlobalState;
@@ -502,8 +502,8 @@ mod tests {
 
     #[test]
     fn test_dialogue_panel_typewriter_works() {
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::{ActiveDialogueUI, DialogueContentText};
         use crate::game::resources::GlobalState;
@@ -590,8 +590,8 @@ mod tests {
     fn test_spawn_dialogue_bubble_debug_material_flags() {
         // In the new screen-space UI implementation, material debug flags are not relevant.
         // This test ensures the spawn system executes without panicking.
-        use crate::application::dialogue::DialogueState;
         use crate::application::GameMode;
+        use crate::application::dialogue::DialogueState;
         use crate::domain::types::Position;
         use crate::game::components::dialogue::ActiveDialogueUI;
         use crate::game::resources::GlobalState;

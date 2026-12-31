@@ -21,7 +21,7 @@ use antares::domain::classes::ClassDatabase;
 use antares::domain::levels::LevelDatabase;
 use antares::domain::proficiency::has_proficiency_union;
 use antares::domain::progression::{
-    experience_for_level_class, DEFAULT_BASE_XP, DEFAULT_XP_MULTIPLIER,
+    DEFAULT_BASE_XP, DEFAULT_XP_MULTIPLIER, experience_for_level_class,
 };
 use antares::sdk::database::ContentDatabase;
 

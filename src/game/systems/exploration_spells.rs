@@ -27,13 +27,13 @@
 //!    `EguiPostUpdateSet::EndPass`) applies mouse-emitted actions through the
 //!    same transition logic as keyboard input.
 
+use crate::application::GameMode;
 use crate::application::resources::GameContent;
 use crate::application::spell_casting_state::{SpellCastingState, SpellCastingStep};
-use crate::application::GameMode;
 use crate::domain::character::Character;
 use crate::domain::items::ItemDatabase;
 use crate::domain::magic::exploration_casting::{
-    can_cast_exploration_spell, cast_exploration_spell, ExplorationTarget,
+    ExplorationTarget, can_cast_exploration_spell, cast_exploration_spell,
 };
 use crate::domain::magic::types::{
     Spell, SpellEffectType, SpellError, SpellTarget, TeleportDestination, UtilityType,
@@ -43,10 +43,10 @@ use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
 use crate::game::systems::ui::{GameLog, LogCategory};
 use crate::game::systems::ui_helpers::{
-    gated_button, selectable_row, title_bar_with_hints, RowHighlight, UI_HINT_COLOR,
+    RowHighlight, UI_HINT_COLOR, gated_button, selectable_row, title_bar_with_hints,
 };
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ── UI Action Message ─────────────────────────────────────────────────────────
 
@@ -565,25 +565,22 @@ pub fn apply_spell_casting_action(
                     spell_caster_gate(member, has_spells).is_ok()
                 })
                 .unwrap_or(false);
-            if can_pick {
-                if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
-                    sc.caster_index = idx;
-                    sc.step = SpellCastingStep::SelectSpell;
-                    sc.selected_row = 0;
-                }
+            if can_pick && let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
+                sc.caster_index = idx;
+                sc.step = SpellCastingStep::SelectSpell;
+                sc.selected_row = 0;
             }
         }
         SpellCastingUiAction::SelectSpell(spell_id) => {
             // Enforce SP & gem cost gate consistently for both mouse and keyboard.
-            if let (GameMode::SpellCasting(sc), Some(c)) = (&global_state.0.mode, content) {
-                if let (Some(caster), Some(spell)) = (
+            if let (GameMode::SpellCasting(sc), Some(c)) = (&global_state.0.mode, content)
+                && let (Some(caster), Some(spell)) = (
                     global_state.0.party.members.get(sc.caster_index),
                     c.db().spells.get_spell(spell_id),
-                ) {
-                    if exploration_spell_cost_gate(spell, caster.sp.current, caster.gems).is_err() {
-                        return;
-                    }
-                }
+                )
+                && exploration_spell_cost_gate(spell, caster.sp.current, caster.gems).is_err()
+            {
+                return;
             }
 
             let spell_target = content
@@ -646,11 +643,12 @@ pub fn apply_spell_casting_action(
             if let GameMode::SpellCasting(sc) = &mut global_state.0.mode {
                 let mut nx = sc.map_target_x + dx;
                 let mut ny = sc.map_target_y + dy;
-                if let Some((w, h)) = map_bounds {
-                    if w > 0 && h > 0 {
-                        nx = nx.clamp(0, w - 1);
-                        ny = ny.clamp(0, h - 1);
-                    }
+                if let Some((w, h)) = map_bounds
+                    && w > 0
+                    && h > 0
+                {
+                    nx = nx.clamp(0, w - 1);
+                    ny = ny.clamp(0, h - 1);
                 }
                 sc.select_map_target(nx, ny);
             }
@@ -869,39 +867,38 @@ fn execute_exploration_cast(
     // Handle teleport world-state changes for successful Teleport spells.
     // The domain dispatcher cannot mutate world state directly, so the Bevy
     // layer applies the position / map change after a successful cast.
-    if result.is_ok() {
-        if let SpellEffectType::Utility {
+    if result.is_ok()
+        && let SpellEffectType::Utility {
             utility_type: UtilityType::Teleport { destination },
         } = spell.effective_effect_type()
-        {
-            match destination {
-                TeleportDestination::Surface => {
-                    // Return to the current map's conventional entry tile.
-                    // Using (1, 1) as the entry point matches tutorial layout
-                    // conventions; a richer implementation could store the
-                    // per-map entry position when the map is first entered.
-                    global_state.0.world.set_party_position(Position::new(1, 1));
-                    tracing::info!("Surface teleport: party returned to map entry.");
-                }
-                TeleportDestination::TownPortal => {
-                    // Return to home town: map 1, tile (1, 1).
-                    // Future enhancement: read a stored `home_map_id` and
-                    // `home_position` from `GameState` when available.
-                    global_state.0.world.set_current_map(1);
-                    global_state.0.world.set_party_position(Position::new(1, 1));
-                    tracing::info!("Town Portal: party teleported to town.");
-                }
-                TeleportDestination::Jump => {
-                    // The world-state change (party position) is applied by
-                    // `apply_spell_casting_action` when this returns `true`.
-                    tracing::debug!("Jump teleport: position will be applied by caller.");
-                }
+    {
+        match destination {
+            TeleportDestination::Surface => {
+                // Return to the current map's conventional entry tile.
+                // Using (1, 1) as the entry point matches tutorial layout
+                // conventions; a richer implementation could store the
+                // per-map entry position when the map is first entered.
+                global_state.0.world.set_party_position(Position::new(1, 1));
+                tracing::info!("Surface teleport: party returned to map entry.");
+            }
+            TeleportDestination::TownPortal => {
+                // Return to home town: map 1, tile (1, 1).
+                // Future enhancement: read a stored `home_map_id` and
+                // `home_position` from `GameState` when available.
+                global_state.0.world.set_current_map(1);
+                global_state.0.world.set_party_position(Position::new(1, 1));
+                tracing::info!("Town Portal: party teleported to town.");
+            }
+            TeleportDestination::Jump => {
+                // The world-state change (party position) is applied by
+                // `apply_spell_casting_action` when this returns `true`.
+                tracing::debug!("Jump teleport: position will be applied by caller.");
             }
         }
     }
 
     // Log the cast result.
-    if let Some(ref mut log) = game_log {
+    if let Some(log) = game_log {
         log.add_entry(message.clone(), LogCategory::Exploration);
     }
 
@@ -1261,8 +1258,8 @@ fn render_result_step(ui: &mut egui::Ui, sc: &SpellCastingState) -> Option<Spell
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::spell_casting_state::SpellCastingStep;
     use crate::application::GameState;
+    use crate::application::spell_casting_state::SpellCastingStep;
 
     #[test]
     fn test_apply_spell_casting_action_select_caster_and_back_and_dismiss() {
@@ -1556,7 +1553,7 @@ mod tests {
 
     #[test]
     fn test_jump_target_invalid_for_blocked_tile() {
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_MOUNTAIN};
+        use crate::domain::world::terrain::{TERRAIN_MOUNTAIN, builtin_terrain_db};
         use crate::domain::world::{Map, Tile, WallType, World};
 
         let mut world = World::new();

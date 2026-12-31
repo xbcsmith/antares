@@ -336,17 +336,17 @@ impl TemplateBrowserState {
                 let metadata = &entry.metadata;
 
                 // Category filter
-                if let Some(category) = self.category_filter {
-                    if metadata.category != category {
-                        return false;
-                    }
+                if let Some(category) = self.category_filter
+                    && metadata.category != category
+                {
+                    return false;
                 }
 
                 // Complexity filter
-                if let Some(complexity) = self.complexity_filter {
-                    if metadata.complexity != complexity {
-                        return false;
-                    }
+                if let Some(complexity) = self.complexity_filter
+                    && metadata.complexity != complexity
+                {
+                    return false;
                 }
 
                 // Search query filter
@@ -708,12 +708,14 @@ mod tests {
 
         let filtered = browser.filter_and_sort_templates(&templates);
         assert_eq!(filtered.len(), 1);
-        assert!(filtered[0]
-            .1
-            .metadata
-            .name
-            .to_lowercase()
-            .contains("dragon"));
+        assert!(
+            filtered[0]
+                .1
+                .metadata
+                .name
+                .to_lowercase()
+                .contains("dragon")
+        );
     }
 
     #[test]

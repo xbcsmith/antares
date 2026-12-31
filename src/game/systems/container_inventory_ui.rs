@@ -43,23 +43,23 @@
 //! | `Enter`  | Execute the focused action; return to Slot Navigation at slot 0    |
 //! | `Esc`    | Close container inventory (same as Slot Navigation — global toggle handles it) |
 
+use crate::application::GameMode;
 use crate::application::container_inventory_state::{ContainerFocus, ContainerInventoryState};
 use crate::application::resources::GameContent;
-use crate::application::GameMode;
 use crate::domain::character::InventorySlot;
 use crate::domain::world::MapEvent;
 
 use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
 use crate::game::systems::inventory_ui_common::{
-    item_row_with_actions, render_character_strip, split_panel, NavigationPhase,
-    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT,
-    UNFOCUSED_BORDER_COLOR,
+    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, NavigationPhase, PANEL_BG_COLOR,
+    SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR, item_row_with_actions, render_character_strip,
+    split_panel,
 };
-use crate::game::systems::ui_helpers::{gated_button, selectable_row, RowHighlight};
+use crate::game::systems::ui_helpers::{RowHighlight, gated_button, selectable_row};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ===== Layout constants (file-local) =====
 
@@ -940,10 +940,10 @@ pub fn write_container_items_back(
     // Find the matching Container event by scanning the events HashMap.
     // We look for a MapEvent::Container whose `id` matches container_event_id.
     let position = map.events.iter().find_map(|(pos, event)| {
-        if let MapEvent::Container { id, .. } = event {
-            if id == container_event_id {
-                return Some(*pos);
-            }
+        if let MapEvent::Container { id, .. } = event
+            && id == container_event_id
+        {
+            return Some(*pos);
         }
         None
     });
@@ -958,9 +958,9 @@ pub fn write_container_items_back(
 
     // Replace the items field in-place.
     if let Some(MapEvent::Container {
-        items: ref mut stored,
-        gold: ref mut stored_gold,
-        gems: ref mut stored_gems,
+        items: stored,
+        gold: stored_gold,
+        gems: stored_gems,
         ..
     }) = map.events.get_mut(&pos)
     {
@@ -1655,11 +1655,11 @@ fn container_inventory_action_system(
         }
 
         // Return overflow items to container
-        if !overflow.is_empty() {
-            if let GameMode::ContainerInventory(ref mut cs) = global_state.0.mode {
-                for item in overflow {
-                    cs.stash_item(item);
-                }
+        if !overflow.is_empty()
+            && let GameMode::ContainerInventory(ref mut cs) = global_state.0.mode
+        {
+            for item in overflow {
+                cs.stash_item(item);
             }
         }
 
@@ -1737,14 +1737,14 @@ fn container_inventory_action_system(
             .inventory
             .remove_item(char_slot_index);
 
-        if let Some(slot) = removed {
-            if let GameMode::ContainerInventory(ref mut cs) = global_state.0.mode {
-                cs.stash_item(slot);
-                info!(
-                    "Stashed item_id={} from party[{}] into container '{}'",
-                    slot.item_id, character_index, cs.container_event_id
-                );
-            }
+        if let Some(slot) = removed
+            && let GameMode::ContainerInventory(ref mut cs) = global_state.0.mode
+        {
+            cs.stash_item(slot);
+            info!(
+                "Stashed item_id={} from party[{}] into container '{}'",
+                slot.item_id, character_index, cs.container_event_id
+            );
         }
 
         sync_container_to_map(&mut global_state);

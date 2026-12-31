@@ -93,13 +93,13 @@ fn test_all_campaign_maps_load_with_numeric_terrain_ids() {
 
     // Dynamically discover any campaign map directories under campaigns/
     let campaigns_root = PathBuf::from(manifest_dir).join("campaigns");
-    if campaigns_root.is_dir() {
-        if let Ok(entries) = std::fs::read_dir(&campaigns_root) {
-            for entry in entries.flatten() {
-                let maps_dir = entry.path().join("data/maps");
-                if maps_dir.is_dir() {
-                    map_dirs.push(maps_dir);
-                }
+    if campaigns_root.is_dir()
+        && let Ok(entries) = std::fs::read_dir(&campaigns_root)
+    {
+        for entry in entries.flatten() {
+            let maps_dir = entry.path().join("data/maps");
+            if maps_dir.is_dir() {
+                map_dirs.push(maps_dir);
             }
         }
     }

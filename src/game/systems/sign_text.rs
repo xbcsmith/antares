@@ -9,7 +9,7 @@
 //! text into a transparent texture and attaches it to both faces of the board.
 
 use crate::game::resources::{CampaignFontHandles, GlobalState};
-use ab_glyph::{point, Font as _, FontRef, Glyph, PxScale, ScaleFont as _};
+use ab_glyph::{Font as _, FontRef, Glyph, PxScale, ScaleFont as _, point};
 use bevy::asset::{LoadState, RenderAssetUsages};
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
@@ -187,12 +187,11 @@ pub fn render_sign_text_system(
 
     // Signs spawn at startup, possibly before the campaign fonts are requested.
     let campaign = global_state.as_ref().and_then(|gs| gs.0.campaign.as_ref());
-    if let (Some(campaign), Some(handles)) = (campaign, campaign_fonts.as_ref()) {
-        if campaign.game_config.fonts.dialogue_font.is_some()
-            && handles.loaded_for_campaign.as_deref() != Some(campaign.id.as_str())
-        {
-            return;
-        }
+    if let (Some(campaign), Some(handles)) = (campaign, campaign_fonts.as_ref())
+        && campaign.game_config.fonts.dialogue_font.is_some()
+        && handles.loaded_for_campaign.as_deref() != Some(campaign.id.as_str())
+    {
+        return;
     }
 
     let campaign_font = campaign_fonts.and_then(|f| f.dialogue_font.clone());
@@ -292,9 +291,10 @@ mod tests {
         assert!(long.len() > 1);
         assert!(long_size < short_size);
         let max_width = (SIGN_TEXTURE_WIDTH - 2 * SIGN_TEXT_PADDING) as f32;
-        assert!(long
-            .iter()
-            .all(|l| line_width(&font, l, long_size) <= max_width));
+        assert!(
+            long.iter()
+                .all(|l| line_width(&font, l, long_size) <= max_width)
+        );
     }
 
     #[test]

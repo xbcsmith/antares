@@ -6,8 +6,8 @@
 //! Cargo's integration test discovery runs the MenuState tests as part of the
 //! standard `cargo test` workflow.
 
-use antares::application::menu::{MenuState, MenuType, SaveGameInfo};
 use antares::application::GameMode;
+use antares::application::menu::{MenuState, MenuType, SaveGameInfo};
 
 #[test]
 fn test_menu_state_new_stores_previous_mode() {

@@ -130,11 +130,7 @@ impl Wrap {
             Wrap::Repeat => coordinate - coordinate.floor(),
             Wrap::Mirror => {
                 let twice = coordinate.rem_euclid(2.0);
-                if twice > 1.0 {
-                    2.0 - twice
-                } else {
-                    twice
-                }
+                if twice > 1.0 { 2.0 - twice } else { twice }
             }
         };
         // `as` saturates, so negative and NaN coordinates become 0.
@@ -438,10 +434,10 @@ impl Frame {
                 Some(texture) => texture.sample(uv, surface.wrap),
                 None => [255; 4],
             };
-            if let Some(cutoff) = surface.alpha_cutoff {
-                if f32::from(texel[3]) / 255.0 * surface.color[3] < cutoff {
-                    return None;
-                }
+            if let Some(cutoff) = surface.alpha_cutoff
+                && f32::from(texel[3]) / 255.0 * surface.color[3] < cutoff
+            {
+                return None;
             }
             // `as` saturates at 255.
             let channel = |i: usize| (f32::from(texel[i]) * factor[i] + 0.5) as u8;
@@ -473,11 +469,11 @@ impl Frame {
     ) {
         let size = self.size;
         for_each_pixel(camera, triangle, size, |index, depth, uv| {
-            if depth > self.depth[index] {
-                if let Some(color) = shade(uv) {
-                    self.depth[index] = depth;
-                    self.color[index] = color;
-                }
+            if depth > self.depth[index]
+                && let Some(color) = shade(uv)
+            {
+                self.depth[index] = depth;
+                self.color[index] = color;
             }
         });
     }

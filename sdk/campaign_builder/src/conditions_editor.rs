@@ -3,9 +3,9 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    dispatch_list_action, handle_file_load, handle_file_save, handle_reload,
-    show_standard_list_item, DispatchActionState, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout, DEFAULT_PANEL_MIN_HEIGHT,
+    DEFAULT_PANEL_MIN_HEIGHT, DispatchActionState, EditorToolbar, ItemAction, MetadataBadge,
+    StandardListItemConfig, ToolbarAction, TwoColumnLayout, dispatch_list_action, handle_file_load,
+    handle_file_save, handle_reload, show_standard_list_item,
 };
 use antares::domain::character::{ATTRIBUTE_MODIFIER_MAX, ATTRIBUTE_MODIFIER_MIN};
 use antares::domain::conditions::{
@@ -996,10 +996,10 @@ impl ConditionsEditorState {
 
             // Basic ID uniqueness check
             let id_in_use = conditions.iter().any(|c| {
-                if let Some(orig_id) = &self.editing_original_id {
-                    if &c.id == orig_id {
-                        return false;
-                    }
+                if let Some(orig_id) = &self.editing_original_id
+                    && &c.id == orig_id
+                {
+                    return false;
                 }
                 c.id == new_cond.id
             });
@@ -1553,8 +1553,8 @@ impl ConditionsEditorState {
 
                 ui.horizontal(|ui| {
                     if ui.button("Yes, delete").clicked() {
-                        if let Some(del_id) = &self.selected_for_delete {
-                            if let Some(pos) = conditions.iter().position(|c| &c.id == del_id) {
+                        if let Some(del_id) = &self.selected_for_delete
+                            && let Some(pos) = conditions.iter().position(|c| &c.id == del_id) {
                                 conditions.remove(pos);
 
                                 // Combine status messages so we only assign once (avoids unused assignment warning)
@@ -1576,7 +1576,6 @@ impl ConditionsEditorState {
                                     ctx.status_message,
                                 );
                             }
-                        }
                         self.delete_confirmation_open = false;
                         self.selected_for_delete = None;
                         self.remove_refs_on_delete = false;
@@ -1815,10 +1814,10 @@ pub fn apply_condition_edits(
 
     // Check for ID collision (excluding the original)
     let id_collision = conditions.iter().any(|c| {
-        if let Some(orig) = original_id {
-            if c.id == orig {
-                return false;
-            }
+        if let Some(orig) = original_id
+            && c.id == orig
+        {
+            return false;
         }
         c.id == new_cond.id
     });

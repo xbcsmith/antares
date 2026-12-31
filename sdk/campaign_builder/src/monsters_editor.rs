@@ -4,10 +4,10 @@
 use crate::creature_assets::CreatureAssetManager;
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_creature_selector, dispatch_list_action, handle_reload,
-    remove_autocomplete_buffer, show_standard_list_item, store_autocomplete_buffer,
     AttributePair16Input, AttributePairInput, DispatchActionState, EditorToolbar, ItemAction,
     MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    autocomplete_creature_selector, dispatch_list_action, handle_reload,
+    remove_autocomplete_buffer, show_standard_list_item, store_autocomplete_buffer,
 };
 use antares::domain::character::{AttributePair, AttributePair16, Stats};
 use antares::domain::combat::database::MonsterDefinition;
@@ -605,11 +605,11 @@ impl MonstersEditorState {
         // Handle action button clicks after closures
         if let Some(action) = action_requested {
             if action == ItemAction::Edit {
-                if let Some(idx) = self.selected_monster {
-                    if idx < monsters.len() {
-                        self.mode = MonstersEditorMode::Edit;
-                        self.edit_buffer = monsters[idx].clone();
-                    }
+                if let Some(idx) = self.selected_monster
+                    && idx < monsters.len()
+                {
+                    self.mode = MonstersEditorMode::Edit;
+                    self.edit_buffer = monsters[idx].clone();
                 }
             } else {
                 let mut dispatch_state = DispatchActionState {
@@ -1424,11 +1424,11 @@ impl MonstersEditorState {
             let monsters_path = dir.join(monsters_file);
 
             // Create parent directories if necessary
-            if let Some(parent) = monsters_path.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    *status_message = format!("Failed to create directory: {}", e);
-                    return false;
-                }
+            if let Some(parent) = monsters_path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create directory: {}", e);
+                return false;
             }
 
             match ron::ser::to_string_pretty(monsters, Default::default()) {

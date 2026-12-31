@@ -475,9 +475,10 @@ impl CampaignBuilderApp {
                         .with_file_path(&self.campaign.dialogue_file),
                     );
                 }
-            } else if let Some(dialogue) = assigned_dialogue {
-                if dialogue.has_sdk_managed_merchant_content() {
-                    results.push(
+            } else if let Some(dialogue) = assigned_dialogue
+                && dialogue.has_sdk_managed_merchant_content()
+            {
+                results.push(
                         validation::ValidationResult::warning(
                             validation::ValidationCategory::NPCs,
                             format!(
@@ -487,7 +488,6 @@ impl CampaignBuilderApp {
                         )
                         .with_file_path(&self.campaign.dialogue_file),
                     );
-                }
             }
         }
 
@@ -575,10 +575,9 @@ impl CampaignBuilderApp {
                 .editor_registry
                 .npc_editor_state
                 .repair_merchant_dialogue_for_buffer()
+                && !message.is_empty()
             {
-                if !message.is_empty() {
-                    repaired_count += 1;
-                }
+                repaired_count += 1;
             }
 
             if let Ok(repaired_npc) = self
@@ -1315,10 +1314,10 @@ impl CampaignBuilderApp {
         )> = Vec::new();
 
         for category in validation::ValidationCategory::all() {
-            if let Some(group) = buckets.remove(&category) {
-                if !group.is_empty() {
-                    result.push((category, group));
-                }
+            if let Some(group) = buckets.remove(&category)
+                && !group.is_empty()
+            {
+                result.push((category, group));
             }
         }
 
@@ -2532,12 +2531,11 @@ impl CampaignBuilderApp {
                                             loaded_count += 1;
 
                                             // Mark individual map file as loaded in asset manager
-                                            if let Some(ref mut manager) = self.asset_manager {
-                                                if let Ok(relative_path) = path.strip_prefix(dir) {
-                                                    if let Some(path_str) = relative_path.to_str() {
-                                                        manager.mark_data_file_loaded(path_str, 1);
-                                                    }
-                                                }
+                                            if let Some(ref mut manager) = self.asset_manager
+                                                && let Ok(relative_path) = path.strip_prefix(dir)
+                                                && let Some(path_str) = relative_path.to_str()
+                                            {
+                                                manager.mark_data_file_loaded(path_str, 1);
                                             }
                                         }
                                         Err(e) => {
@@ -2548,15 +2546,12 @@ impl CampaignBuilderApp {
                                             );
 
                                             // Mark individual map file as error in asset manager
-                                            if let Some(ref mut manager) = self.asset_manager {
-                                                if let Ok(relative_path) = path.strip_prefix(dir) {
-                                                    if let Some(path_str) = relative_path.to_str() {
-                                                        manager.mark_data_file_error(
-                                                            path_str,
-                                                            &e.to_string(),
-                                                        );
-                                                    }
-                                                }
+                                            if let Some(ref mut manager) = self.asset_manager
+                                                && let Ok(relative_path) = path.strip_prefix(dir)
+                                                && let Some(path_str) = relative_path.to_str()
+                                            {
+                                                manager
+                                                    .mark_data_file_error(path_str, &e.to_string());
                                             }
                                         }
                                     },
@@ -2568,15 +2563,11 @@ impl CampaignBuilderApp {
                                         );
 
                                         // Mark individual map file as error in asset manager
-                                        if let Some(ref mut manager) = self.asset_manager {
-                                            if let Ok(relative_path) = path.strip_prefix(dir) {
-                                                if let Some(path_str) = relative_path.to_str() {
-                                                    manager.mark_data_file_error(
-                                                        path_str,
-                                                        &e.to_string(),
-                                                    );
-                                                }
-                                            }
+                                        if let Some(ref mut manager) = self.asset_manager
+                                            && let Ok(relative_path) = path.strip_prefix(dir)
+                                            && let Some(path_str) = relative_path.to_str()
+                                        {
+                                            manager.mark_data_file_error(path_str, &e.to_string());
                                         }
                                     }
                                 }
@@ -2823,26 +2814,23 @@ impl CampaignBuilderApp {
             }
 
             // 2) map_N pattern (e.g., "map_1")
-            if !found {
-                if let Some(stripped) = start_map_key.strip_prefix("map_") {
-                    if let Ok(num) = stripped.parse::<u16>() {
-                        found = self.campaign_data.maps.iter().any(|m| m.id == num);
-                    }
-                }
+            if !found
+                && let Some(stripped) = start_map_key.strip_prefix("map_")
+                && let Ok(num) = stripped.parse::<u16>()
+            {
+                found = self.campaign_data.maps.iter().any(|m| m.id == num);
             }
 
             // 3) filename pattern with .ron (e.g., "map_1.ron" or "starter_town.ron")
             if !found && start_map_key.ends_with(".ron") {
                 let base = start_map_key.trim_end_matches(".ron");
-                if let Some(stripped) = base.strip_prefix("map_") {
-                    if let Ok(num) = stripped.parse::<u16>() {
-                        found = self.campaign_data.maps.iter().any(|m| m.id == num);
-                    }
+                if let Some(stripped) = base.strip_prefix("map_")
+                    && let Ok(num) = stripped.parse::<u16>()
+                {
+                    found = self.campaign_data.maps.iter().any(|m| m.id == num);
                 }
-                if !found {
-                    if let Ok(num) = base.parse::<u16>() {
-                        found = self.campaign_data.maps.iter().any(|m| m.id == num);
-                    }
+                if !found && let Ok(num) = base.parse::<u16>() {
+                    found = self.campaign_data.maps.iter().any(|m| m.id == num);
                 }
                 if !found {
                     let normalized = base.replace('_', " ").to_lowercase();
@@ -3353,20 +3341,17 @@ impl CampaignBuilderApp {
                 .any(|r| !r.mapped_file.is_empty());
         let should_save_audio =
             self.editor_registry.audio_editor_state.loaded_from_file || has_audio_data;
-        if should_save_audio {
-            if let Err(e) = self.save_audio() {
-                save_warnings.push(format!("Audio: {}", e));
-            }
+        if should_save_audio && let Err(e) = self.save_audio() {
+            save_warnings.push(format!("Audio: {}", e));
         }
 
         // Guard: an empty list that was never backed by a real file must not
         // overwrite a landscape file that failed to load.
-        if self.editor_registry.landscape_editor_state.loaded_from_file
-            || !self.campaign_data.landscape_definitions.is_empty()
+        if (self.editor_registry.landscape_editor_state.loaded_from_file
+            || !self.campaign_data.landscape_definitions.is_empty())
+            && let Err(e) = self.save_landscape()
         {
-            if let Err(e) = self.save_landscape() {
-                save_warnings.push(format!("Landscape: {}", e));
-            }
+            save_warnings.push(format!("Landscape: {}", e));
         }
 
         // Guard: only write terrain if it was successfully loaded from disk
@@ -3377,10 +3362,8 @@ impl CampaignBuilderApp {
         // set by load_terrain() on success and cleared by reset_for_new_campaign().
         let should_save_terrain = self.editor_registry.terrain_editor_state.loaded_from_file
             || !self.campaign_data.terrain_definitions.is_empty();
-        if should_save_terrain {
-            if let Err(e) = self.save_terrain() {
-                save_warnings.push(format!("Terrain: {}", e));
-            }
+        if should_save_terrain && let Err(e) = self.save_terrain() {
+            save_warnings.push(format!("Terrain: {}", e));
         }
 
         match self.save_objects() {
@@ -3419,14 +3402,13 @@ impl CampaignBuilderApp {
                     .editor_registry
                     .stock_templates_editor_state
                     .has_unsaved_changes;
-            if should_save_templates {
-                if let Err(e) = self
+            if should_save_templates
+                && let Err(e) = self
                     .editor_registry
                     .stock_templates_editor_state
                     .save_to_file(&stock_templates_path)
-                {
-                    save_warnings.push(format!("StockTemplates: {}", e));
-                }
+            {
+                save_warnings.push(format!("StockTemplates: {}", e));
             }
 
             // Save levels.ron — same guard as stock templates: only persist if
@@ -3436,14 +3418,13 @@ impl CampaignBuilderApp {
             let levels_path = dir.join(&self.campaign.levels_file);
             let should_save_levels = self.editor_registry.levels_editor_state.loaded_from_file
                 || self.editor_registry.levels_editor_state.has_unsaved_changes;
-            if should_save_levels {
-                if let Err(e) = self
+            if should_save_levels
+                && let Err(e) = self
                     .editor_registry
                     .levels_editor_state
                     .save_to_file(&levels_path)
-                {
-                    save_warnings.push(format!("Levels: {}", e));
-                }
+            {
+                save_warnings.push(format!("Levels: {}", e));
             }
         }
 
@@ -4445,11 +4426,12 @@ mod tests {
 
         assert_eq!(app.campaign_data.objects.len(), 1);
         assert_eq!(app.campaign_data.objects[0].name, "ObjectB");
-        assert!(!app
-            .campaign_data
-            .objects
-            .iter()
-            .any(|e| e.name == "ObjectA"));
+        assert!(
+            !app.campaign_data
+                .objects
+                .iter()
+                .any(|e| e.name == "ObjectA")
+        );
     }
 
     #[test]

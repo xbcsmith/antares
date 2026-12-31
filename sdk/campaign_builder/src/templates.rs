@@ -985,15 +985,21 @@ mod tests {
         let templates = manager.item_templates();
 
         // Should have weapons, armor, and consumables
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"weapon".to_string())));
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"armor".to_string())));
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"consumable".to_string())));
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"weapon".to_string()))
+        );
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"armor".to_string()))
+        );
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"consumable".to_string()))
+        );
     }
 
     #[test]
@@ -1002,12 +1008,16 @@ mod tests {
         let templates = manager.monster_templates();
 
         // Should have different difficulty levels
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"weak".to_string())));
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"boss".to_string())));
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"weak".to_string()))
+        );
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"boss".to_string()))
+        );
     }
 
     #[test]
@@ -1016,15 +1026,21 @@ mod tests {
         let templates = manager.quest_templates();
 
         // Should have different quest types
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"fetch".to_string())));
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"combat".to_string())));
-        assert!(templates
-            .iter()
-            .any(|t| t.tags.contains(&"escort".to_string())));
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"fetch".to_string()))
+        );
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"combat".to_string()))
+        );
+        assert!(
+            templates
+                .iter()
+                .any(|t| t.tags.contains(&"escort".to_string()))
+        );
     }
 
     #[test]

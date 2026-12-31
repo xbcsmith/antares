@@ -168,12 +168,8 @@ impl MenuItem {
     /// Set enabled state
     pub fn with_enabled(mut self, enabled: bool) -> Self {
         match &mut self {
-            Self::Action {
-                enabled: ref mut e, ..
-            } => *e = enabled,
-            Self::Submenu {
-                enabled: ref mut e, ..
-            } => *e = enabled,
+            Self::Action { enabled: e, .. } => *e = enabled,
+            Self::Submenu { enabled: e, .. } => *e = enabled,
             Self::Separator => {}
         }
         self

@@ -8,8 +8,8 @@
 
 use super::autocomplete_widget::AutoCompleteTextEdit;
 use super::layout::{
-    load_autocomplete_buffer, make_autocomplete_id, remove_autocomplete_buffer,
-    store_autocomplete_buffer, ItemAction,
+    ItemAction, load_autocomplete_buffer, make_autocomplete_id, remove_autocomplete_buffer,
+    store_autocomplete_buffer,
 };
 use antares::domain::items::Item;
 use antares::domain::proficiency::{
@@ -358,39 +358,38 @@ where
 {
     match action {
         ItemAction::Duplicate => {
-            if let Some(idx) = *selected_idx {
-                if idx < data.len() {
-                    let mut new_entry = data[idx].clone();
-                    prepare_duplicate(&mut new_entry, data);
-                    data.push(new_entry);
-                    return true;
-                }
+            if let Some(idx) = *selected_idx
+                && idx < data.len()
+            {
+                let mut new_entry = data[idx].clone();
+                prepare_duplicate(&mut new_entry, data);
+                data.push(new_entry);
+                return true;
             }
         }
         ItemAction::Delete => {
-            if let Some(idx) = *selected_idx {
-                if idx < data.len() {
-                    data.remove(idx);
-                    *selected_idx = None;
-                    return true;
-                }
+            if let Some(idx) = *selected_idx
+                && idx < data.len()
+            {
+                data.remove(idx);
+                *selected_idx = None;
+                return true;
             }
         }
         ItemAction::Export => {
-            if let Some(idx) = *selected_idx {
-                if idx < data.len() {
-                    match ron::ser::to_string_pretty(&data[idx], ron::ser::PrettyConfig::default())
-                    {
-                        Ok(ron_str) => {
-                            *state.import_export_buffer = ron_str;
-                            *state.show_import_dialog = true;
-                            *state.status_message =
-                                format!("{} exported to clipboard dialog", state.entity_label);
-                        }
-                        Err(e) => {
-                            *state.status_message =
-                                format!("Failed to export {}: {}", state.entity_label, e);
-                        }
+            if let Some(idx) = *selected_idx
+                && idx < data.len()
+            {
+                match ron::ser::to_string_pretty(&data[idx], ron::ser::PrettyConfig::default()) {
+                    Ok(ron_str) => {
+                        *state.import_export_buffer = ron_str;
+                        *state.show_import_dialog = true;
+                        *state.status_message =
+                            format!("{} exported to clipboard dialog", state.entity_label);
+                    }
+                    Err(e) => {
+                        *state.status_message =
+                            format!("Failed to export {}: {}", state.entity_label, e);
                     }
                 }
             }
@@ -791,17 +790,17 @@ pub fn autocomplete_creature_selector(
         }
 
         // Add hover tooltip showing the resolved creature name.
-        if !selected_creature_id.is_empty() {
-            if let Ok(id_num) = selected_creature_id.trim().parse::<u32>() {
-                if let Some((_, name)) = candidates.iter().find(|(id, _)| *id == id_num) {
-                    // hover is shown on the response widget
-                    let _ = response.on_hover_text(format!("Creature: {}", name));
-                } else {
-                    let _ = response.on_hover_text(format!(
-                        "⚠ Creature ID '{}' not found in registry",
-                        selected_creature_id
-                    ));
-                }
+        if !selected_creature_id.is_empty()
+            && let Ok(id_num) = selected_creature_id.trim().parse::<u32>()
+        {
+            if let Some((_, name)) = candidates.iter().find(|(id, _)| *id == id_num) {
+                // hover is shown on the response widget
+                let _ = response.on_hover_text(format!("Creature: {}", name));
+            } else {
+                let _ = response.on_hover_text(format!(
+                    "⚠ Creature ID '{}' not found in registry",
+                    selected_creature_id
+                ));
             }
         }
 
@@ -933,12 +932,12 @@ pub fn autocomplete_map_selector(
         current_map_name,
         is_selected,
         |text| {
-            if let Some(id_start) = text.rfind("(ID: ") {
-                if let Some(id_end) = text[id_start..].find(')') {
-                    let id_str = &text[id_start + 5..id_start + id_end];
-                    *cell.borrow_mut() = id_str.to_string();
-                    return true;
-                }
+            if let Some(id_start) = text.rfind("(ID: ")
+                && let Some(id_end) = text[id_start..].find(')')
+            {
+                let id_str = &text[id_start + 5..id_start + id_end];
+                *cell.borrow_mut() = id_str.to_string();
+                return true;
             }
             false
         },
@@ -1161,25 +1160,26 @@ where
 
             let tb = text_buffer.trim().to_string();
 
-            if response.changed() && !tb.is_empty() {
-                if let Some(new_item) = on_changed(&tb) {
-                    if !selected.contains(&new_item) {
-                        selected.push(new_item);
-                        changed = true;
-                    }
-                    text_buffer.clear();
+            if response.changed()
+                && !tb.is_empty()
+                && let Some(new_item) = on_changed(&tb)
+            {
+                if !selected.contains(&new_item) {
+                    selected.push(new_item);
+                    changed = true;
                 }
+                text_buffer.clear();
             }
 
             if response.has_focus()
                 && ui.input(|i| i.key_pressed(egui::Key::Enter))
                 && !tb.is_empty()
             {
-                if let Some(new_item) = on_enter(&tb) {
-                    if !selected.contains(&new_item) {
-                        selected.push(new_item);
-                        changed = true;
-                    }
+                if let Some(new_item) = on_enter(&tb)
+                    && !selected.contains(&new_item)
+                {
+                    selected.push(new_item);
+                    changed = true;
                 }
                 text_buffer.clear();
             }
@@ -1253,11 +1253,11 @@ pub fn autocomplete_item_list_selector(
         }
 
         // Remove exactly one instance of the clicked item.
-        if let Some(id) = remove_one_id {
-            if let Some(pos) = selected_items.iter().position(|&sid| sid == id) {
-                selected_items.remove(pos);
-                changed = true;
-            }
+        if let Some(id) = remove_one_id
+            && let Some(pos) = selected_items.iter().position(|&sid| sid == id)
+        {
+            selected_items.remove(pos);
+            changed = true;
         }
 
         ui.separator();
@@ -1277,12 +1277,13 @@ pub fn autocomplete_item_list_selector(
 
             let tb = text_buffer.trim().to_string();
 
-            if response.changed() && !tb.is_empty() {
-                if let Some(new_id) = items.iter().find(|i| i.name == tb).map(|i| i.id) {
-                    selected_items.push(new_id);
-                    changed = true;
-                    text_buffer.clear();
-                }
+            if response.changed()
+                && !tb.is_empty()
+                && let Some(new_id) = items.iter().find(|i| i.name == tb).map(|i| i.id)
+            {
+                selected_items.push(new_id);
+                changed = true;
+                text_buffer.clear();
             }
 
             if response.has_focus()
@@ -1768,12 +1769,13 @@ pub fn autocomplete_monster_list_selector(
 
             let tb = text_buffer.trim().to_string();
 
-            if response.changed() && !tb.is_empty() {
-                if let Some(mid) = monsters.iter().find(|m| m.name == tb).map(|m| m.id) {
-                    selected_monsters.push(mid);
-                    changed = true;
-                    text_buffer.clear();
-                }
+            if response.changed()
+                && !tb.is_empty()
+                && let Some(mid) = monsters.iter().find(|m| m.name == tb).map(|m| m.id)
+            {
+                selected_monsters.push(mid);
+                changed = true;
+                text_buffer.clear();
             }
 
             if response.has_focus()
@@ -2282,13 +2284,12 @@ pub fn autocomplete_skill_selector(
             .with_placeholder("Start typing skill name or ID...")
             .show(ui, &mut text_buffer);
 
-        if response.changed() {
-            if let Some(id) = resolve_skill_candidate(&text_buffer, &candidates) {
-                if *selected_skill_id != id {
-                    *selected_skill_id = id;
-                    changed = true;
-                }
-            }
+        if response.changed()
+            && let Some(id) = resolve_skill_candidate(&text_buffer, &candidates)
+            && *selected_skill_id != id
+        {
+            *selected_skill_id = id;
+            changed = true;
         }
 
         if !selected_skill_id.is_empty() {
@@ -2325,10 +2326,10 @@ pub fn load_proficiencies(
     // Stage 1: Try campaign directory
     if let Some(dir) = campaign_dir {
         let path = dir.join("data/proficiencies.ron");
-        if path.exists() {
-            if let Ok(db) = ProficiencyDatabase::load_from_file(&path) {
-                return db.all().into_iter().cloned().collect();
-            }
+        if path.exists()
+            && let Ok(db) = ProficiencyDatabase::load_from_file(&path)
+        {
+            return db.all().into_iter().cloned().collect();
         }
     }
 
@@ -2393,40 +2394,38 @@ pub(crate) fn generate_synthetic_proficiencies(items: &[Item]) -> Vec<Proficienc
 
     // Scan items for any classifications not in standard
     for item in items {
-        if let Some(prof_id) = item.required_proficiency() {
-            if !profs.contains_key(&prof_id) {
-                let name = prof_id
-                    .replace('_', " ")
-                    .split_whitespace()
-                    .map(|w| {
-                        let mut c = w.chars();
-                        match c.next() {
-                            None => String::new(),
-                            Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" ");
-
-                let category = match &item.item_type {
-                    antares::domain::items::ItemType::Weapon(_) => ProficiencyCategory::Weapon,
-                    antares::domain::items::ItemType::Armor(_) => ProficiencyCategory::Armor,
-                    antares::domain::items::ItemType::Accessory(_) => {
-                        ProficiencyCategory::MagicItem
+        if let Some(prof_id) = item.required_proficiency()
+            && !profs.contains_key(&prof_id)
+        {
+            let name = prof_id
+                .replace('_', " ")
+                .split_whitespace()
+                .map(|w| {
+                    let mut c = w.chars();
+                    match c.next() {
+                        None => String::new(),
+                        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
                     }
-                    _ => ProficiencyCategory::Weapon,
-                };
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
 
-                profs.insert(
+            let category = match &item.item_type {
+                antares::domain::items::ItemType::Weapon(_) => ProficiencyCategory::Weapon,
+                antares::domain::items::ItemType::Armor(_) => ProficiencyCategory::Armor,
+                antares::domain::items::ItemType::Accessory(_) => ProficiencyCategory::MagicItem,
+                _ => ProficiencyCategory::Weapon,
+            };
+
+            profs.insert(
+                prof_id.clone(),
+                ProficiencyDefinition::with_description(
                     prof_id.clone(),
-                    ProficiencyDefinition::with_description(
-                        prof_id.clone(),
-                        name,
-                        category,
-                        "Derived from campaign items".to_string(),
-                    ),
-                );
-            }
+                    name,
+                    category,
+                    "Derived from campaign items".to_string(),
+                ),
+            );
         }
     }
 
@@ -2735,11 +2734,11 @@ pub fn extract_sprite_sheet_candidates(campaign_dir: Option<&PathBuf>) -> Vec<St
                 stack.push(p);
             } else if p.is_file() {
                 // Convert to path relative to campaign dir (e.g., assets/sprites/...)
-                if let Ok(rel) = p.strip_prefix(dir) {
-                    if let Some(s) = rel.to_str() {
-                        // Normalize separators to '/' for deterministic tests across platforms
-                        candidates.push(s.replace('\\', "/"));
-                    }
+                if let Ok(rel) = p.strip_prefix(dir)
+                    && let Some(s) = rel.to_str()
+                {
+                    // Normalize separators to '/' for deterministic tests across platforms
+                    candidates.push(s.replace('\\', "/"));
                 }
             }
         }
@@ -2799,16 +2798,13 @@ pub fn extract_creature_asset_candidates(campaign_dir: Option<&PathBuf>) -> Vec<
 
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_file() {
-            if let Some(ext) = path.extension() {
-                if ext.to_string_lossy().to_lowercase() == "ron" {
-                    if let Ok(rel) = path.strip_prefix(dir) {
-                        if let Some(s) = rel.to_str() {
-                            candidates.push(s.replace('\\', "/"));
-                        }
-                    }
-                }
-            }
+        if path.is_file()
+            && let Some(ext) = path.extension()
+            && ext.to_string_lossy().to_lowercase() == "ron"
+            && let Ok(rel) = path.strip_prefix(dir)
+            && let Some(s) = rel.to_str()
+        {
+            candidates.push(s.replace('\\', "/"));
         }
     }
 
@@ -3080,10 +3076,10 @@ impl AutocompleteCandidateCache {
         items: &[antares::domain::items::types::Item],
     ) -> Vec<(String, antares::domain::types::ItemId)> {
         // Check if cache is valid
-        if let Some((ref candidates, gen)) = &self.items {
-            if *gen == self.items_generation {
-                return candidates.clone();
-            }
+        if let Some((candidates, r#gen)) = &self.items
+            && *r#gen == self.items_generation
+        {
+            return candidates.clone();
         }
 
         // Generate new candidates
@@ -3097,10 +3093,10 @@ impl AutocompleteCandidateCache {
         &mut self,
         monsters: &[antares::domain::combat::database::MonsterDefinition],
     ) -> Vec<String> {
-        if let Some((ref candidates, gen)) = &self.monsters {
-            if *gen == self.monsters_generation {
-                return candidates.clone();
-            }
+        if let Some((candidates, r#gen)) = &self.monsters
+            && *r#gen == self.monsters_generation
+        {
+            return candidates.clone();
         }
 
         let candidates = extract_monster_candidates(monsters);
@@ -3113,10 +3109,10 @@ impl AutocompleteCandidateCache {
         &mut self,
         conditions: &[antares::domain::conditions::ConditionDefinition],
     ) -> Vec<(String, String)> {
-        if let Some((ref candidates, gen)) = &self.conditions {
-            if *gen == self.conditions_generation {
-                return candidates.clone();
-            }
+        if let Some((candidates, r#gen)) = &self.conditions
+            && *r#gen == self.conditions_generation
+        {
+            return candidates.clone();
         }
 
         let candidates = extract_condition_candidates(conditions);
@@ -3129,10 +3125,10 @@ impl AutocompleteCandidateCache {
         &mut self,
         spells: &[antares::domain::magic::types::Spell],
     ) -> Vec<(String, antares::domain::types::SpellId)> {
-        if let Some((ref candidates, gen)) = &self.spells {
-            if *gen == self.spells_generation {
-                return candidates.clone();
-            }
+        if let Some((candidates, r#gen)) = &self.spells
+            && *r#gen == self.spells_generation
+        {
+            return candidates.clone();
         }
 
         let candidates = extract_spell_candidates(spells);
@@ -3145,10 +3141,10 @@ impl AutocompleteCandidateCache {
         &mut self,
         proficiencies: &[antares::domain::proficiency::ProficiencyDefinition],
     ) -> Vec<(String, String)> {
-        if let Some((ref candidates, gen)) = &self.proficiencies {
-            if *gen == self.proficiencies_generation {
-                return candidates.clone();
-            }
+        if let Some((candidates, r#gen)) = &self.proficiencies
+            && *r#gen == self.proficiencies_generation
+        {
+            return candidates.clone();
         }
 
         let candidates = extract_proficiency_candidates(proficiencies);
@@ -3440,14 +3436,13 @@ pub fn autocomplete_dialogue_selector(
             .show(ui, &mut text_buffer);
 
         // Tooltip: resolve current buffer to show title or warning
-        if !dialogue_id_buf.is_empty() {
-            if let Some(id) = parse_dialogue_id_from_buf(dialogue_id_buf) {
-                if let Some((_, title)) = available_dialogues.iter().find(|(did, _)| *did == id) {
-                    response =
-                        response.on_hover_text(format!("Dialogue: {} \u{2014} {}", id, title));
-                } else {
-                    response = response.on_hover_text(format!("⚠ Unknown dialogue ID {}", id));
-                }
+        if !dialogue_id_buf.is_empty()
+            && let Some(id) = parse_dialogue_id_from_buf(dialogue_id_buf)
+        {
+            if let Some((_, title)) = available_dialogues.iter().find(|(did, _)| *did == id) {
+                response = response.on_hover_text(format!("Dialogue: {} \u{2014} {}", id, title));
+            } else {
+                response = response.on_hover_text(format!("⚠ Unknown dialogue ID {}", id));
             }
         }
 

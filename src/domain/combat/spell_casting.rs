@@ -16,7 +16,7 @@
 
 use crate::application::ActiveSpells;
 use crate::domain::combat::engine::{
-    apply_condition_to_character_by_id, apply_condition_to_monster_by_id, CombatState,
+    CombatState, apply_condition_to_character_by_id, apply_condition_to_monster_by_id,
 };
 use crate::domain::combat::types::CombatantId;
 use crate::domain::magic::casting as magic_casting;
@@ -517,31 +517,31 @@ pub fn execute_spell_cast_with_spell<R: Rng>(
         }
 
         // Pass 2: effects that mutate a single character target
-        if let CombatantId::Player(char_idx) = target {
-            if let Some(Combatant::Player(pc)) = combat_state.get_combatant_mut(&target) {
-                let mut total_healed = 0i32;
-                let mut healed = false;
+        if let CombatantId::Player(char_idx) = target
+            && let Some(Combatant::Player(pc)) = combat_state.get_combatant_mut(&target)
+        {
+            let mut total_healed = 0i32;
+            let mut healed = false;
 
-                for sub in &sub_effects {
-                    match sub {
-                        SpellEffectType::Healing { amount } => {
-                            let hr = spell_dispatch::apply_healing_spell(*amount, pc.as_mut(), rng);
-                            total_healed += hr.hp_restored as i32;
-                            healed = true;
-                        }
-                        SpellEffectType::CureCondition { condition_id } => {
-                            spell_dispatch::apply_cure_condition(condition_id, pc.as_mut());
-                            if affected.is_empty() {
-                                affected.push(char_idx);
-                            }
-                        }
-                        _ => {}
+            for sub in &sub_effects {
+                match sub {
+                    SpellEffectType::Healing { amount } => {
+                        let hr = spell_dispatch::apply_healing_spell(*amount, pc.as_mut(), rng);
+                        total_healed += hr.hp_restored as i32;
+                        healed = true;
                     }
+                    SpellEffectType::CureCondition { condition_id } => {
+                        spell_dispatch::apply_cure_condition(condition_id, pc.as_mut());
+                        if affected.is_empty() {
+                            affected.push(char_idx);
+                        }
+                    }
+                    _ => {}
                 }
+            }
 
-                if healed && total_healed > 0 {
-                    result = result.with_healing(total_healed, vec![char_idx]);
-                }
+            if healed && total_healed > 0 {
+                result = result.with_healing(total_healed, vec![char_idx]);
             }
         }
     }
@@ -551,17 +551,14 @@ pub fn execute_spell_cast_with_spell<R: Rng>(
     // party member and revives them to `hp` HP.  Permadeath validation is the
     // caller's (application/game layer) responsibility — the domain layer only
     // performs the revive operation.
-    if let Some(hp) = spell.resurrect_hp {
-        if let CombatantId::Player(idx) = target {
-            if let Some(crate::domain::combat::engine::Combatant::Player(pc)) =
-                combat_state.get_combatant_mut(&target)
-            {
-                if pc.conditions.is_dead() {
-                    crate::domain::resources::revive_from_dead(pc.as_mut(), hp);
-                    result = result.with_healing(hp as i32, vec![idx]);
-                }
-            }
-        }
+    if let Some(hp) = spell.resurrect_hp
+        && let CombatantId::Player(idx) = target
+        && let Some(crate::domain::combat::engine::Combatant::Player(pc)) =
+            combat_state.get_combatant_mut(&target)
+        && pc.conditions.is_dead()
+    {
+        crate::domain::resources::revive_from_dead(pc.as_mut(), hp);
+        result = result.with_healing(hp as i32, vec![idx]);
     }
 
     // ── DispelMagic dispatch ────────────────────────────────────────────────
@@ -1647,15 +1644,15 @@ mod tests {
                 &mut rng2,
             );
 
-            if let Ok(r) = &result {
-                if !r.success {
-                    fizzled = true;
-                    // SP must still be deducted
-                    if let Combatant::Player(pc) = &combat2.participants[0] {
-                        assert!(pc.sp.current < 30, "SP should be consumed even on fizzle");
-                    }
-                    break;
+            if let Ok(r) = &result
+                && !r.success
+            {
+                fizzled = true;
+                // SP must still be deducted
+                if let Combatant::Player(pc) = &combat2.participants[0] {
+                    assert!(pc.sp.current < 30, "SP should be consumed even on fizzle");
                 }
+                break;
             }
         }
 

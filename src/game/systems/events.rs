@@ -10,7 +10,7 @@ use crate::game::systems::furniture_rendering::{
     resolve_furniture_fields, spawn_furniture_with_rendering,
 };
 use crate::game::systems::map::{
-    spawn_imported_furniture_mesh, EventTrigger, MapChangeEvent, NpcMarker, TileCoord,
+    EventTrigger, MapChangeEvent, NpcMarker, TileCoord, spawn_imported_furniture_mesh,
 };
 use crate::game::systems::procedural_meshes::{
     FurnitureSpawnParams, MeshSpawnContext, ProceduralMeshCache,
@@ -80,76 +80,76 @@ fn check_for_events(
     if *last_position != Some(current_pos) {
         *last_position = Some(current_pos);
 
-        if let Some(map) = game_state.world.get_current_map() {
-            if let Some(event) = map.get_event(current_pos) {
-                // Do not auto-trigger interaction-driven utility/dialogue events when
-                // the party steps on their tile. These events must be explicitly
-                // interacted with by the player (press the Interact key).
-                //
-                // Encounters require explicit interaction (E key / mouse click from the
-                // current or an adjacent tile via try_interact_adjacent_world_events).
-                // This gives the player agency to choose when to engage rather than being
-                // forced into combat by accidentally stepping on the tile.
-                match event {
-                    MapEvent::RecruitableCharacter { .. } => {
-                        info!(
-                            "Party at {:?} is on a RecruitableCharacter event; not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    MapEvent::Sign { .. } => {
-                        info!(
-                            "Party at {:?} is on a Sign event; not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    MapEvent::Teleport { .. } => {
-                        info!(
-                            "Party at {:?} is on a Teleport event; not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    MapEvent::Container { .. } => {
-                        info!(
-                            "Party at {:?} is on a Container event; not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    // LockedDoor and LockedContainer tiles are blocked so the
-                    // party cannot physically stand on them. Skip auto-triggering
-                    // here; interaction is driven by the split exploration-
-                    // interaction input path (or explicit `MapEventTriggered`
-                    // in tests).
-                    MapEvent::LockedDoor { .. } | MapEvent::LockedContainer { .. } => {
-                        info!(
-                            "Party at {:?} is on a LockedDoor/LockedContainer event; \
+        if let Some(map) = game_state.world.get_current_map()
+            && let Some(event) = map.get_event(current_pos)
+        {
+            // Do not auto-trigger interaction-driven utility/dialogue events when
+            // the party steps on their tile. These events must be explicitly
+            // interacted with by the player (press the Interact key).
+            //
+            // Encounters require explicit interaction (E key / mouse click from the
+            // current or an adjacent tile via try_interact_adjacent_world_events).
+            // This gives the player agency to choose when to engage rather than being
+            // forced into combat by accidentally stepping on the tile.
+            match event {
+                MapEvent::RecruitableCharacter { .. } => {
+                    info!(
+                        "Party at {:?} is on a RecruitableCharacter event; not auto-triggering (requires interact)",
+                        current_pos
+                    );
+                }
+                MapEvent::Sign { .. } => {
+                    info!(
+                        "Party at {:?} is on a Sign event; not auto-triggering (requires interact)",
+                        current_pos
+                    );
+                }
+                MapEvent::Teleport { .. } => {
+                    info!(
+                        "Party at {:?} is on a Teleport event; not auto-triggering (requires interact)",
+                        current_pos
+                    );
+                }
+                MapEvent::Container { .. } => {
+                    info!(
+                        "Party at {:?} is on a Container event; not auto-triggering (requires interact)",
+                        current_pos
+                    );
+                }
+                // LockedDoor and LockedContainer tiles are blocked so the
+                // party cannot physically stand on them. Skip auto-triggering
+                // here; interaction is driven by the split exploration-
+                // interaction input path (or explicit `MapEventTriggered`
+                // in tests).
+                MapEvent::LockedDoor { .. } | MapEvent::LockedContainer { .. } => {
+                    info!(
+                        "Party at {:?} is on a LockedDoor/LockedContainer event; \
                              not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    MapEvent::Encounter { .. } => {
-                        info!(
-                            "Party at {:?} is on an Encounter event; not auto-triggering (requires interact)",
-                            current_pos
-                        );
-                    }
-                    MapEvent::Treasure {
-                        dialogue_id: Some(_),
-                        ..
-                    } => {
-                        info!(
-                            "Party at {:?} is on a Treasure with dialogue_id; \
+                        current_pos
+                    );
+                }
+                MapEvent::Encounter { .. } => {
+                    info!(
+                        "Party at {:?} is on an Encounter event; not auto-triggering (requires interact)",
+                        current_pos
+                    );
+                }
+                MapEvent::Treasure {
+                    dialogue_id: Some(_),
+                    ..
+                } => {
+                    info!(
+                        "Party at {:?} is on a Treasure with dialogue_id; \
                              not auto-triggering (requires [E] interact)",
-                            current_pos
-                        );
-                    }
-                    _ => {
-                        // Trigger other event types automatically (traps, etc.)
-                        event_writer.write(MapEventTriggered {
-                            event: event.clone(),
-                            position: current_pos,
-                        });
-                    }
+                        current_pos
+                    );
+                }
+                _ => {
+                    // Trigger other event types automatically (traps, etc.)
+                    event_writer.write(MapEventTriggered {
+                        event: event.clone(),
+                        position: current_pos,
+                    });
                 }
             }
         }
@@ -714,7 +714,10 @@ fn handle_events(
                         }
                     } else {
                         // Error: Innkeepers must have a dialogue configured
-                        error!("Innkeeper '{}' has no dialogue_id. All innkeepers must have dialogue configured.", innkeeper_id);
+                        error!(
+                            "Innkeeper '{}' has no dialogue_id. All innkeepers must have dialogue configured.",
+                            innkeeper_id
+                        );
                         if let Some(ref mut writer) = game_log_writer {
                             writer.write(GameLogEvent {
                                 text: format!(
@@ -945,11 +948,11 @@ fn handle_events(
 
                 if !is_locked {
                     // Already unlocked — open the tile so the party can pass.
-                    if let Some(map) = global_state.0.world.get_current_map_mut() {
-                        if let Some(tile) = map.get_tile_mut(trigger.position) {
-                            tile.wall_type = crate::domain::world::WallType::None;
-                            tile.blocked = false;
-                        }
+                    if let Some(map) = global_state.0.world.get_current_map_mut()
+                        && let Some(tile) = map.get_tile_mut(trigger.position)
+                    {
+                        tile.wall_type = crate::domain::world::WallType::None;
+                        tile.blocked = false;
                     }
                     if let Some(ref mut writer) = game_log_writer {
                         writer.write(GameLogEvent {
@@ -1114,10 +1117,10 @@ fn handle_events(
                             .items
                             .remove(slot_idx);
                         let lock_id_owned = lock_id.clone();
-                        if let Some(map) = global_state.0.world.get_current_map_mut() {
-                            if let Some(ls) = map.lock_states.get_mut(&lock_id_owned) {
-                                ls.unlock();
-                            }
+                        if let Some(map) = global_state.0.world.get_current_map_mut()
+                            && let Some(ls) = map.lock_states.get_mut(&lock_id_owned)
+                        {
+                            ls.unlock();
                         }
                         let key_name = content
                             .db()
@@ -1277,10 +1280,9 @@ fn handle_recruit_confirm_input(
             result,
             Ok(crate::application::RecruitResult::AddedToParty)
                 | Ok(crate::application::RecruitResult::SentToInn(_))
-        ) {
-            if let Some(map) = global_state.0.world.get_current_map_mut() {
-                let _ = map.remove_event(data.event_position);
-            }
+        ) && let Some(map) = global_state.0.world.get_current_map_mut()
+        {
+            let _ = map.remove_event(data.event_position);
         }
 
         let msg = match result {
@@ -1381,7 +1383,7 @@ fn handle_event_result(
 
             let msg = format!("Visiting {}.", npc_def.name);
             tracing::info!("{}", msg);
-            if let Some(ref mut writer) = game_log_writer {
+            if let Some(writer) = game_log_writer {
                 writer.write(GameLogEvent {
                     text: msg,
                     category: LogCategory::Exploration,
@@ -1391,7 +1393,7 @@ fn handle_event_result(
             // Merchant has no dialogue configured
             let msg = format!("Visiting {}.", npc_def.name);
             info!("{}", msg);
-            if let Some(ref mut writer) = game_log_writer {
+            if let Some(writer) = game_log_writer {
                 writer.write(GameLogEvent {
                     text: msg,
                     category: LogCategory::Exploration,
@@ -1414,7 +1416,7 @@ fn handle_event_result(
     } else {
         let msg = format!("Error: Merchant NPC '{}' not found in database", npc_id);
         tracing::error!("{}", msg);
-        if let Some(ref mut writer) = game_log_writer {
+        if let Some(writer) = game_log_writer {
             writer.write(GameLogEvent {
                 text: msg,
                 category: LogCategory::Exploration,
@@ -2298,8 +2300,7 @@ mod tests {
                 "Recruitable interaction should start the recruitable dialogue tree"
             );
             assert_eq!(
-                dialogue_state.speaker_npc_id,
-                None,
+                dialogue_state.speaker_npc_id, None,
                 "Recruitable interactions without NPC entities must not coerce character_id into speaker_npc_id"
             );
             assert_eq!(

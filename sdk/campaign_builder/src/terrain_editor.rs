@@ -19,13 +19,13 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    handle_reload, handle_toolbar_action, show_standard_list_item, EditorToolbar, ItemAction,
-    MetadataBadge, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, handle_reload, handle_toolbar_action, show_standard_list_item,
 };
 use antares::domain::types::TerrainId;
 use antares::domain::world::terrain::{
-    builtin_terrain_definitions, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
-    DEFAULT_TERRAIN_UV_SCALE,
+    DEFAULT_TERRAIN_UV_SCALE, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
+    builtin_terrain_definitions,
 };
 use eframe::egui;
 use std::collections::HashMap;
@@ -355,12 +355,36 @@ impl TerrainEditorState {
                                     .with_icon("🗺")
                                     .with_id(def.id)
                                     .with_badges(vec![
-                                        MetadataBadge::new(mesh_style_name(def.mesh_style)),
-                                        MetadataBadge::new(vegetation_name(def.vegetation)),
+                                        MetadataBadge::new(mesh_style_name(def.mesh_style))
+                                            .with_color(match def.mesh_style {
+                                                TerrainMeshStyle::Flat => {
+                                                    egui::Color32::from_rgb(160, 130, 80)
+                                                }
+                                                TerrainMeshStyle::Water => {
+                                                    egui::Color32::from_rgb(60, 130, 220)
+                                                }
+                                                TerrainMeshStyle::Mountain => {
+                                                    egui::Color32::from_rgb(140, 140, 150)
+                                                }
+                                            }),
+                                        MetadataBadge::new(vegetation_name(def.vegetation))
+                                            .with_color(match def.vegetation {
+                                                TerrainVegetation::None => {
+                                                    egui::Color32::from_rgb(150, 150, 150)
+                                                }
+                                                TerrainVegetation::GrassCover => {
+                                                    egui::Color32::from_rgb(100, 200, 120)
+                                                }
+                                                TerrainVegetation::Forest => {
+                                                    egui::Color32::from_rgb(40, 140, 60)
+                                                }
+                                            }),
                                         if def.blocked {
                                             MetadataBadge::new("blocked")
+                                                .with_color(egui::Color32::from_rgb(200, 80, 80))
                                         } else {
                                             MetadataBadge::new("passable")
+                                                .with_color(egui::Color32::from_rgb(100, 200, 100))
                                         },
                                     ]),
                             );
@@ -439,13 +463,13 @@ impl TerrainEditorState {
             self.selected_terrain = Some(idx);
             self.enter_edit(idx, defs);
         }
-        if let Some(idx) = pending_delete {
-            if idx < defs.len() {
-                self.pending_delete_confirm = Some(PendingDeleteConfirm {
-                    id: defs[idx].id,
-                    name: defs[idx].name.clone(),
-                });
-            }
+        if let Some(idx) = pending_delete
+            && idx < defs.len()
+        {
+            self.pending_delete_confirm = Some(PendingDeleteConfirm {
+                id: defs[idx].id,
+                name: defs[idx].name.clone(),
+            });
         }
 
         self.show_delete_confirmation(ui, defs, ctx.unsaved_changes);
@@ -610,16 +634,15 @@ impl TerrainEditorState {
                         ui.label("Texture Path:");
                         ui.horizontal(|ui| {
                             ui.text_edit_singleline(&mut buf.texture_path);
-                            if ui.small_button("Browse…").clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
+                            if ui.small_button("Browse…").clicked()
+                                && let Some(path) = rfd::FileDialog::new()
                                     .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
                                     .pick_file()
-                                {
-                                    // Store a campaign-relative path so that
-                                    // terrain.ron is portable across machines.
-                                    buf.texture_path =
-                                        make_relative(&path, campaign_dir_owned.as_ref());
-                                }
+                            {
+                                // Store a campaign-relative path so that
+                                // terrain.ron is portable across machines.
+                                buf.texture_path =
+                                    make_relative(&path, campaign_dir_owned.as_ref());
                             }
                         });
                         ui.end_row();
@@ -640,14 +663,13 @@ impl TerrainEditorState {
                                     buf.normal_texture_path = Some(normal_path_text);
                                 }
                             }
-                            if ui.small_button("Browse...").clicked() {
-                                if let Some(path) = rfd::FileDialog::new()
+                            if ui.small_button("Browse...").clicked()
+                                && let Some(path) = rfd::FileDialog::new()
                                     .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
                                     .pick_file()
-                                {
-                                    buf.normal_texture_path =
-                                        Some(make_relative(&path, campaign_dir_owned.as_ref()));
-                                }
+                            {
+                                buf.normal_texture_path =
+                                    Some(make_relative(&path, campaign_dir_owned.as_ref()));
                             }
                             if ui.small_button("Clear").clicked() {
                                 buf.normal_texture_path = None;
@@ -795,10 +817,10 @@ impl TerrainEditorState {
                     let ron_config = ron::ser::PrettyConfig::new()
                         .struct_names(false)
                         .enumerate_arrays(false);
-                    if let Ok(contents) = ron::ser::to_string_pretty(&*defs, ron_config) {
-                        if let Err(e) = std::fs::write(&terrain_path, contents) {
-                            eprintln!("Failed to write terrain.ron: {e}");
-                        }
+                    if let Ok(contents) = ron::ser::to_string_pretty(&*defs, ron_config)
+                        && let Err(e) = std::fs::write(&terrain_path, contents)
+                    {
+                        eprintln!("Failed to write terrain.ron: {e}");
                     }
                     // Bust the texture cache for the just-saved path so the
                     // preview reloads the new texture on the next list render.

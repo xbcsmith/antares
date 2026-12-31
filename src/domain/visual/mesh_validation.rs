@@ -118,12 +118,12 @@ pub fn validate_material_texture_paths(mat: &MaterialDefinition) -> Result<(), V
         ),
         ("emissive_map_path", mat.emissive_map_path.as_deref()),
     ] {
-        if let Some(path) = path_opt {
-            if !path.starts_with("assets/") {
-                return Err(ValidationError::Structural(format!(
-                    "MaterialDefinition {field} '{path}' must start with 'assets/'"
-                )));
-            }
+        if let Some(path) = path_opt
+            && !path.starts_with("assets/")
+        {
+            return Err(ValidationError::Structural(format!(
+                "MaterialDefinition {field} '{path}' must start with 'assets/'"
+            )));
         }
     }
     Ok(())
@@ -409,20 +409,24 @@ mod tests {
     fn test_validate_vertices_empty() {
         let vertices: Vec<[f32; 3]> = vec![];
         assert!(validate_vertices(&vertices).is_err());
-        assert!(validate_vertices(&vertices)
-            .unwrap_err()
-            .to_string()
-            .contains("at least one vertex"));
+        assert!(
+            validate_vertices(&vertices)
+                .unwrap_err()
+                .to_string()
+                .contains("at least one vertex")
+        );
     }
 
     #[test]
     fn test_validate_vertices_too_few() {
         let vertices = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]];
         assert!(validate_vertices(&vertices).is_err());
-        assert!(validate_vertices(&vertices)
-            .unwrap_err()
-            .to_string()
-            .contains("at least 3 vertices"));
+        assert!(
+            validate_vertices(&vertices)
+                .unwrap_err()
+                .to_string()
+                .contains("at least 3 vertices")
+        );
     }
 
     #[test]
@@ -435,10 +439,12 @@ mod tests {
     fn test_validate_vertices_nan() {
         let vertices = vec![[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 1.0, 0.0]];
         assert!(validate_vertices(&vertices).is_err());
-        assert!(validate_vertices(&vertices)
-            .unwrap_err()
-            .to_string()
-            .contains("not finite"));
+        assert!(
+            validate_vertices(&vertices)
+                .unwrap_err()
+                .to_string()
+                .contains("not finite")
+        );
     }
 
     #[test]
@@ -451,40 +457,48 @@ mod tests {
     fn test_validate_indices_empty() {
         let indices: Vec<u32> = vec![];
         assert!(validate_indices(&indices, 3).is_err());
-        assert!(validate_indices(&indices, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("at least one triangle"));
+        assert!(
+            validate_indices(&indices, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("at least one triangle")
+        );
     }
 
     #[test]
     fn test_validate_indices_not_divisible_by_three() {
         let indices = vec![0, 1]; // Only 2 indices
         assert!(validate_indices(&indices, 3).is_err());
-        assert!(validate_indices(&indices, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("divisible by 3"));
+        assert!(
+            validate_indices(&indices, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("divisible by 3")
+        );
     }
 
     #[test]
     fn test_validate_indices_out_of_bounds() {
         let indices = vec![0, 1, 5]; // Index 5 out of bounds for 3 vertices
         assert!(validate_indices(&indices, 3).is_err());
-        assert!(validate_indices(&indices, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("out of bounds"));
+        assert!(
+            validate_indices(&indices, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("out of bounds")
+        );
     }
 
     #[test]
     fn test_validate_indices_degenerate_triangle() {
         let indices = vec![0, 1, 1]; // Duplicate index 1
         assert!(validate_indices(&indices, 3).is_err());
-        assert!(validate_indices(&indices, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("degenerate"));
+        assert!(
+            validate_indices(&indices, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("degenerate")
+        );
     }
 
     #[test]
@@ -497,10 +511,12 @@ mod tests {
     fn test_validate_normals_wrong_count() {
         let normals = vec![[0.0, 0.0, 1.0]]; // Only 1 normal for 3 vertices
         assert!(validate_normals(&normals, 3).is_err());
-        assert!(validate_normals(&normals, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("must match vertex count"));
+        assert!(
+            validate_normals(&normals, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("must match vertex count")
+        );
     }
 
     #[test]
@@ -519,10 +535,12 @@ mod tests {
     fn test_validate_uvs_wrong_count() {
         let uvs = vec![[0.0, 0.0]]; // Only 1 UV for 3 vertices
         assert!(validate_uvs(&uvs, 3).is_err());
-        assert!(validate_uvs(&uvs, 3)
-            .unwrap_err()
-            .to_string()
-            .contains("must match vertex count"));
+        assert!(
+            validate_uvs(&uvs, 3)
+                .unwrap_err()
+                .to_string()
+                .contains("must match vertex count")
+        );
     }
 
     #[test]
@@ -547,10 +565,12 @@ mod tests {
     fn test_validate_color_out_of_range_high() {
         let color = [1.5, 0.0, 0.0, 1.0]; // Red > 1.0
         assert!(validate_color(&color).is_err());
-        assert!(validate_color(&color)
-            .unwrap_err()
-            .to_string()
-            .contains("must be in range"));
+        assert!(
+            validate_color(&color)
+                .unwrap_err()
+                .to_string()
+                .contains("must be in range")
+        );
     }
 
     #[test]
@@ -563,10 +583,12 @@ mod tests {
     fn test_validate_color_nan() {
         let color = [f32::NAN, 0.0, 0.0, 1.0];
         assert!(validate_color(&color).is_err());
-        assert!(validate_color(&color)
-            .unwrap_err()
-            .to_string()
-            .contains("not finite"));
+        assert!(
+            validate_color(&color)
+                .unwrap_err()
+                .to_string()
+                .contains("not finite")
+        );
     }
 
     #[test]

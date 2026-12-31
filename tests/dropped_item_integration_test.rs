@@ -22,12 +22,12 @@
 //!
 //! Tests stay on the stable fixture and do not load live campaign data.
 
-use antares::application::save_game::SaveGameManager;
 use antares::application::GameState;
+use antares::application::save_game::SaveGameManager;
 use antares::domain::character::{Alignment, Character, Sex};
 use antares::domain::transactions::{drop_item, pickup_item};
 use antares::domain::types::{GameTime, ItemId, MapId, Position};
-use antares::domain::world::{trigger_event, EventResult, Map};
+use antares::domain::world::{EventResult, Map, trigger_event};
 use tempfile::TempDir;
 
 // ============================================================================

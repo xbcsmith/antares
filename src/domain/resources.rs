@@ -240,12 +240,11 @@ pub fn count_food_in_party(party: &Party, item_db: &ItemDatabase) -> u32 {
         .iter()
         .flat_map(|c| c.inventory.items.iter())
         .fold(0u32, |acc, slot| {
-            if let Some(item) = item_db.get_item(slot.item_id) {
-                if let ItemType::Consumable(ref data) = item.item_type {
-                    if let ConsumableEffect::IsFood(rations) = data.effect {
-                        return acc + rations as u32;
-                    }
-                }
+            if let Some(item) = item_db.get_item(slot.item_id)
+                && let ItemType::Consumable(ref data) = item.item_type
+                && let ConsumableEffect::IsFood(rations) = data.effect
+            {
+                return acc + rations as u32;
             }
             acc
         })
@@ -406,12 +405,11 @@ pub fn consume_food(
 /// Returns the ration value of the item with `item_id` in `item_db`, or 0
 /// if the item is not found or is not an `IsFood` consumable.
 fn ration_value_of(item_id: crate::domain::types::ItemId, item_db: &ItemDatabase) -> u32 {
-    if let Some(item) = item_db.get_item(item_id) {
-        if let ItemType::Consumable(ref data) = item.item_type {
-            if let ConsumableEffect::IsFood(rations) = data.effect {
-                return rations as u32;
-            }
-        }
+    if let Some(item) = item_db.get_item(item_id)
+        && let ItemType::Consumable(ref data) = item.item_type
+        && let ConsumableEffect::IsFood(rations) = data.effect
+    {
+        return rations as u32;
     }
     0
 }
@@ -1249,7 +1247,7 @@ mod tests {
         let item_db = make_food_db();
         let mut party = create_test_party();
         party.members[0].hp.current = 0; // Depleted HP
-                                         // Give all 3 members food so rest succeeds.
+        // Give all 3 members food so rest succeeds.
         give_food(&mut party, 3);
 
         rest_party(&mut party, &item_db, 12).unwrap();
@@ -1327,7 +1325,7 @@ mod tests {
     fn test_rest_consumes_food() {
         let item_db = make_food_db();
         let mut party = create_test_party(); // 3 members
-                                             // Give 5 rations to member 0 (sharing satisfies all 3 members).
+        // Give 5 rations to member 0 (sharing satisfies all 3 members).
         for _ in 0..5 {
             party.members[0].inventory.add_item(1, 0).unwrap();
         }
@@ -1344,7 +1342,7 @@ mod tests {
     fn test_rest_party_fails_without_enough_food() {
         let item_db = make_food_db();
         let mut party = create_test_party(); // 3 members need 3 rations
-                                             // Give only 2 rations — one short.
+        // Give only 2 rations — one short.
         party.members[0].inventory.add_item(1, 0).unwrap();
         party.members[1].inventory.add_item(1, 0).unwrap();
 

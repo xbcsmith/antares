@@ -695,13 +695,13 @@ impl CreatureDatabase {
                 return Err(CreatureDatabaseError::AmbiguousMeshSource(creature.id));
             }
             // DB-level check: glb_path must start with "assets/"
-            if let Some(ref path) = creature.glb_path {
-                if !path.starts_with("assets/") {
-                    return Err(CreatureDatabaseError::GlbPathError(
-                        creature.id,
-                        format!("GLB path '{}' must start with 'assets/'", path),
-                    ));
-                }
+            if let Some(ref path) = creature.glb_path
+                && !path.starts_with("assets/")
+            {
+                return Err(CreatureDatabaseError::GlbPathError(
+                    creature.id,
+                    format!("GLB path '{}' must start with 'assets/'", path),
+                ));
             }
             creature
                 .validate()

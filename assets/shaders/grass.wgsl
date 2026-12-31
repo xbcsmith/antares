@@ -15,6 +15,7 @@
     view_transformations::position_world_to_clip,
     mesh_view_bindings::globals,
 }
+#import antares::wind_common
 
 // ── Wind extension bindings ────────────────────────────────────────────────────
 // StandardMaterial occupies the low binding indices of @group(2); extension
@@ -26,7 +27,8 @@ struct GrassWindUniform {
     direction:    vec2<f32>,
     wind_system:  u32,    // 0 = None, 1 = Sine, 2 = Perlin
     perlin_scale: f32,
-    _pad:         vec2<f32>,
+    elapsed_time: f32,
+    _pad:         f32,
 }
 
 @group(2) @binding(100) var<uniform> wind: GrassWindUniform;
@@ -52,7 +54,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
 
     if wind.wind_system == 1u {
         // Sine wind: world-coherent phase ensures adjacent blades align.
-        let t = globals.time * wind.frequency
+        let t = wind.elapsed_time * wind.frequency
             + world_position.x * 0.17
             + world_position.z * 0.13;
         sway = wind.strength * vertex_no_morph.uv.y * vertex_no_morph.uv.y * sin(t);
@@ -61,7 +63,7 @@ fn vertex(vertex_no_morph: Vertex) -> VertexOutput {
         // Perlin wind: scroll a noise texture through the world.
         // `textureSampleLevel` is required in vertex stage (no implicit LOD).
         let scrolled_uv = world_position.xz / wind.perlin_scale
-            + wind.direction * globals.time * wind.frequency;
+            + wind.direction * wind.elapsed_time * wind.frequency;
         let noise = textureSampleLevel(wind_noise, wind_sampler, scrolled_uv, 0.0).r;
         sway = wind.strength * vertex_no_morph.uv.y * vertex_no_morph.uv.y * (noise * 2.0 - 1.0);
     }

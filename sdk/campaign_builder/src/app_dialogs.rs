@@ -41,19 +41,18 @@ impl CampaignBuilderApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.heading(&template.name);
-                                    if ui.button("Use Template").clicked() {
-                                        if let Some(item) = self.template_manager.create_item(
+                                    if ui.button("Use Template").clicked()
+                                        && let Some(item) = self.template_manager.create_item(
                                             &template.id,
                                             self.campaign_data.items.len() as u32 + 1,
-                                        ) {
-                                            self.editor_registry.items_editor_state.edit_buffer =
-                                                item;
-                                            self.editor_registry.items_editor_state.mode =
-                                                items_editor::ItemsEditorMode::Add;
-                                            self.ui_state.active_tab = EditorTab::Items;
-                                            self.ui_state.status_message =
-                                                format!("Template '{}' loaded", template.name);
-                                        }
+                                        )
+                                    {
+                                        self.editor_registry.items_editor_state.edit_buffer = item;
+                                        self.editor_registry.items_editor_state.mode =
+                                            items_editor::ItemsEditorMode::Add;
+                                        self.ui_state.active_tab = EditorTab::Items;
+                                        self.ui_state.status_message =
+                                            format!("Template '{}' loaded", template.name);
                                     }
                                 });
                                 ui.label(&template.description);
@@ -67,20 +66,19 @@ impl CampaignBuilderApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.heading(&template.name);
-                                    if ui.button("Use Template").clicked() {
-                                        if let Some(monster) = self.template_manager.create_monster(
+                                    if ui.button("Use Template").clicked()
+                                        && let Some(monster) = self.template_manager.create_monster(
                                             &template.id,
                                             self.campaign_data.monsters.len() as u32 + 1,
-                                        ) {
-                                            self.editor_registry
-                                                .monsters_editor_state
-                                                .edit_buffer = monster;
-                                            self.editor_registry.monsters_editor_state.mode =
-                                                monsters_editor::MonstersEditorMode::Add;
-                                            self.ui_state.active_tab = EditorTab::Monsters;
-                                            self.ui_state.status_message =
-                                                format!("Template '{}' loaded", template.name);
-                                        }
+                                        )
+                                    {
+                                        self.editor_registry.monsters_editor_state.edit_buffer =
+                                            monster;
+                                        self.editor_registry.monsters_editor_state.mode =
+                                            monsters_editor::MonstersEditorMode::Add;
+                                        self.ui_state.active_tab = EditorTab::Monsters;
+                                        self.ui_state.status_message =
+                                            format!("Template '{}' loaded", template.name);
                                     }
                                 });
                                 ui.label(&template.description);
@@ -94,17 +92,17 @@ impl CampaignBuilderApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.heading(&template.name);
-                                    if ui.button("Use Template").clicked() {
-                                        if let Some(quest) = self.template_manager.create_quest(
+                                    if ui.button("Use Template").clicked()
+                                        && let Some(quest) = self.template_manager.create_quest(
                                             &template.id,
                                             self.campaign_data.quests.len() as u32 + 1,
-                                        ) {
-                                            self.campaign_data.quests.push(quest);
-                                            self.ui_state.active_tab = EditorTab::Quests;
-                                            self.unsaved_changes = true;
-                                            self.ui_state.status_message =
-                                                format!("Template '{}' added", template.name);
-                                        }
+                                        )
+                                    {
+                                        self.campaign_data.quests.push(quest);
+                                        self.ui_state.active_tab = EditorTab::Quests;
+                                        self.unsaved_changes = true;
+                                        self.ui_state.status_message =
+                                            format!("Template '{}' added", template.name);
                                     }
                                 });
                                 ui.label(&template.description);
@@ -118,19 +116,18 @@ impl CampaignBuilderApp {
                             ui.group(|ui| {
                                 ui.horizontal(|ui| {
                                     ui.heading(&template.name);
-                                    if ui.button("Use Template").clicked() {
-                                        if let Some(dialogue) =
+                                    if ui.button("Use Template").clicked()
+                                        && let Some(dialogue) =
                                             self.template_manager.create_dialogue(
                                                 &template.id,
                                                 self.campaign_data.dialogues.len() as u32 + 1,
                                             )
-                                        {
-                                            self.campaign_data.dialogues.push(dialogue);
-                                            self.ui_state.active_tab = EditorTab::Dialogues;
-                                            self.unsaved_changes = true;
-                                            self.ui_state.status_message =
-                                                format!("Template '{}' added", template.name);
-                                        }
+                                    {
+                                        self.campaign_data.dialogues.push(dialogue);
+                                        self.ui_state.active_tab = EditorTab::Dialogues;
+                                        self.unsaved_changes = true;
+                                        self.ui_state.status_message =
+                                            format!("Template '{}' added", template.name);
                                     }
                                 });
                                 ui.label(&template.description);

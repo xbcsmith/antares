@@ -706,12 +706,16 @@ fn test_race_special_abilities_preserved() {
 
     assert_eq!(loaded.special_abilities, original.special_abilities);
     assert_eq!(loaded.special_abilities.len(), 2);
-    assert!(loaded
-        .special_abilities
-        .contains(&"infravision".to_string()));
-    assert!(loaded
-        .special_abilities
-        .contains(&"keen_senses".to_string()));
+    assert!(
+        loaded
+            .special_abilities
+            .contains(&"infravision".to_string())
+    );
+    assert!(
+        loaded
+            .special_abilities
+            .contains(&"keen_senses".to_string())
+    );
 }
 
 // ===== Legacy Data Compatibility Tests =====

@@ -32,12 +32,12 @@
 //! });
 //! ```
 
-use crate::color_palette::{palette_entries, PaletteEntry};
+use crate::color_palette::{PaletteEntry, palette_entries};
 use crate::creature_assets::{CreatureAssetError, CreatureAssetManager};
 use crate::creature_id_manager::CreatureCategory;
-use crate::logging::{category, Logger};
+use crate::logging::{Logger, category};
 use crate::mesh_bounds::MeshBoundsError;
-use crate::mesh_glb_io::{glb_y_offset_from_file, TextureKind};
+use crate::mesh_glb_io::{TextureKind, glb_y_offset_from_file};
 use crate::obj_importer::{
     ExportType, GlbExportMode, ImportSourceFormat, ImportedMaterialSwatch, ImportedMesh,
     ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
@@ -49,8 +49,8 @@ use antares::domain::items::{
     ConsumableData, ConsumableEffect, Item, ItemType, QuestData, WeaponClassification, WeaponData,
 };
 use antares::domain::types::{
-    CreatureId, DiceRoll, FurnitureMeshId, ItemId, LandscapeId, LandscapeMeshId, LANDSCAPE_ID_MIN,
-    LANDSCAPE_MESH_ID_MIN,
+    CreatureId, DiceRoll, FurnitureMeshId, ItemId, LANDSCAPE_ID_MIN, LANDSCAPE_MESH_ID_MIN,
+    LandscapeId, LandscapeMeshId,
 };
 use antares::domain::visual::item_mesh::ItemMeshCategory;
 use antares::domain::visual::{CreatureDefinition, CreatureReference, MeshTransform};
@@ -650,16 +650,16 @@ fn render_idle_mode(
             ui.label("Source File:");
             ui.horizontal(|ui| {
                 ui.monospace(selected_path.as_str());
-                if ui.button("Browse...").clicked() {
-                    if let Some(path) = pick_model_file(state.source_path.as_deref()) {
-                        state.source_path = Some(path.clone());
-                        if state.creature_name.trim().is_empty() {
-                            state.creature_name = display_name_from_path(&path);
-                        }
-                        state.status_message = format!("Selected file: {}", path.display());
-                        state.is_error = false;
-                        ui.ctx().request_repaint();
+                if ui.button("Browse...").clicked()
+                    && let Some(path) = pick_model_file(state.source_path.as_deref())
+                {
+                    state.source_path = Some(path.clone());
+                    if state.creature_name.trim().is_empty() {
+                        state.creature_name = display_name_from_path(&path);
                     }
+                    state.status_message = format!("Selected file: {}", path.display());
+                    state.is_error = false;
+                    ui.ctx().request_repaint();
                 }
             });
             ui.end_row();
@@ -825,12 +825,12 @@ fn render_loaded_mode(
                 ui.end_row();
             }
 
-            if state.source_format == ImportSourceFormat::Glb {
-                if let Some(count) = parse_glb_embedded_image_count(&state.status_message) {
-                    ui.label("Embedded textures:");
-                    ui.label(count.to_string());
-                    ui.end_row();
-                }
+            if state.source_format == ImportSourceFormat::Glb
+                && let Some(count) = parse_glb_embedded_image_count(&state.status_message)
+            {
+                ui.label("Embedded textures:");
+                ui.label(count.to_string());
+                ui.end_row();
             }
 
             ui.label("Export Type:");
@@ -1052,33 +1052,33 @@ fn render_loaded_mode(
             ui.ctx().request_repaint();
         }
 
-        if ui.button("Load Another Model").clicked() {
-            if let Some(path) = pick_model_file(state.source_path.as_deref()) {
-                match load_model_into_state(state, &path) {
-                    Ok(()) => {
-                        // Re-suggest the creature ID for the current category after
-                        // loading a replacement model.
-                        if state.export_type == ExportType::Creature {
-                            let current_cat = creature_category_from_str(&state.category);
-                            state.creature_id = suggest_next_creature_id_from_dir(
-                                campaign_dir.map(|p| p.as_path()),
-                                &state.creatures_file,
-                                current_cat,
-                            );
-                        }
-                        state.is_error = false;
-                        logger.info(
-                            category::EDITOR,
-                            &format!("Reloaded importer model {}", path.display()),
+        if ui.button("Load Another Model").clicked()
+            && let Some(path) = pick_model_file(state.source_path.as_deref())
+        {
+            match load_model_into_state(state, &path) {
+                Ok(()) => {
+                    // Re-suggest the creature ID for the current category after
+                    // loading a replacement model.
+                    if state.export_type == ExportType::Creature {
+                        let current_cat = creature_category_from_str(&state.category);
+                        state.creature_id = suggest_next_creature_id_from_dir(
+                            campaign_dir.map(|p| p.as_path()),
+                            &state.creatures_file,
+                            current_cat,
                         );
-                        ui.ctx().request_repaint();
                     }
-                    Err(error) => {
-                        state.status_message = error.to_string();
-                        state.is_error = true;
-                        logger.error(category::FILE_IO, &state.status_message);
-                        ui.ctx().request_repaint();
-                    }
+                    state.is_error = false;
+                    logger.info(
+                        category::EDITOR,
+                        &format!("Reloaded importer model {}", path.display()),
+                    );
+                    ui.ctx().request_repaint();
+                }
+                Err(error) => {
+                    state.status_message = error.to_string();
+                    state.is_error = true;
+                    logger.error(category::FILE_IO, &state.status_message);
+                    ui.ctx().request_repaint();
                 }
             }
         }
@@ -1518,13 +1518,12 @@ fn render_custom_palette_section(
                 }
             });
 
-        if let Some(label) = remove_label {
-            if state.remove_custom_color(&label)
-                && persist_custom_palette(state, campaign_dir, logger)
-            {
-                state.status_message = format!("Removed custom color '{}'.", label);
-                ui.ctx().request_repaint();
-            }
+        if let Some(label) = remove_label
+            && state.remove_custom_color(&label)
+            && persist_custom_palette(state, campaign_dir, logger)
+        {
+            state.status_message = format!("Removed custom color '{}'.", label);
+            ui.ctx().request_repaint();
         }
     }
 
@@ -1659,18 +1658,18 @@ fn render_mtl_source_controls(
         }
 
         ui.horizontal(|ui| {
-            if ui.button("Browse .mtl...").clicked() {
-                if let Some(path) = pick_mtl_file(preferred_mtl_dialog_path(state)) {
-                    state.manual_mtl_path = Some(path.clone());
-                    if reload_on_change {
-                        reload_obj_after_mtl_change(state, logger, "manual MTL override", path);
-                    } else {
-                        state.status_message = format!(
-                            "Selected manual MTL override for next import: {}",
-                            path.display()
-                        );
-                        ui.ctx().request_repaint();
-                    }
+            if ui.button("Browse .mtl...").clicked()
+                && let Some(path) = pick_mtl_file(preferred_mtl_dialog_path(state))
+            {
+                state.manual_mtl_path = Some(path.clone());
+                if reload_on_change {
+                    reload_obj_after_mtl_change(state, logger, "manual MTL override", path);
+                } else {
+                    state.status_message = format!(
+                        "Selected manual MTL override for next import: {}",
+                        path.display()
+                    );
+                    ui.ctx().request_repaint();
                 }
             }
 
@@ -3130,15 +3129,15 @@ fn parse_glb_embedded_image_count(status: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::{
-        build_creature_definition, creature_category_from_str, describe_mesh_color_source,
-        export_state_to_campaign, export_state_to_campaign_with_landscape_file,
-        format_mtl_source_detail, format_mtl_source_summary, furniture_category_from_str,
-        item_mesh_category_from_str, item_mesh_category_name, landscape_category_from_str,
-        load_model_into_state, persist_custom_palette, preview_export_relative_path,
-        show_obj_importer_tab, stage_imported_swatch_as_custom_draft,
-        suggest_next_creature_id_from_dir, suggest_next_furniture_id_from_dir,
-        suggest_next_item_mesh_id_from_dir, suggest_next_landscape_mesh_id_from_dir,
-        ObjImportError, ObjImporterExportError,
+        ObjImportError, ObjImporterExportError, build_creature_definition,
+        creature_category_from_str, describe_mesh_color_source, export_state_to_campaign,
+        export_state_to_campaign_with_landscape_file, format_mtl_source_detail,
+        format_mtl_source_summary, furniture_category_from_str, item_mesh_category_from_str,
+        item_mesh_category_name, landscape_category_from_str, load_model_into_state,
+        persist_custom_palette, preview_export_relative_path, show_obj_importer_tab,
+        stage_imported_swatch_as_custom_draft, suggest_next_creature_id_from_dir,
+        suggest_next_furniture_id_from_dir, suggest_next_item_mesh_id_from_dir,
+        suggest_next_landscape_mesh_id_from_dir,
     };
     use crate::creature_id_manager::CreatureCategory;
     use crate::logging::Logger;
@@ -3154,12 +3153,12 @@ mod tests {
     use antares::domain::visual::{
         AlphaMode, CreatureDefinition, CreatureReference, MaterialDefinition,
     };
+    use antares::domain::world::FurnitureCategory;
     use antares::domain::world::furniture::FurnitureDefinition;
     use antares::domain::world::landscape::{
         LandscapeCategory, LandscapeDefinition, LandscapeFlags,
     };
     use antares::domain::world::object_mesh::ObjectMeshRegistryFile;
-    use antares::domain::world::FurnitureCategory;
     use eframe::egui;
     use std::fs;
     use std::path::PathBuf;
@@ -4251,12 +4250,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(items.len(), 2);
-        assert!(items
-            .iter()
-            .any(|i| i.name == "Short Sword" && i.mesh_id == Some(9001)));
-        assert!(items
-            .iter()
-            .any(|i| i.name == "Blazing Short Sword" && i.mesh_id == Some(9002)));
+        assert!(
+            items
+                .iter()
+                .any(|i| i.name == "Short Sword" && i.mesh_id == Some(9001))
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| i.name == "Blazing Short Sword" && i.mesh_id == Some(9002))
+        );
         assert_ne!(items[0].id, items[1].id);
     }
 
@@ -4585,10 +4588,12 @@ mod tests {
                 min: LANDSCAPE_MESH_ID_MIN,
             }) if id == LANDSCAPE_MESH_ID_MIN - 1
         ));
-        assert!(!campaign_dir
-            .path()
-            .join("data/landscape_mesh_registry.ron")
-            .exists());
+        assert!(
+            !campaign_dir
+                .path()
+                .join("data/landscape_mesh_registry.ron")
+                .exists()
+        );
         assert!(!campaign_dir.path().join("data/landscape.ron").exists());
     }
 

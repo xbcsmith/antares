@@ -29,8 +29,8 @@
 
 use antares::game::systems::terrain_splat_material::TERRAIN_ATLAS_RESOLUTION;
 use antares::sdk::normal_map::{
-    default_terrain_roughness_for_stem, generate_normal_roughness_map, NormalMapConfig,
-    NormalMapError, DEFAULT_NORMAL_MAP_STRENGTH, DEFAULT_TERRAIN_ROUGHNESS,
+    DEFAULT_NORMAL_MAP_STRENGTH, DEFAULT_TERRAIN_ROUGHNESS, NormalMapConfig, NormalMapError,
+    default_terrain_roughness_for_stem, generate_normal_roughness_map,
 };
 use clap::Parser;
 use image::imageops::FilterType;

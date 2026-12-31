@@ -7,7 +7,7 @@ members = [
 [package]
 name = "antares"
 version = "1.0.0"
-edition = "2021"
+edition = "2024"
 autobins = false
 authors = ["Brett Smith <xbcsmith@example.com>"]
 description = "A classic data driven turn-based RPG"

@@ -5,10 +5,10 @@ use crate::domain::types::MapId;
 use crate::domain::types::Position;
 use crate::domain::types::TerrainId;
 use crate::domain::world::terrain::{
-    TerrainDatabase, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA,
-    TERRAIN_MOUNTAIN, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
+    TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER, TerrainDatabase,
 };
-use crate::domain::world::{Map, MapEvent, NpcPlacement, Tile, WallType};
+use crate::domain::world::{Map, MapEvent, NpcPlacement, Tile, WallRoofStyle, WallType};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -279,6 +279,7 @@ impl MapBlueprint {
             lock_states: std::collections::HashMap::new(),
             is_outdoor: false,
             sky: None,
+            roof_style: WallRoofStyle::default(),
         }
     }
 }
@@ -400,7 +401,7 @@ mod tests {
     #[test]
     fn test_tile_code_maps_to_builtin_terrain_ids() {
         use crate::domain::world::terrain::{
-            builtin_terrain_db, TERRAIN_FOREST, TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER,
+            TERRAIN_FOREST, TERRAIN_GROUND, TERRAIN_MOUNTAIN, TERRAIN_WATER, builtin_terrain_db,
         };
         let db = builtin_terrain_db();
         let make_tile = |code: TileCode| {

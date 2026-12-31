@@ -740,12 +740,12 @@ mod tests {
         let mut app = make_facing_app();
 
         let target_quat = Quat::from_rotation_y(FRAC_PI_2); // East
-                                                            // Start *just* above the threshold so the system treats it as incomplete
-                                                            // on the first frame where delta == 0, but snaps on the next frame when
-                                                            // the slerp t-clamp forces the angle below threshold.
-                                                            // Actually with delta == 0 the slerp does nothing; so we start the
-                                                            // rotation already AT the target (angle == 0 < threshold) to guarantee
-                                                            // the completion branch fires and the component is removed.
+        // Start *just* above the threshold so the system treats it as incomplete
+        // on the first frame where delta == 0, but snaps on the next frame when
+        // the slerp t-clamp forces the angle below threshold.
+        // Actually with delta == 0 the slerp does nothing; so we start the
+        // rotation already AT the target (angle == 0 < threshold) to guarantee
+        // the completion branch fires and the component is removed.
         let start_quat = target_quat; // already at target
 
         let entity = app

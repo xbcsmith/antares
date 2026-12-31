@@ -6,7 +6,7 @@
 //! Tests for rotation_y field in TileVisualMetadata and Campaign Builder integration.
 
 use antares::domain::types::Position;
-use antares::domain::world::terrain::{builtin_terrain_db, TERRAIN_GROUND};
+use antares::domain::world::terrain::{TERRAIN_GROUND, builtin_terrain_db};
 use antares::domain::world::{Map, Tile, TileVisualMetadata, WallType};
 use campaign_builder::map_editor::{MapEditorState, VisualMetadataEditor, VisualPreset};
 

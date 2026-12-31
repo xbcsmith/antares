@@ -27,10 +27,10 @@ use crate::domain::character::{Character, InventorySlot};
 use crate::domain::character::{EquipmentSlot, Party};
 use crate::domain::classes::ClassDatabase;
 use crate::domain::inventory::ServiceCatalog;
-use crate::domain::items::equipment_validation::{
-    calculate_armor_class, can_equip_item, EquipError,
-};
 use crate::domain::items::ItemDatabase;
+use crate::domain::items::equipment_validation::{
+    EquipError, calculate_armor_class, can_equip_item,
+};
 use crate::domain::races::RaceDatabase;
 use crate::domain::types::{CharacterId, ItemId, MapId, Position};
 use crate::domain::world::npc::NpcDefinition;
@@ -459,10 +459,10 @@ pub fn sell_item(
     party.gold = party.gold.saturating_add(sell_price);
 
     // Step 6: Optionally add item back to NPC stock (only if NPC has existing entry)
-    if let Some(stock) = npc_runtime.stock.as_mut() {
-        if let Some(entry) = stock.get_entry_mut(item_id) {
-            entry.quantity = entry.quantity.saturating_add(1);
-        }
+    if let Some(stock) = npc_runtime.stock.as_mut()
+        && let Some(entry) = stock.get_entry_mut(item_id)
+    {
+        entry.quantity = entry.quantity.saturating_add(1);
     }
 
     Ok(sell_price)
@@ -964,16 +964,16 @@ pub fn equip_item(
 
     // Step 8: Move the displaced item (if any) back to inventory.
     // Because a slot was freed in step 6, add_item should always succeed.
-    if let Some(old_id) = displaced_id {
-        if character.inventory.add_item(old_id, 0).is_err() {
-            // Rollback: undo steps 7 and 6.
-            target_slot.set(&mut character.equipment, displaced_id);
-            character.inventory.items.insert(
-                inventory_slot_index.min(character.inventory.items.len()),
-                removed_slot,
-            );
-            return Err(EquipError::NoSlotAvailable);
-        }
+    if let Some(old_id) = displaced_id
+        && character.inventory.add_item(old_id, 0).is_err()
+    {
+        // Rollback: undo steps 7 and 6.
+        target_slot.set(&mut character.equipment, displaced_id);
+        character.inventory.items.insert(
+            inventory_slot_index.min(character.inventory.items.len()),
+            removed_slot,
+        );
+        return Err(EquipError::NoSlotAvailable);
     }
 
     // Step 9: Recalculate AC when an armour item was equipped.
@@ -1036,10 +1036,10 @@ pub fn unequip_item(
 
     // Step 5: Recalculate AC if an armour item was removed.
     use crate::domain::items::types::ItemType;
-    if let Some(item) = item_db.get_item(item_id) {
-        if matches!(&item.item_type, ItemType::Armor(_)) {
-            character.ac.current = calculate_armor_class(&character.equipment, item_db);
-        }
+    if let Some(item) = item_db.get_item(item_id)
+        && matches!(&item.item_type, ItemType::Armor(_))
+    {
+        character.ac.current = calculate_armor_class(&character.equipment, item_db);
     }
 
     Ok(())
@@ -1057,9 +1057,9 @@ mod tests {
     };
     use crate::domain::races::{RaceDatabase, RaceDefinition};
     use crate::domain::types::DiceRoll;
+    use crate::domain::world::Map;
     use crate::domain::world::npc::NpcDefinition;
     use crate::domain::world::npc_runtime::NpcRuntimeState;
-    use crate::domain::world::Map;
 
     // ===== Helpers =====
 

@@ -681,8 +681,8 @@ mod tests {
         map.width = 300;
         map.height = 300;
         {
-            use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GRASS};
             use crate::domain::world::WallType;
+            use crate::domain::world::terrain::{TERRAIN_GRASS, builtin_terrain_db};
             let db = builtin_terrain_db();
             map.tiles = (0..(300 * 300))
                 .map(|i| {
@@ -895,8 +895,8 @@ mod tests {
 
     /// Build the smallest valid map: 2×2, 4 tiles, non-zero ID, no events.
     fn make_minimal_map() -> Map {
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GRASS};
-        use crate::domain::world::{Tile, WallType};
+        use crate::domain::world::terrain::{TERRAIN_GRASS, builtin_terrain_db};
+        use crate::domain::world::{Tile, WallRoofStyle, WallType};
         use std::collections::BTreeMap;
 
         let db = builtin_terrain_db();
@@ -920,14 +920,15 @@ mod tests {
             lock_states: std::collections::HashMap::new(),
             is_outdoor: false,
             sky: None,
+            roof_style: WallRoofStyle::default(),
         }
     }
 
     /// Build a map that contains one instance of every MapEvent variant, all
     /// at valid (distinct) positions within a 16×16 grid.
     fn make_map_with_all_event_variants() -> Map {
-        use crate::domain::world::terrain::{builtin_terrain_db, TERRAIN_GRASS};
-        use crate::domain::world::{Tile, WallType};
+        use crate::domain::world::terrain::{TERRAIN_GRASS, builtin_terrain_db};
+        use crate::domain::world::{Tile, WallRoofStyle, WallType};
         use std::collections::BTreeMap;
 
         let size: u32 = 16;
@@ -1108,6 +1109,7 @@ mod tests {
             lock_states: std::collections::HashMap::new(),
             is_outdoor: false,
             sky: None,
+            roof_style: WallRoofStyle::default(),
         }
     }
 }

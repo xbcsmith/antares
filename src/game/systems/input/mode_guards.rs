@@ -142,8 +142,8 @@ pub fn input_blocked_for_mode(mode: &GameMode) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::dialogue::DialogueState;
     use crate::application::GameState;
+    use crate::application::dialogue::DialogueState;
     use crate::domain::character::{Alignment, Character, Sex};
 
     fn make_dialogue_mode() -> GameMode {

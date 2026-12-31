@@ -49,8 +49,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::domain::path_security::validate_campaign_relative_path;
-use crate::domain::visual::creature_database::CreatureDatabaseError;
 use crate::domain::visual::CreatureDefinition;
+use crate::domain::visual::creature_database::CreatureDatabaseError;
 use crate::domain::world::furniture::FurnitureMeshDatabase;
 use crate::domain::world::landscape::LandscapeMeshDatabase;
 

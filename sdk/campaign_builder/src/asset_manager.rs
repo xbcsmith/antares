@@ -242,24 +242,23 @@ impl AssetType {
             match ext.to_lowercase().as_str() {
                 "png" | "jpg" | "jpeg" | "bmp" | "gif" => {
                     // Check parent directory for hints
-                    if let Some(parent) = path.parent() {
-                        if let Some(parent_name) = parent.file_name().and_then(|n| n.to_str()) {
-                            if parent_name.contains("tileset") {
-                                return AssetType::Tileset;
-                            } else if parent_name.contains("portrait") {
-                                return AssetType::Portrait;
-                            }
+                    if let Some(parent) = path.parent()
+                        && let Some(parent_name) = parent.file_name().and_then(|n| n.to_str())
+                    {
+                        if parent_name.contains("tileset") {
+                            return AssetType::Tileset;
+                        } else if parent_name.contains("portrait") {
+                            return AssetType::Portrait;
                         }
                     }
                     AssetType::Tileset // Default for images
                 }
                 "mp3" | "ogg" | "wav" | "flac" | "midi" | "mid" => {
-                    if let Some(parent) = path.parent() {
-                        if let Some(parent_name) = parent.file_name().and_then(|n| n.to_str()) {
-                            if parent_name.contains("sound") || parent_name.contains("sfx") {
-                                return AssetType::Sound;
-                            }
-                        }
+                    if let Some(parent) = path.parent()
+                        && let Some(parent_name) = parent.file_name().and_then(|n| n.to_str())
+                        && (parent_name.contains("sound") || parent_name.contains("sfx"))
+                    {
+                        return AssetType::Sound;
                     }
                     AssetType::Music // Default for audio
                 }
@@ -849,10 +848,12 @@ impl AssetManager {
                 }
             } else if path.is_dir() {
                 // Skip hidden directories and common ignores
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if !name.starts_with('.') && name != "target" && name != "node_modules" {
-                        self.scan_recursive(base_dir, &path)?;
-                    }
+                if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                    && !name.starts_with('.')
+                    && name != "target"
+                    && name != "node_modules"
+                {
+                    self.scan_recursive(base_dir, &path)?;
                 }
             }
         }
@@ -1380,12 +1381,12 @@ impl AssetManager {
                 format!("backgrounds/map_{}.png", map.id),
                 format!("assets/backgrounds/map_{}.png", map.id),
                 // Common tileset names
-                format!("tilesets/dungeon.png"),
-                format!("tilesets/town.png"),
-                format!("tilesets/wilderness.png"),
-                format!("assets/tilesets/dungeon.png"),
-                format!("assets/tilesets/town.png"),
-                format!("assets/tilesets/wilderness.png"),
+                "tilesets/dungeon.png".to_string(),
+                "tilesets/town.png".to_string(),
+                "tilesets/wilderness.png".to_string(),
+                "assets/tilesets/dungeon.png".to_string(),
+                "assets/tilesets/town.png".to_string(),
+                "assets/tilesets/wilderness.png".to_string(),
             ];
 
             for path_str in potential_paths {
@@ -2693,8 +2694,8 @@ mod tests {
 
     #[test]
     fn test_scan_npcs_detects_sprite_sheet_reference_in_metadata() {
-        use antares::domain::world::npc::NpcDefinition;
         use antares::domain::world::SpriteReference;
+        use antares::domain::world::npc::NpcDefinition;
         use std::path::PathBuf;
         use std::time::SystemTime;
 
@@ -3293,14 +3294,18 @@ mod tests {
         let asset = manager.assets.get(&portrait_path).unwrap();
         assert!(asset.is_referenced);
         assert_eq!(asset.references.len(), 2);
-        assert!(asset
-            .references
-            .iter()
-            .any(|r| matches!(r, AssetReference::Character { id, .. } if id == "fighter1")));
-        assert!(asset
-            .references
-            .iter()
-            .any(|r| matches!(r, AssetReference::Character { id, .. } if id == "fighter2")));
+        assert!(
+            asset
+                .references
+                .iter()
+                .any(|r| matches!(r, AssetReference::Character { id, .. } if id == "fighter1"))
+        );
+        assert!(
+            asset
+                .references
+                .iter()
+                .any(|r| matches!(r, AssetReference::Character { id, .. } if id == "fighter2"))
+        );
     }
 
     /// A campaign whose only references to its assets are in mesh definitions.

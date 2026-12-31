@@ -137,10 +137,10 @@ impl<'a> AttributePairInput<'a> {
             if base_changed {
                 changed = true;
                 // Auto-sync: update current to match base if enabled
-                if let Some(ref state) = self.state {
-                    if state.auto_sync {
-                        self.value.current = self.value.base;
-                    }
+                if let Some(ref state) = self.state
+                    && state.auto_sync
+                {
+                    self.value.current = self.value.base;
                 }
             }
 
@@ -158,10 +158,10 @@ impl<'a> AttributePairInput<'a> {
             }
 
             // Auto-sync checkbox
-            if self.show_auto_sync {
-                if let Some(state) = self.state {
-                    ui.checkbox(&mut state.auto_sync, "Sync");
-                }
+            if self.show_auto_sync
+                && let Some(state) = self.state
+            {
+                ui.checkbox(&mut state.auto_sync, "Sync");
             }
 
             // Reset button
@@ -298,10 +298,10 @@ impl<'a> AttributePair16Input<'a> {
             if base_changed {
                 changed = true;
                 // Auto-sync: update current to match base if enabled
-                if let Some(ref state) = self.state {
-                    if state.auto_sync {
-                        self.value.current = self.value.base;
-                    }
+                if let Some(ref state) = self.state
+                    && state.auto_sync
+                {
+                    self.value.current = self.value.base;
                 }
             }
 
@@ -319,10 +319,10 @@ impl<'a> AttributePair16Input<'a> {
             }
 
             // Auto-sync checkbox
-            if self.show_auto_sync {
-                if let Some(state) = self.state {
-                    ui.checkbox(&mut state.auto_sync, "Sync");
-                }
+            if self.show_auto_sync
+                && let Some(state) = self.state
+            {
+                ui.checkbox(&mut state.auto_sync, "Sync");
             }
 
             // Reset button

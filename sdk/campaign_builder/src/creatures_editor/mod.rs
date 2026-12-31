@@ -9,15 +9,15 @@ use crate::creatures_workflow::CreatureWorkflowState;
 use crate::keyboard_shortcuts::ShortcutManager;
 use crate::mesh_bounds::PlacementContext;
 use crate::mesh_definition_editor::{
-    validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
+    MeshDefinitionEditorState, MeshPanelContext, validate_mesh_edit,
 };
-use crate::mesh_edit_screen::{show_mesh_panes, MeshPane};
+use crate::mesh_edit_screen::{MeshPane, show_mesh_panes};
 use crate::mesh_preview::{MeshPreview, PreviewRequest};
 use crate::mesh_store::{MeshKind, MeshStore};
 use crate::ui_helpers::{
-    autocomplete_creature_asset_selector, extract_creature_asset_candidates,
-    show_standard_list_item, ActionButtons, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    ActionButtons, EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, autocomplete_creature_asset_selector, extract_creature_asset_candidates,
+    show_standard_list_item,
 };
 use antares::domain::types::CreatureId;
 use antares::domain::visual::{CreatureDefinition, CreatureReference};
@@ -757,38 +757,38 @@ impl CreaturesEditorState {
                 }
             }
             Some(RegistryPreviewAction::Duplicate) => {
-                if let Some(idx) = self.selected_registry_entry {
-                    if idx < creatures.len() {
-                        let new_id = self.next_available_id(creatures);
-                        let mut new_creature = creatures[idx].clone();
-                        new_creature.id = new_id;
-                        new_creature.name = format!("{} (Copy)", new_creature.name);
-                        let new_name = new_creature.name.clone();
-                        creatures.push(new_creature);
-                        *unsaved_changes = true;
-                        self.registry_dirty = true;
-                        result_message = Some(format!("Duplicated creature as '{}'", new_name));
-                    }
+                if let Some(idx) = self.selected_registry_entry
+                    && idx < creatures.len()
+                {
+                    let new_id = self.next_available_id(creatures);
+                    let mut new_creature = creatures[idx].clone();
+                    new_creature.id = new_id;
+                    new_creature.name = format!("{} (Copy)", new_creature.name);
+                    let new_name = new_creature.name.clone();
+                    creatures.push(new_creature);
+                    *unsaved_changes = true;
+                    self.registry_dirty = true;
+                    result_message = Some(format!("Duplicated creature as '{}'", new_name));
                 }
             }
             Some(RegistryPreviewAction::Delete) => {
-                if let Some(idx) = self.selected_registry_entry {
-                    if idx < creatures.len() {
-                        let creature_id = creatures[idx].id;
-                        let name = creatures[idx].name.clone();
-                        // Clean up the .ron file and any exclusive textures from disk.
-                        let cleanup_error =
-                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
-                        creatures.remove(idx);
-                        self.selected_registry_entry = None;
-                        self.registry_delete_confirm_pending = false;
-                        *unsaved_changes = true;
-                        self.registry_dirty = true;
-                        result_message = Some(match cleanup_error {
-                            Some(error) => format!("Deleted creature '{name}', but {error}"),
-                            None => format!("Deleted creature '{name}'"),
-                        });
-                    }
+                if let Some(idx) = self.selected_registry_entry
+                    && idx < creatures.len()
+                {
+                    let creature_id = creatures[idx].id;
+                    let name = creatures[idx].name.clone();
+                    // Clean up the .ron file and any exclusive textures from disk.
+                    let cleanup_error =
+                        self.delete_creature_files(campaign_dir.as_deref(), creature_id);
+                    creatures.remove(idx);
+                    self.selected_registry_entry = None;
+                    self.registry_delete_confirm_pending = false;
+                    *unsaved_changes = true;
+                    self.registry_dirty = true;
+                    result_message = Some(match cleanup_error {
+                        Some(error) => format!("Deleted creature '{name}', but {error}"),
+                        None => format!("Deleted creature '{name}'"),
+                    });
                 }
             }
             None => {}
@@ -1000,22 +1000,20 @@ impl CreaturesEditorState {
             self.start_register_asset_validation(creatures, campaign_dir, ctx.clone());
         }
 
-        if do_register {
-            if let Some(creature) = self.register_asset_validated_creature.take() {
-                let name = creature.name.clone();
-                let id = creature.id;
-                if let Some(path) = self.register_asset_validated_path.take() {
-                    self.mesh_store.assign_path(id, &path);
-                }
-                creatures.push(creature);
-                *unsaved_changes = true;
-                self.show_register_asset_dialog = false;
-                self.register_asset_path_buffer.clear();
-                self.register_asset_error = None;
-                self.register_asset_validation_in_progress = false;
-                self.register_asset_validation_rx = None;
-                result = Some(format!("Registered creature '{}' (ID {})", name, id));
+        if do_register && let Some(creature) = self.register_asset_validated_creature.take() {
+            let name = creature.name.clone();
+            let id = creature.id;
+            if let Some(path) = self.register_asset_validated_path.take() {
+                self.mesh_store.assign_path(id, &path);
             }
+            creatures.push(creature);
+            *unsaved_changes = true;
+            self.show_register_asset_dialog = false;
+            self.register_asset_path_buffer.clear();
+            self.register_asset_error = None;
+            self.register_asset_validation_in_progress = false;
+            self.register_asset_validation_rx = None;
+            result = Some(format!("Registered creature '{}' (ID {})", name, id));
         }
 
         if do_cancel {
@@ -1512,10 +1510,10 @@ impl CreaturesEditorState {
             .iter()
             .enumerate()
             .filter(|(_, c)| {
-                if let Some(cat) = self.category_filter {
-                    if CreatureCategory::from_id(c.id) != cat {
-                        return false;
-                    }
+                if let Some(cat) = self.category_filter
+                    && CreatureCategory::from_id(c.id) != cat
+                {
+                    return false;
                 }
 
                 query.is_empty()
@@ -1625,37 +1623,36 @@ impl CreaturesEditorState {
                 // Edit mode is already set
             }
             ItemAction::Delete => {
-                if let Some(idx) = self.selected_creature {
-                    if idx < creatures.len() {
-                        let creature_id = creatures[idx].id;
-                        let name = creatures[idx].name.clone();
-                        // Clean up the .ron file and any exclusive textures from disk.
-                        let cleanup_error =
-                            self.delete_creature_files(campaign_dir.as_deref(), creature_id);
-                        creatures.remove(idx);
-                        self.selected_creature = None;
-                        self.mode = CreaturesEditorMode::List;
-                        *unsaved_changes = true;
-                        self.registry_dirty = true;
-                        result_message = Some(match cleanup_error {
-                            Some(error) => format!("Deleted creature: {name}, but {error}"),
-                            None => format!("Deleted creature: {name}"),
-                        });
-                    }
+                if let Some(idx) = self.selected_creature
+                    && idx < creatures.len()
+                {
+                    let creature_id = creatures[idx].id;
+                    let name = creatures[idx].name.clone();
+                    // Clean up the .ron file and any exclusive textures from disk.
+                    let cleanup_error =
+                        self.delete_creature_files(campaign_dir.as_deref(), creature_id);
+                    creatures.remove(idx);
+                    self.selected_creature = None;
+                    self.mode = CreaturesEditorMode::List;
+                    *unsaved_changes = true;
+                    self.registry_dirty = true;
+                    result_message = Some(match cleanup_error {
+                        Some(error) => format!("Deleted creature: {name}, but {error}"),
+                        None => format!("Deleted creature: {name}"),
+                    });
                 }
             }
             ItemAction::Duplicate => {
-                if let Some(idx) = self.selected_creature {
-                    if idx < creatures.len() {
-                        let mut new_creature = creatures[idx].clone();
-                        new_creature.id = self.next_available_id(creatures);
-                        new_creature.name = format!("{} (Copy)", new_creature.name);
-                        creatures.push(new_creature.clone());
-                        *unsaved_changes = true;
-                        self.registry_dirty = true;
-                        result_message =
-                            Some(format!("Duplicated creature: {}", new_creature.name));
-                    }
+                if let Some(idx) = self.selected_creature
+                    && idx < creatures.len()
+                {
+                    let mut new_creature = creatures[idx].clone();
+                    new_creature.id = self.next_available_id(creatures);
+                    new_creature.name = format!("{} (Copy)", new_creature.name);
+                    creatures.push(new_creature.clone());
+                    *unsaved_changes = true;
+                    self.registry_dirty = true;
+                    result_message = Some(format!("Duplicated creature: {}", new_creature.name));
                 }
             }
             ItemAction::Export => {
@@ -1689,18 +1686,18 @@ impl CreaturesEditorState {
                                     Some(format!("Added creature: {}", self.edit_buffer.name));
                             }
                             CreaturesEditorMode::Edit => {
-                                if let Some(idx) = self.selected_creature {
-                                    if idx < creatures.len() {
-                                        self.mesh_store
-                                            .change_id(creatures[idx].id, self.edit_buffer.id);
-                                        creatures[idx] = self.edit_buffer.clone();
-                                        *unsaved_changes = true;
-                                        self.registry_dirty = true;
-                                        result_message = Some(format!(
-                                            "Updated creature: {}",
-                                            self.edit_buffer.name
-                                        ));
-                                    }
+                                if let Some(idx) = self.selected_creature
+                                    && idx < creatures.len()
+                                {
+                                    self.mesh_store
+                                        .change_id(creatures[idx].id, self.edit_buffer.id);
+                                    creatures[idx] = self.edit_buffer.clone();
+                                    *unsaved_changes = true;
+                                    self.registry_dirty = true;
+                                    result_message = Some(format!(
+                                        "Updated creature: {}",
+                                        self.edit_buffer.name
+                                    ));
                                 }
                             }
                             _ => {}
@@ -1755,12 +1752,11 @@ impl CreaturesEditorState {
             ),
         });
 
-        if self.show_save_as_dialog {
-            if let Some(msg) =
+        if self.show_save_as_dialog
+            && let Some(msg) =
                 self.show_save_as_dialog_window(ui.ctx(), creatures, campaign_dir, unsaved_changes)
-            {
-                result_message = Some(msg);
-            }
+        {
+            result_message = Some(msg);
         }
 
         // Register Asset dialog is also reachable from edit mode (button in action row)
@@ -2134,71 +2130,71 @@ impl CreaturesEditorState {
         }
 
         // Material sub-panel for the selected mesh row.
-        if let Some(idx) = sel_idx {
-            if idx < self.edit_buffer.meshes.len() {
-                let mut mat_unsaved = false;
+        if let Some(idx) = sel_idx
+            && idx < self.edit_buffer.meshes.len()
+        {
+            let mut mat_unsaved = false;
 
-                ui.collapsing(format!("\u{1F3A8} Material (Mesh {})", idx + 1), |ui| {
-                    let mesh = &mut self.edit_buffer.meshes[idx];
+            ui.collapsing(format!("\u{1F3A8} Material (Mesh {})", idx + 1), |ui| {
+                let mesh = &mut self.edit_buffer.meshes[idx];
 
-                    let has_material = mesh.material.is_some();
-                    let mut enable_material = has_material;
+                let has_material = mesh.material.is_some();
+                let mut enable_material = has_material;
+                if ui
+                    .checkbox(&mut enable_material, "Enable Material")
+                    .changed()
+                {
+                    if enable_material {
+                        mesh.material = Some(MaterialDefinition::default());
+                    } else {
+                        mesh.material = None;
+                    }
+                    mat_unsaved = true;
+                }
+
+                if let Some(mat) = &mut mesh.material {
+                    ui.horizontal(|ui| {
+                        if ui
+                            .color_edit_button_rgba_unmultiplied(&mut mat.base_color)
+                            .changed()
+                        {
+                            mat_unsaved = true;
+                        }
+                        ui.label("Base Color");
+                    });
+
                     if ui
-                        .checkbox(&mut enable_material, "Enable Material")
+                        .add(egui::Slider::new(&mut mat.metallic, 0.0..=1.0).text("Metallic"))
                         .changed()
                     {
-                        if enable_material {
-                            mesh.material = Some(MaterialDefinition::default());
-                        } else {
-                            mesh.material = None;
-                        }
                         mat_unsaved = true;
                     }
 
-                    if let Some(mat) = &mut mesh.material {
-                        ui.horizontal(|ui| {
-                            if ui
-                                .color_edit_button_rgba_unmultiplied(&mut mat.base_color)
-                                .changed()
-                            {
-                                mat_unsaved = true;
-                            }
-                            ui.label("Base Color");
-                        });
-
-                        if ui
-                            .add(egui::Slider::new(&mut mat.metallic, 0.0..=1.0).text("Metallic"))
-                            .changed()
-                        {
-                            mat_unsaved = true;
-                        }
-
-                        if ui
-                            .add(egui::Slider::new(&mut mat.roughness, 0.0..=1.0).text("Roughness"))
-                            .changed()
-                        {
-                            mat_unsaved = true;
-                        }
-
-                        let mut alpha_mode = mat.alpha_mode;
-                        egui::ComboBox::from_id_salt("mesh_alpha_mode_combo")
-                            .selected_text(format!("{:?}", mat.alpha_mode))
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut alpha_mode, AlphaMode::Opaque, "Opaque");
-                                ui.selectable_value(&mut alpha_mode, AlphaMode::Blend, "Blend");
-                                ui.selectable_value(&mut alpha_mode, AlphaMode::Mask, "Mask");
-                            });
-                        if alpha_mode != mat.alpha_mode {
-                            mat.alpha_mode = alpha_mode;
-                            mat_unsaved = true;
-                        }
+                    if ui
+                        .add(egui::Slider::new(&mut mat.roughness, 0.0..=1.0).text("Roughness"))
+                        .changed()
+                    {
+                        mat_unsaved = true;
                     }
-                });
 
-                // Apply material flags after the closure has released its borrows.
-                if mat_unsaved {
-                    *unsaved_changes = true;
+                    let mut alpha_mode = mat.alpha_mode;
+                    egui::ComboBox::from_id_salt("mesh_alpha_mode_combo")
+                        .selected_text(format!("{:?}", mat.alpha_mode))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut alpha_mode, AlphaMode::Opaque, "Opaque");
+                            ui.selectable_value(&mut alpha_mode, AlphaMode::Blend, "Blend");
+                            ui.selectable_value(&mut alpha_mode, AlphaMode::Mask, "Mask");
+                        });
+                    if alpha_mode != mat.alpha_mode {
+                        mat.alpha_mode = alpha_mode;
+                        mat_unsaved = true;
+                    }
                 }
+            });
+
+            // Apply material flags after the closure has released its borrows.
+            if mat_unsaved {
+                *unsaved_changes = true;
             }
         }
 
@@ -2237,15 +2233,15 @@ impl CreaturesEditorState {
     ) -> Result<String, CreatureEditorError> {
         match self.mode {
             CreaturesEditorMode::Edit => {
-                if let Some(idx) = self.selected_creature {
-                    if let Some(creature) = creatures.get(idx) {
-                        self.edit_buffer = creature.clone();
-                        self.validation_dirty = true;
-                        self.show_validation_panel = false;
-                        self.refresh_validation_state();
-                        self.workflow.mark_clean();
-                        return Ok(format!("Reverted changes for '{}'", creature.name));
-                    }
+                if let Some(idx) = self.selected_creature
+                    && let Some(creature) = creatures.get(idx)
+                {
+                    self.edit_buffer = creature.clone();
+                    self.validation_dirty = true;
+                    self.show_validation_panel = false;
+                    self.refresh_validation_state();
+                    self.workflow.mark_clean();
+                    return Ok(format!("Reverted changes for '{}'", creature.name));
                 }
                 Err(CreatureEditorError::RevertCreatureUnavailable)
             }
@@ -2772,12 +2768,16 @@ mod tests {
         }
 
         assert_eq!(state.available_creature_assets.len(), 2);
-        assert!(state
-            .available_creature_assets
-            .contains(&"assets/creatures/goblin.ron".to_string()));
-        assert!(state
-            .available_creature_assets
-            .contains(&"assets/creatures/orc.ron".to_string()));
+        assert!(
+            state
+                .available_creature_assets
+                .contains(&"assets/creatures/goblin.ron".to_string())
+        );
+        assert!(
+            state
+                .available_creature_assets
+                .contains(&"assets/creatures/orc.ron".to_string())
+        );
         // The cache records which dir was scanned
         assert_eq!(state.last_campaign_dir, campaign_dir);
 
@@ -3514,10 +3514,10 @@ mod tests {
 
         // Reproduce the Save guard from show_edit_mode():
         //   if let Some(idx) = self.selected_creature { creatures[idx] = self.edit_buffer.clone(); }
-        if let Some(idx) = state.selected_creature {
-            if idx < creatures.len() {
-                creatures[idx] = state.edit_buffer.clone();
-            }
+        if let Some(idx) = state.selected_creature
+            && idx < creatures.len()
+        {
+            creatures[idx] = state.edit_buffer.clone();
         }
 
         assert_eq!(creatures[0].name, "Super Goblin");
@@ -3539,10 +3539,10 @@ mod tests {
 
         // The Save guard in show_edit_mode() does nothing when selected_creature
         // is None.
-        if let Some(idx) = state.selected_creature {
-            if idx < creatures.len() {
-                creatures[idx] = state.edit_buffer.clone();
-            }
+        if let Some(idx) = state.selected_creature
+            && idx < creatures.len()
+        {
+            creatures[idx] = state.edit_buffer.clone();
         }
 
         // The original name must be preserved.
@@ -3560,12 +3560,12 @@ mod tests {
         state.open_for_editing(&creatures, 0, "assets/creatures/goblin.ron");
 
         // Reproduce the Delete guard from show_edit_mode():
-        if let Some(idx) = state.selected_creature {
-            if idx < creatures.len() {
-                creatures.remove(idx);
-                state.selected_creature = None;
-                state.mode = CreaturesEditorMode::List;
-            }
+        if let Some(idx) = state.selected_creature
+            && idx < creatures.len()
+        {
+            creatures.remove(idx);
+            state.selected_creature = None;
+            state.mode = CreaturesEditorMode::List;
         }
 
         assert_eq!(creatures.len(), 1);
@@ -3584,13 +3584,13 @@ mod tests {
         state.open_for_editing(&creatures, 0, "assets/creatures/goblin.ron");
 
         // Reproduce the Duplicate guard from show_edit_mode():
-        if let Some(idx) = state.selected_creature {
-            if idx < creatures.len() {
-                let mut new_creature = creatures[idx].clone();
-                new_creature.id = state.next_available_id(&creatures);
-                new_creature.name = format!("{} (Copy)", new_creature.name);
-                creatures.push(new_creature);
-            }
+        if let Some(idx) = state.selected_creature
+            && idx < creatures.len()
+        {
+            let mut new_creature = creatures[idx].clone();
+            new_creature.id = state.next_available_id(&creatures);
+            new_creature.name = format!("{} (Copy)", new_creature.name);
+            creatures.push(new_creature);
         }
 
         assert_eq!(creatures.len(), 2);

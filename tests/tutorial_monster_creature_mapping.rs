@@ -111,10 +111,10 @@ fn test_no_broken_creature_references() {
     let mut broken_references = Vec::new();
 
     for monster in monster_db.all_monsters() {
-        if let Some(creature_id) = monster.creature_id {
-            if creature_db.get_creature(creature_id).is_none() {
-                broken_references.push((monster.id, monster.name.clone(), creature_id));
-            }
+        if let Some(creature_id) = monster.creature_id
+            && creature_db.get_creature(creature_id).is_none()
+        {
+            broken_references.push((monster.id, monster.name.clone(), creature_id));
         }
     }
 

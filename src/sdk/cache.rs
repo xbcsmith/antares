@@ -127,16 +127,15 @@ impl ContentCache {
         let path_buf = path.to_path_buf();
 
         // Check memory cache first
-        if self.config.enable_memory_cache {
-            if let Some(cached) = self.memory_cache.get(&path_buf) {
-                if let Some(typed) = cached.downcast_ref::<T>() {
-                    self.access_count
-                        .entry(path_buf.clone())
-                        .and_modify(|c| *c += 1)
-                        .or_insert(1);
-                    return Ok(typed.clone());
-                }
-            }
+        if self.config.enable_memory_cache
+            && let Some(cached) = self.memory_cache.get(&path_buf)
+            && let Some(typed) = cached.downcast_ref::<T>()
+        {
+            self.access_count
+                .entry(path_buf.clone())
+                .and_modify(|c| *c += 1)
+                .or_insert(1);
+            return Ok(typed.clone());
         }
 
         // Load from disk
@@ -162,7 +161,7 @@ impl ContentCache {
             if let Some((lru_path, _)) = self
                 .access_count
                 .iter()
-                .min_by_key(|(_, &count)| count)
+                .min_by_key(|&(_, &count)| count)
                 .map(|(p, c)| (p.clone(), *c))
             {
                 self.memory_cache.remove(&lru_path);

@@ -13,7 +13,7 @@ use crate::application::{GameMode, RecruitResult};
 use crate::game::resources::GlobalState;
 use crate::game::systems::input::GlobalInputSet;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 /// Plugin that handles recruitment dialog UI when encountering NPCs on maps.
 ///
@@ -120,10 +120,10 @@ pub fn recruitment_dialog_input_system(
         return;
     };
 
-    if let Some(ref gs) = global_state {
-        if !matches!(gs.0.mode, GameMode::Exploration) {
-            return;
-        }
+    if let Some(ref gs) = global_state
+        && !matches!(gs.0.mode, GameMode::Exploration)
+    {
+        return;
     }
 
     let Some(ref mut kb) = keyboard else {
@@ -313,25 +313,24 @@ fn remove_recruitment_event_and_despawn(
             if let MapEvent::RecruitableCharacter {
                 character_id: cid, ..
             } = event
+                && cid == character_id
             {
-                if cid == character_id {
-                    return Some(*pos);
-                }
+                return Some(*pos);
             }
             None
         });
-        if let Some(pos) = position {
-            if current_map.remove_event(pos).is_some() {
-                info!(
-                    "Removed recruitment event for '{}' at {:?}",
-                    character_id, pos
-                );
-                despawn_writer.write(crate::game::systems::map::DespawnRecruitableVisual {
-                    map_id,
-                    position: pos,
-                    character_id: character_id.to_string(),
-                });
-            }
+        if let Some(pos) = position
+            && current_map.remove_event(pos).is_some()
+        {
+            info!(
+                "Removed recruitment event for '{}' at {:?}",
+                character_id, pos
+            );
+            despawn_writer.write(crate::game::systems::map::DespawnRecruitableVisual {
+                map_id,
+                position: pos,
+                character_id: character_id.to_string(),
+            });
         }
     }
 }
@@ -568,11 +567,12 @@ mod tests {
             character_description: "A knight.".to_string(),
         });
         app.update();
-        assert!(app
-            .world()
-            .resource::<RecruitmentDialogState>()
-            .active
-            .is_some());
+        assert!(
+            app.world()
+                .resource::<RecruitmentDialogState>()
+                .active
+                .is_some()
+        );
 
         app.world_mut()
             .resource_mut::<ButtonInput<KeyCode>>()

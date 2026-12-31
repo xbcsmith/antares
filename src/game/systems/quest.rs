@@ -54,10 +54,11 @@ mod tests {
         app.add_plugins(QuestPlugin);
 
         // QuestSystem resource inserted
-        assert!(app
-            .world()
-            .get_resource::<crate::application::quests::QuestSystem>()
-            .is_some());
+        assert!(
+            app.world()
+                .get_resource::<crate::application::quests::QuestSystem>()
+                .is_some()
+        );
 
         // Message system registration handled by plugin (no direct MessageWriter resource).
     }

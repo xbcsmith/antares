@@ -244,7 +244,7 @@ pub enum GameError {
 /// usable afterwards.
 #[macro_export]
 macro_rules! report_err {
-    ($writer:expr, $category:expr, $err:expr $(,)?) => {{
+    ($writer:expr_2021, $category:expr_2021, $err:expr_2021 $(,)?) => {{
         let __antares_err = $err;
         ::tracing::error!(error = %__antares_err);
         if let ::core::option::Option::Some(__antares_writer) = ($writer).as_mut() {
@@ -254,14 +254,14 @@ macro_rules! report_err {
             });
         }
     }};
-    ($writer:expr, $err:expr $(,)?) => {{
+    ($writer:expr_2021, $err:expr_2021 $(,)?) => {{
         $crate::report_err!(
             $writer,
             $crate::game::systems::ui::LogCategory::System,
             $err
         );
     }};
-    ($err:expr $(,)?) => {{
+    ($err:expr_2021 $(,)?) => {{
         let __antares_err = $err;
         ::tracing::error!(error = %__antares_err);
     }};

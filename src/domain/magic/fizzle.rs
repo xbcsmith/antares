@@ -132,8 +132,8 @@ pub fn roll_fizzle<R: Rng>(fizzle_chance: u32, rng: &mut R) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::StdRng;
     use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     // ── calculate_fizzle_chance ──────────────────────────────────────────────
 
@@ -224,7 +224,7 @@ mod tests {
         let mut rng_b = StdRng::seed_from_u64(99);
 
         let _ = roll_fizzle(0, &mut rng_a); // must NOT consume an RNG sample
-                                            // Both RNGs are still synchronised; their next draw is identical.
+        // Both RNGs are still synchronised; their next draw is identical.
         assert_eq!(
             rng_a.random_range(1_u32..=100),
             rng_b.random_range(1_u32..=100),

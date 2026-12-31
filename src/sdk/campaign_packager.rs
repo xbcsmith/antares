@@ -30,9 +30,9 @@
 
 use crate::domain::path_security::validate_identifier;
 use crate::sdk::campaign_loader::Campaign;
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, Read};
@@ -692,11 +692,11 @@ mod tests {
         for map_id in db.maps.all_maps() {
             if let Some(map) = db.maps.get_map(map_id) {
                 for event in map.events.values() {
-                    if let MapEvent::Encounter { monster_group, .. } = event {
-                        if !monster_group.is_empty() {
-                            found_encounter = true;
-                            break;
-                        }
+                    if let MapEvent::Encounter { monster_group, .. } = event
+                        && !monster_group.is_empty()
+                    {
+                        found_encounter = true;
+                        break;
                     }
                 }
             }

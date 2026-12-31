@@ -273,11 +273,11 @@ macro_rules! impl_ron_database {
         key: $key:ty,
         error: $error:ty,
         field: $field:ident,
-        id_of: $id_of:expr,
-        dup_err: $dup_err:expr,
-        read_err: $read_err:expr,
-        parse_err: $parse_err:expr,
-        post_load: $post_load:expr $(,)?
+        id_of: $id_of:expr_2021,
+        dup_err: $dup_err:expr_2021,
+        read_err: $read_err:expr_2021,
+        parse_err: $parse_err:expr_2021,
+        post_load: $post_load:expr_2021 $(,)?
     ) => {
         impl $db {
             /// Load the database from a RON string.
@@ -331,10 +331,10 @@ macro_rules! impl_ron_database {
         key: $key:ty,
         error: $error:ty,
         field: $field:ident,
-        id_of: $id_of:expr,
-        dup_err: $dup_err:expr,
-        read_err: $read_err:expr,
-        parse_err: $parse_err:expr $(,)?
+        id_of: $id_of:expr_2021,
+        dup_err: $dup_err:expr_2021,
+        read_err: $read_err:expr_2021,
+        parse_err: $parse_err:expr_2021 $(,)?
     ) => {
         impl $db {
             /// Load the database from a RON string.
@@ -386,11 +386,11 @@ macro_rules! impl_ron_database {
         key: $key:ty,
         error: $error:ty,
         field: $field:ident,
-        id_of: $id_of:expr,
-        dup_err: $dup_err:expr,
-        read_err: $read_err:expr,
-        parse_err: $parse_err:expr,
-        missing_ok: $missing:expr $(,)?
+        id_of: $id_of:expr_2021,
+        dup_err: $dup_err:expr_2021,
+        read_err: $read_err:expr_2021,
+        parse_err: $parse_err:expr_2021,
+        missing_ok: $missing:expr_2021 $(,)?
     ) => {
         impl $db {
             /// Load the database from a RON string.

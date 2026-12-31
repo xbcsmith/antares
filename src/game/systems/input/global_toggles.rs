@@ -17,7 +17,7 @@
 use crate::application::resources::GameContent;
 use crate::application::{GameMode, GameState};
 
-use crate::game::systems::input::{toggle_menu_state, FrameInputIntent};
+use crate::game::systems::input::{FrameInputIntent, toggle_menu_state};
 
 /// Handles global mode-toggle input for a single frame.
 ///
@@ -123,24 +123,23 @@ pub fn handle_global_mode_toggles(
                 game_state.mode = resume;
             }
             GameMode::Dialogue(_) => {
-                if let Some(npc_id) = dialogue_npc_id {
-                    if let Some(content) = game_content {
-                        if let Some(npc_def) = content.db().npcs.get_npc(&npc_id) {
-                            if npc_def.is_merchant {
-                                game_state.ensure_npc_runtime_initialized(content.db());
-                                let npc_name = npc_def.name.clone();
-                                bevy::prelude::info!(
-                                    "I key in Dialogue: opening merchant inventory for '{}'",
-                                    npc_id
-                                );
-                                game_state.enter_merchant_inventory(npc_id, npc_name);
-                            } else {
-                                bevy::prelude::info!(
-                                    "I key in Dialogue: NPC '{}' is not a merchant, ignoring",
-                                    npc_id
-                                );
-                            }
-                        }
+                if let Some(npc_id) = dialogue_npc_id
+                    && let Some(content) = game_content
+                    && let Some(npc_def) = content.db().npcs.get_npc(&npc_id)
+                {
+                    if npc_def.is_merchant {
+                        game_state.ensure_npc_runtime_initialized(content.db());
+                        let npc_name = npc_def.name.clone();
+                        bevy::prelude::info!(
+                            "I key in Dialogue: opening merchant inventory for '{}'",
+                            npc_id
+                        );
+                        game_state.enter_merchant_inventory(npc_id, npc_name);
+                    } else {
+                        bevy::prelude::info!(
+                            "I key in Dialogue: NPC '{}' is not a merchant, ignoring",
+                            npc_id
+                        );
                     }
                 }
             }

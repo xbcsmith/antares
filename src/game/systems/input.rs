@@ -33,8 +33,8 @@
 //! # }
 //! ```
 
-use crate::game::components::furniture::DoorState;
 use crate::game::components::FurnitureEntity;
+use crate::game::components::furniture::DoorState;
 use crate::game::resources::{GlobalState, LockInteractionPending};
 use crate::game::systems::dialogue::{PendingEventInteractionContext, PendingRecruitmentContext};
 use crate::game::systems::events::MapEventTriggered;
@@ -62,7 +62,7 @@ pub use exploration_interact::handle_exploration_interact;
 pub use exploration_movement::{
     handle_exploration_movement, is_movement_attempt, movement_blocked_by_cooldown,
 };
-pub use frame_input::{decode_frame_input, FrameInputIntent};
+pub use frame_input::{FrameInputIntent, decode_frame_input};
 pub use global_toggles::handle_global_mode_toggles;
 pub use helpers::get_adjacent_positions;
 
@@ -79,7 +79,7 @@ pub enum GlobalInputSet {
     /// The phase in which `handle_global_input_toggles` runs.
     GlobalToggles,
 }
-pub use keymap::{parse_key_code, GameAction, KeyMap};
+pub use keymap::{GameAction, KeyMap, parse_key_code};
 pub use menu_toggle::toggle_menu_state;
 pub use mode_guards::{
     input_blocked_for_mode, interaction_blocked_for_mode, movement_blocked_for_mode,
@@ -2134,10 +2134,10 @@ mod door_interaction_tests {
         // Pre-block the tile to simulate an initially-closed door.
         {
             let mut gs = app.world_mut().resource_mut::<GlobalState>();
-            if let Some(map) = gs.0.world.get_current_map_mut() {
-                if let Some(tile) = map.get_tile_mut(door_pos) {
-                    tile.blocked = true;
-                }
+            if let Some(map) = gs.0.world.get_current_map_mut()
+                && let Some(tile) = map.get_tile_mut(door_pos)
+            {
+                tile.blocked = true;
             }
         }
 
@@ -2184,10 +2184,10 @@ mod door_interaction_tests {
         // Ensure tile is unblocked (matching the open state).
         {
             let mut gs = app.world_mut().resource_mut::<GlobalState>();
-            if let Some(map) = gs.0.world.get_current_map_mut() {
-                if let Some(tile) = map.get_tile_mut(door_pos) {
-                    tile.blocked = false;
-                }
+            if let Some(map) = gs.0.world.get_current_map_mut()
+                && let Some(tile) = map.get_tile_mut(door_pos)
+            {
+                tile.blocked = false;
             }
         }
 
@@ -2293,10 +2293,10 @@ mod door_interaction_tests {
         // Ensure tile is unblocked (open door).
         {
             let mut gs = app.world_mut().resource_mut::<GlobalState>();
-            if let Some(map) = gs.0.world.get_current_map_mut() {
-                if let Some(tile) = map.get_tile_mut(door_pos) {
-                    tile.blocked = false;
-                }
+            if let Some(map) = gs.0.world.get_current_map_mut()
+                && let Some(tile) = map.get_tile_mut(door_pos)
+            {
+                tile.blocked = false;
             }
         }
 
@@ -2610,11 +2610,11 @@ mod locked_door_map_event_tests {
     fn place_door_tile(app: &mut App) {
         let pos = door_pos();
         let mut gs = app.world_mut().resource_mut::<GlobalState>();
-        if let Some(map) = gs.0.world.get_current_map_mut() {
-            if let Some(tile) = map.get_tile_mut(pos) {
-                tile.wall_type = WallType::Door;
-                tile.blocked = true;
-            }
+        if let Some(map) = gs.0.world.get_current_map_mut()
+            && let Some(tile) = map.get_tile_mut(pos)
+        {
+            tile.wall_type = WallType::Door;
+            tile.blocked = true;
         }
     }
 

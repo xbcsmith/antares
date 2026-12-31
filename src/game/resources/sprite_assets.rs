@@ -45,7 +45,7 @@
 use bevy::color::LinearRgba;
 use bevy::prelude::*;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Configuration for a sprite sheet (texture atlas)
 ///
@@ -122,6 +122,10 @@ pub struct SpriteAssets {
 
     /// Sprite sheet configurations (key: sheet identifier)
     configs: HashMap<String, SpriteSheetConfig>,
+
+    /// Optional active campaign root directory (takes precedence over
+    /// `BEVY_ASSET_ROOT` when switching campaigns at runtime).
+    campaign_root: Option<PathBuf>,
 }
 
 impl SpriteAssets {
@@ -139,7 +143,20 @@ impl SpriteAssets {
             materials: HashMap::new(),
             meshes: HashMap::new(),
             configs: HashMap::new(),
+            campaign_root: None,
         }
+    }
+
+    /// Sets the active campaign root directory used for sprite path resolution
+    /// and clears cached materials so textures reload from the new campaign.
+    pub fn set_campaign_root(&mut self, root: PathBuf) {
+        self.campaign_root = Some(root);
+        self.materials.clear();
+    }
+
+    /// Clears cached sprite materials.
+    pub fn clear_materials(&mut self) {
+        self.materials.clear();
     }
 
     /// Get or create PBR material for a sprite sheet
@@ -194,10 +211,14 @@ impl SpriteAssets {
         candidates.push(normalized.clone());
         candidates.dedup();
 
-        // If BEVY_ASSET_ROOT is set (campaign runtime), prefer candidates that exist there.
-        if let Ok(bevy_root) = std::env::var("BEVY_ASSET_ROOT") {
+        // Prefer the active campaign root (from runtime campaign switching) or BEVY_ASSET_ROOT.
+        let active_root = self
+            .campaign_root
+            .clone()
+            .or_else(|| std::env::var("BEVY_ASSET_ROOT").ok().map(PathBuf::from));
+        if let Some(ref root) = active_root {
             for cand in &candidates {
-                let candidate_abs = std::path::Path::new(&bevy_root).join(cand);
+                let candidate_abs = root.join(cand);
                 if candidate_abs.exists() {
                     return cand.clone();
                 }
@@ -217,10 +238,10 @@ impl SpriteAssets {
         let placeholder = "assets/sprites/placeholders/npc_placeholder.png";
 
         if placeholder != normalized {
-            if let Ok(root) = std::env::var("BEVY_ASSET_ROOT") {
-                if Path::new(&root).join(placeholder).exists() {
-                    return placeholder.to_string();
-                }
+            if let Some(ref root) = active_root
+                && root.join(placeholder).exists()
+            {
+                return placeholder.to_string();
             }
             if Path::new(placeholder).exists() {
                 return placeholder.to_string();
@@ -607,7 +628,8 @@ mod asset_loading_tests {
     fn test_resolve_texture_path_prefers_campaign_assets() {
         // Preserve existing env var if present
         let prev = std::env::var("BEVY_ASSET_ROOT").ok();
-        std::env::set_var("BEVY_ASSET_ROOT", "data/test_campaign");
+        // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+        unsafe { std::env::set_var("BEVY_ASSET_ROOT", "data/test_campaign") };
 
         let sprite_assets = SpriteAssets::new();
         let resolved =
@@ -619,9 +641,11 @@ mod asset_loading_tests {
 
         // Restore env var
         if let Some(v) = prev {
-            std::env::set_var("BEVY_ASSET_ROOT", v);
+            // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+            unsafe { std::env::set_var("BEVY_ASSET_ROOT", v) };
         } else {
-            std::env::remove_var("BEVY_ASSET_ROOT");
+            // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+            unsafe { std::env::remove_var("BEVY_ASSET_ROOT") };
         }
     }
 
@@ -630,7 +654,8 @@ mod asset_loading_tests {
         // Ensure BEVY_ASSET_ROOT is not set so the resolver falls back to the
         // repository assets directory (present during tests).
         let prev = std::env::var("BEVY_ASSET_ROOT").ok();
-        std::env::remove_var("BEVY_ASSET_ROOT");
+        // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+        unsafe { std::env::remove_var("BEVY_ASSET_ROOT") };
 
         let sprite_assets = SpriteAssets::new();
         let resolved =
@@ -639,7 +664,8 @@ mod asset_loading_tests {
         assert_eq!(resolved, "assets/sprites/placeholders/npc_placeholder.png");
 
         if let Some(v) = prev {
-            std::env::set_var("BEVY_ASSET_ROOT", v);
+            // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+            unsafe { std::env::set_var("BEVY_ASSET_ROOT", v) };
         }
     }
 
@@ -647,7 +673,8 @@ mod asset_loading_tests {
     fn test_resolve_texture_path_falls_back_to_placeholder_when_missing() {
         // Ensure BEVY_ASSET_ROOT is not set so the resolver checks repository assets.
         let prev = std::env::var("BEVY_ASSET_ROOT").ok();
-        std::env::remove_var("BEVY_ASSET_ROOT");
+        // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+        unsafe { std::env::remove_var("BEVY_ASSET_ROOT") };
 
         let sprite_assets = SpriteAssets::new();
         let resolved =
@@ -655,7 +682,8 @@ mod asset_loading_tests {
         assert_eq!(resolved, "assets/sprites/placeholders/npc_placeholder.png");
 
         if let Some(v) = prev {
-            std::env::set_var("BEVY_ASSET_ROOT", v);
+            // SAFETY: test-only; nextest runs each test in its own process, so no concurrent env access.
+            unsafe { std::env::set_var("BEVY_ASSET_ROOT", v) };
         }
     }
 

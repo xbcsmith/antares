@@ -69,16 +69,16 @@ pub use types::{DiceRoll, Direction, GameTime, Position};
 
 // Re-export path-security helpers for untrusted campaign/asset paths
 pub use path_security::{
-    validate_campaign_relative_path, validate_filename_component, validate_identifier,
-    PathSecurityError,
+    PathSecurityError, validate_campaign_relative_path, validate_filename_component,
+    validate_identifier,
 };
 
 // Re-export skill types
 pub use skills::{
-    rank_for_level, rank_for_level_with_bonus, validate_skill_id, validate_skill_rank,
     CharacterSkillRanks, PartySkillScope, SkillBreakdown, SkillBreakdownEntry, SkillCategory,
     SkillDatabase, SkillDefinition, SkillError, SkillGrant, SkillGrantSource, SkillId, SkillRank,
-    SkillScalingMode,
+    SkillScalingMode, rank_for_level, rank_for_level_with_bonus, validate_skill_id,
+    validate_skill_rank,
 };
 
 // Re-export skill resolver
@@ -86,14 +86,14 @@ pub use skill_resolver::{SkillResolver, SkillResolverContext};
 
 // Re-export skill check types
 pub use skill_checks::{
-    evaluate_party_skill_scope, evaluate_skill_check_without_roll, skill_check_for_character,
     SkillCheckDifficulty, SkillCheckError, SkillCheckRequest, SkillCheckResult,
+    evaluate_party_skill_scope, evaluate_skill_check_without_roll, skill_check_for_character,
 };
 
 // Re-export proficiency types
 pub use proficiency::{
-    has_proficiency_union, is_item_compatible_with_race, ProficiencyCategory, ProficiencyDatabase,
-    ProficiencyDefinition, ProficiencyError, ProficiencyId,
+    ProficiencyCategory, ProficiencyDatabase, ProficiencyDefinition, ProficiencyError,
+    ProficiencyId, has_proficiency_union, is_item_compatible_with_race,
 };
 
 // Re-export party management types

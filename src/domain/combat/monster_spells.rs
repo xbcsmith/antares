@@ -26,7 +26,7 @@
 //! and Section 5.3 for spell mechanics.
 
 use crate::application::ActiveSpells;
-use crate::domain::combat::engine::{apply_condition_to_character_by_id, CombatState, Combatant};
+use crate::domain::combat::engine::{CombatState, Combatant, apply_condition_to_character_by_id};
 use crate::domain::combat::monster::{AiBehavior, Monster};
 use crate::domain::magic::effect_dispatch::apply_buff_spell;
 use crate::domain::magic::types::{SpellEffectType, SpellResult};
@@ -243,13 +243,13 @@ pub fn execute_monster_spell_cast<R: Rng>(
                 let mut affected = Vec::new();
 
                 for (i, participant) in combat_state.participants.iter_mut().enumerate() {
-                    if let Combatant::Player(pc) = participant {
-                        if pc.is_alive() {
-                            let dmg = dice.roll(rng).max(0);
-                            pc.hp.modify(-dmg);
-                            total_damage += dmg;
-                            affected.push(i);
-                        }
+                    if let Combatant::Player(pc) = participant
+                        && pc.is_alive()
+                    {
+                        let dmg = dice.roll(rng).max(0);
+                        pc.hp.modify(-dmg);
+                        total_damage += dmg;
+                        affected.push(i);
                     }
                 }
 
@@ -296,17 +296,17 @@ pub fn execute_monster_spell_cast<R: Rng>(
                 .find(|(_, c)| matches!(c, Combatant::Player(_)) && c.is_alive())
                 .map(|(i, _)| i);
 
-            if let Some(pidx) = first_player_idx {
-                if let Some(Combatant::Player(pc)) = combat_state.participants.get_mut(pidx) {
-                    for cond_id in &cond_ids {
-                        if let Err(e) =
-                            apply_condition_to_character_by_id(pc.as_mut(), cond_id, content)
-                        {
-                            tracing::warn!(
-                                ?e,
-                                "failed to apply condition to character during monster spell"
-                            );
-                        }
+            if let Some(pidx) = first_player_idx
+                && let Some(Combatant::Player(pc)) = combat_state.participants.get_mut(pidx)
+            {
+                for cond_id in &cond_ids {
+                    if let Err(e) =
+                        apply_condition_to_character_by_id(pc.as_mut(), cond_id, content)
+                    {
+                        tracing::warn!(
+                            ?e,
+                            "failed to apply condition to character during monster spell"
+                        );
                     }
                 }
             }

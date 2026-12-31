@@ -148,13 +148,13 @@ impl DialogueTree {
         // Check all choice targets exist
         for (node_id, node) in &self.nodes {
             for (idx, choice) in node.choices.iter().enumerate() {
-                if let Some(target) = choice.target_node {
-                    if !self.nodes.contains_key(&target) {
-                        return Err(ValidationError::MissingReference(format!(
-                            "Node {} choice {} references non-existent node {}",
-                            node_id, idx, target
-                        )));
-                    }
+                if let Some(target) = choice.target_node
+                    && !self.nodes.contains_key(&target)
+                {
+                    return Err(ValidationError::MissingReference(format!(
+                        "Node {} choice {} references non-existent node {}",
+                        node_id, idx, target
+                    )));
                 }
             }
         }
@@ -658,20 +658,20 @@ impl DialogueTree {
                 .contains(&DialogueSdkManagedContent::TrainerOpenNode)
             {
                 for action in node.actions.iter_mut() {
-                    if let DialogueAction::OpenTraining { npc_id } = action {
-                        if npc_id != correct_npc_id {
-                            *npc_id = correct_npc_id.to_string();
-                            changed = true;
-                        }
+                    if let DialogueAction::OpenTraining { npc_id } = action
+                        && npc_id != correct_npc_id
+                    {
+                        *npc_id = correct_npc_id.to_string();
+                        changed = true;
                     }
                 }
                 for choice in node.choices.iter_mut() {
                     for action in choice.actions.iter_mut() {
-                        if let DialogueAction::OpenTraining { npc_id } = action {
-                            if npc_id != correct_npc_id {
-                                *npc_id = correct_npc_id.to_string();
-                                changed = true;
-                            }
+                        if let DialogueAction::OpenTraining { npc_id } = action
+                            && npc_id != correct_npc_id
+                        {
+                            *npc_id = correct_npc_id.to_string();
+                            changed = true;
                         }
                     }
                 }
@@ -966,20 +966,20 @@ impl DialogueTree {
                 .contains(&DialogueSdkManagedContent::SkillTrainerOpenNode)
             {
                 for action in node.actions.iter_mut() {
-                    if let DialogueAction::OpenSkillTraining { npc_id } = action {
-                        if npc_id != correct_npc_id {
-                            *npc_id = correct_npc_id.to_string();
-                            changed = true;
-                        }
+                    if let DialogueAction::OpenSkillTraining { npc_id } = action
+                        && npc_id != correct_npc_id
+                    {
+                        *npc_id = correct_npc_id.to_string();
+                        changed = true;
                     }
                 }
                 for choice in node.choices.iter_mut() {
                     for action in choice.actions.iter_mut() {
-                        if let DialogueAction::OpenSkillTraining { npc_id } = action {
-                            if npc_id != correct_npc_id {
-                                *npc_id = correct_npc_id.to_string();
-                                changed = true;
-                            }
+                        if let DialogueAction::OpenSkillTraining { npc_id } = action
+                            && npc_id != correct_npc_id
+                        {
+                            *npc_id = correct_npc_id.to_string();
+                            changed = true;
                         }
                     }
                 }
@@ -1933,25 +1933,29 @@ mod tests {
 
         assert!(tree.contains_open_merchant_for_npc("merchant_tom"));
         assert!(tree.has_sdk_managed_merchant_content());
-        assert!(tree
-            .sdk_metadata
-            .managed_content
-            .contains(&DialogueSdkManagedContent::MerchantTemplateTree));
+        assert!(
+            tree.sdk_metadata
+                .managed_content
+                .contains(&DialogueSdkManagedContent::MerchantTemplateTree)
+        );
         assert_eq!(tree.root_node, 1);
         assert_eq!(tree.node_count(), 2);
 
         let root = tree.get_node(1).expect("root node should exist");
         assert_eq!(root.choice_count(), 2);
-        assert!(root
-            .choices
-            .iter()
-            .any(DialogueChoice::is_sdk_managed_merchant_choice));
+        assert!(
+            root.choices
+                .iter()
+                .any(DialogueChoice::is_sdk_managed_merchant_choice)
+        );
 
         let merchant_node = tree.get_node(2).expect("merchant node should exist");
-        assert!(merchant_node
-            .sdk_metadata
-            .managed_content
-            .contains(&DialogueSdkManagedContent::MerchantOpenNode));
+        assert!(
+            merchant_node
+                .sdk_metadata
+                .managed_content
+                .contains(&DialogueSdkManagedContent::MerchantOpenNode)
+        );
     }
 
     #[test]
@@ -1964,10 +1968,11 @@ mod tests {
         assert!(changed);
         assert!(tree.contains_open_merchant_for_npc("merchant_tom"));
         assert!(tree.has_sdk_managed_merchant_content());
-        assert!(tree
-            .sdk_metadata
-            .managed_content
-            .contains(&DialogueSdkManagedContent::MerchantBranchInsertion));
+        assert!(
+            tree.sdk_metadata
+                .managed_content
+                .contains(&DialogueSdkManagedContent::MerchantBranchInsertion)
+        );
 
         let root = tree.get_node(1).expect("root node should exist");
         assert_eq!(root.choice_count(), 1);
@@ -1979,10 +1984,12 @@ mod tests {
         let merchant_node = tree
             .get_node(merchant_node_id)
             .expect("merchant node should exist");
-        assert!(merchant_node
-            .actions
-            .iter()
-            .any(|action| action.opens_merchant_for_npc("merchant_tom")));
+        assert!(
+            merchant_node
+                .actions
+                .iter()
+                .any(|action| action.opens_merchant_for_npc("merchant_tom"))
+        );
     }
 
     #[test]

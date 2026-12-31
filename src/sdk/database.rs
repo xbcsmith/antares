@@ -36,8 +36,8 @@ use crate::domain::classes::ClassDatabase;
 use crate::domain::combat::monster::Monster;
 use crate::domain::conditions::{ConditionDefinition, ConditionId};
 use crate::domain::dialogue::{DialogueCondition, DialogueId, DialogueTree, NodeId};
-use crate::domain::items::database::ItemMeshDatabase;
 use crate::domain::items::ItemDatabase;
+use crate::domain::items::database::ItemMeshDatabase;
 use crate::domain::levels::LevelDatabase;
 use crate::domain::magic::types::Spell;
 use crate::domain::quest::{Quest, QuestId};
@@ -47,7 +47,7 @@ use crate::domain::types::{MapId, MonsterId, SpellId};
 use crate::domain::world::furniture::{FurnitureDatabase, FurnitureMeshDatabase};
 use crate::domain::world::landscape::{LandscapeDatabase, LandscapeMeshDatabase};
 use crate::domain::world::object_mesh::ObjectMeshDatabase;
-use crate::domain::world::terrain::{builtin_terrain_db, TerrainDatabase};
+use crate::domain::world::terrain::{TerrainDatabase, builtin_terrain_db};
 use crate::domain::world::{Map, MapBlueprint};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1464,23 +1464,16 @@ impl ContentDatabase {
                     destination,
                     ..
                 } = event
+                    && let Some(target_map) = self.maps.get_map(*map_id)
+                    && self.landscape.is_position_blocked_by_landscape(
+                        &target_map.landscape_placements,
+                        *destination,
+                    )
                 {
-                    if let Some(target_map) = self.maps.get_map(*map_id) {
-                        if self.landscape.is_position_blocked_by_landscape(
-                            &target_map.landscape_placements,
-                            *destination,
-                        ) {
-                            return Err(DatabaseError::ValidationError(format!(
-                                "Map {} teleport at ({}, {}) targets map {} position ({}, {}) blocked by a landscape placement",
-                                source_map.id,
-                                position.x,
-                                position.y,
-                                map_id,
-                                destination.x,
-                                destination.y
-                            )));
-                        }
-                    }
+                    return Err(DatabaseError::ValidationError(format!(
+                        "Map {} teleport at ({}, {}) targets map {} position ({}, {}) blocked by a landscape placement",
+                        source_map.id, position.x, position.y, map_id, destination.x, destination.y
+                    )));
                 }
             }
         }
@@ -1968,8 +1961,8 @@ crate::impl_ron_database!(
 mod tests {
     use super::*;
     use crate::domain::types::Position;
-    use crate::domain::world::landscape::LandscapePlacement;
     use crate::domain::world::MapEvent;
+    use crate::domain::world::landscape::LandscapePlacement;
 
     fn write_temp_map(root: &std::path::Path, map: &Map) {
         let maps_dir = root.join("data/maps");
@@ -2032,9 +2025,11 @@ mod tests {
 
         let error = ContentDatabase::load_campaign(temp.path()).unwrap_err();
 
-        assert!(error
-            .to_string()
-            .contains("missing landscape mesh ID 11001"));
+        assert!(
+            error
+                .to_string()
+                .contains("missing landscape mesh ID 11001")
+        );
     }
 
     #[test]
@@ -2052,14 +2047,16 @@ mod tests {
         let map = db.maps.get_map(1).expect("map 1 fixture must load");
 
         assert!(map.landscape_placements.len() >= 2);
-        assert!(map
-            .landscape_placements
-            .iter()
-            .any(|placement| placement.landscape_id == 1));
-        assert!(map
-            .landscape_placements
-            .iter()
-            .any(|placement| placement.landscape_id == 5));
+        assert!(
+            map.landscape_placements
+                .iter()
+                .any(|placement| placement.landscape_id == 1)
+        );
+        assert!(
+            map.landscape_placements
+                .iter()
+                .any(|placement| placement.landscape_id == 5)
+        );
     }
 
     #[test]
@@ -2139,9 +2136,11 @@ mod tests {
 
         let error = ContentDatabase::load_campaign(temp.path()).unwrap_err();
 
-        assert!(error
-            .to_string()
-            .contains("blocked by a landscape placement"));
+        assert!(
+            error
+                .to_string()
+                .contains("blocked by a landscape placement")
+        );
     }
 
     #[test]
@@ -4219,23 +4218,23 @@ mod tests {
 
         // Also verify that the existing tutorial priest NPCs now have resurrect
         let priest2 = db.get_npc("tutorial_priestess_town");
-        if let Some(p) = priest2 {
-            if let Some(cat) = &p.service_catalog {
-                assert!(
-                    cat.has_service("resurrect"),
-                    "tutorial_priestess_town should have resurrect service"
-                );
-            }
+        if let Some(p) = priest2
+            && let Some(cat) = &p.service_catalog
+        {
+            assert!(
+                cat.has_service("resurrect"),
+                "tutorial_priestess_town should have resurrect service"
+            );
         }
 
         let priest3 = db.get_npc("tutorial_priest_town2");
-        if let Some(p) = priest3 {
-            if let Some(cat) = &p.service_catalog {
-                assert!(
-                    cat.has_service("resurrect"),
-                    "tutorial_priest_town2 should have resurrect service"
-                );
-            }
+        if let Some(p) = priest3
+            && let Some(cat) = &p.service_catalog
+        {
+            assert!(
+                cat.has_service("resurrect"),
+                "tutorial_priest_town2 should have resurrect service"
+            );
         }
 
         // Verify the NpcDatabase::priests() filter works for the test campaign

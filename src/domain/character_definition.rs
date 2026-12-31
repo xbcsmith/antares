@@ -53,14 +53,14 @@
 //! ```
 
 use crate::domain::character::{
-    Alignment, AttributePair, AttributePair16, Character, Condition, Equipment, Inventory,
-    InventorySlot, QuestFlags, Resistances as CharacterResistances, Sex, SpellBook, Stats,
-    AC_DEFAULT,
+    AC_DEFAULT, Alignment, AttributePair, AttributePair16, Character, Condition, Equipment,
+    Inventory, InventorySlot, QuestFlags, Resistances as CharacterResistances, Sex, SpellBook,
+    Stats,
 };
 use crate::domain::classes::{ClassDatabase, ClassDefinition, ClassId, SpellStat};
+use crate::domain::items::ItemDatabase;
 use crate::domain::items::calculate_armor_class;
 use crate::domain::items::types::{ConsumableEffect, ItemType};
-use crate::domain::items::ItemDatabase;
 use crate::domain::magic::types::SpellSchool;
 use crate::domain::path_security::validate_campaign_relative_path;
 use crate::domain::races::{RaceDatabase, RaceDefinition};
@@ -1183,11 +1183,7 @@ fn calculate_starting_sp(class_def: &ClassDefinition, stats: &Stats) -> Attribut
 ///
 /// Returns the starting spell level (0 or 1).
 fn calculate_starting_spell_level(class_def: &ClassDefinition) -> u8 {
-    if class_def.is_pure_caster {
-        1
-    } else {
-        0
-    }
+    if class_def.is_pure_caster { 1 } else { 0 }
 }
 
 /// Applies race resistances to create character resistances
@@ -1260,14 +1256,14 @@ fn grant_starting_food(
         all_items.sort_by_key(|i| i.id);
 
         for item in all_items {
-            if let ItemType::Consumable(ref data) = item.item_type {
-                if let ConsumableEffect::IsFood(rations) = data.effect {
-                    if rations == 1 && single_ration.is_none_or(|(id, _)| item.id < id) {
-                        single_ration = Some((item.id, rations));
-                    }
-                    if any_food.is_none_or(|(id, _)| item.id < id) {
-                        any_food = Some((item.id, rations));
-                    }
+            if let ItemType::Consumable(ref data) = item.item_type
+                && let ConsumableEffect::IsFood(rations) = data.effect
+            {
+                if rations == 1 && single_ration.is_none_or(|(id, _)| item.id < id) {
+                    single_ration = Some((item.id, rations));
+                }
+                if any_food.is_none_or(|(id, _)| item.id < id) {
+                    any_food = Some((item.id, rations));
                 }
             }
         }

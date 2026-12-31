@@ -54,7 +54,7 @@ where
                 return Err(CsvParseError::InvalidToken {
                     token: token.to_string(),
                     error: e.to_string(),
-                })
+                });
             }
         }
     }
@@ -602,11 +602,11 @@ pub fn handle_toolbar_action<T, K, F>(
         ToolbarAction::Save => {
             if let Some(dir) = ctx.campaign_dir {
                 let path = dir.join(ctx.data_file);
-                if let Some(parent) = path.parent() {
-                    if let Err(e) = std::fs::create_dir_all(parent) {
-                        *ctx.status_message = format!("Failed to save {}: {}", noun, e);
-                        return;
-                    }
+                if let Some(parent) = path.parent()
+                    && let Err(e) = std::fs::create_dir_all(parent)
+                {
+                    *ctx.status_message = format!("Failed to save {}: {}", noun, e);
+                    return;
                 }
                 match save_ron_file(data, &path) {
                     Ok(()) => {

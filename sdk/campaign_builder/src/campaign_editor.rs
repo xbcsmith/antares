@@ -38,8 +38,8 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    compute_default_panel_height, show_standard_list_item, EditorToolbar, StandardListItemConfig,
-    ToolbarAction, TwoColumnLayout,
+    EditorToolbar, StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    compute_default_panel_height, show_standard_list_item,
 };
 use antares::domain::campaign::LevelUpMode;
 use antares::domain::character::{FOOD_MAX, FOOD_MIN, PARTY_MAX_SIZE};
@@ -732,8 +732,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -741,7 +741,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -755,8 +754,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -764,7 +763,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -778,8 +776,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -788,7 +786,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -802,8 +799,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -811,7 +808,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -826,13 +822,11 @@ impl CampaignMetadataEditorState {
                                             *ctx.unsaved_changes = true;
                                         }
                                         if ui.button("📂").on_hover_text("Browse Folder").clicked()
-                                        {
-                                            if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                                            && let Some(p) = rfd::FileDialog::new().pick_folder() {
                                                 self.buffer.maps_dir = p.display().to_string();
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -846,8 +840,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -855,7 +849,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -869,8 +862,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -878,7 +871,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -892,8 +884,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -901,7 +893,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -915,8 +906,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -925,7 +916,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -939,8 +929,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -948,7 +938,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -962,8 +951,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -971,7 +960,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -985,8 +973,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -995,7 +983,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1009,8 +996,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1019,7 +1006,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1033,8 +1019,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1042,7 +1028,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1056,8 +1041,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1066,7 +1051,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1080,8 +1064,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1090,7 +1074,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1104,8 +1087,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1114,7 +1097,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1128,8 +1110,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1138,7 +1120,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
 
@@ -1152,8 +1133,8 @@ impl CampaignMetadataEditorState {
                                             self.has_unsaved_changes = true;
                                             *ctx.unsaved_changes = true;
                                         }
-                                        if ui.button("📁").on_hover_text("Browse").clicked() {
-                                            if let Some(p) = rfd::FileDialog::new()
+                                        if ui.button("📁").on_hover_text("Browse").clicked()
+                                            && let Some(p) = rfd::FileDialog::new()
                                                 .add_filter("RON", &["ron"])
                                                 .pick_file()
                                             {
@@ -1162,7 +1143,6 @@ impl CampaignMetadataEditorState {
                                                 self.has_unsaved_changes = true;
                                                 *ctx.unsaved_changes = true;
                                             }
-                                        }
                                     });
                                     ui.end_row();
                                 });

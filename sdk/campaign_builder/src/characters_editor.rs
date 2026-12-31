@@ -10,11 +10,11 @@
 use crate::creature_assets::CreatureAssetManager;
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    autocomplete_class_selector, autocomplete_creature_selector, autocomplete_item_list_selector,
-    autocomplete_item_selector, autocomplete_portrait_selector, autocomplete_race_selector,
-    autocomplete_spell_selector, extract_portrait_candidates, handle_toolbar_action,
-    resolve_portrait_path, show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, autocomplete_class_selector, autocomplete_creature_selector,
+    autocomplete_item_list_selector, autocomplete_item_selector, autocomplete_portrait_selector,
+    autocomplete_race_selector, autocomplete_spell_selector, extract_portrait_candidates,
+    handle_toolbar_action, resolve_portrait_path, show_standard_list_item,
 };
 use antares::domain::character::{Alignment, Sex, Stats};
 use antares::domain::character_definition::{
@@ -1441,18 +1441,18 @@ impl CharactersEditorState {
         }
 
         // Show portrait grid picker popup if open
-        if self.portrait_picker_open {
-            if let Some(selected_id) = self.show_portrait_grid_picker(ui.ctx(), ctx.campaign_dir) {
-                // Use a small helper so tests can exercise selection logic directly
-                self.apply_selected_portrait(Some(selected_id));
-                // Persist the selected portrait into the autocomplete buffer so the input
-                // shows the new selection immediately (avoids stale typed text).
-                crate::ui_helpers::store_autocomplete_buffer(
-                    ui.ctx(),
-                    egui::Id::new("autocomplete:portrait:character_portrait".to_string()),
-                    &self.buffer.portrait_id,
-                );
-            }
+        if self.portrait_picker_open
+            && let Some(selected_id) = self.show_portrait_grid_picker(ui.ctx(), ctx.campaign_dir)
+        {
+            // Use a small helper so tests can exercise selection logic directly
+            self.apply_selected_portrait(Some(selected_id));
+            // Persist the selected portrait into the autocomplete buffer so the input
+            // shows the new selection immediately (avoids stale typed text).
+            crate::ui_helpers::store_autocomplete_buffer(
+                ui.ctx(),
+                egui::Id::new("autocomplete:portrait:character_portrait".to_string()),
+                &self.buffer.portrait_id,
+            );
         }
 
         // Show creature picker modal.

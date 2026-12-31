@@ -19,6 +19,7 @@
 /// ```
 use crate::application::GameMode;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// State for the in-game menu system
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,23 +40,66 @@ pub struct MenuState {
     #[serde(default)]
     pub save_list: Vec<SaveGameInfo>,
 
+    /// Cached list of available campaigns (populated when CampaignSelect submenu opens)
+    #[serde(skip, default)]
+    pub campaign_list: Vec<CampaignEntry>,
+
     /// One-shot status message shown in the menu after a save/load operation.
     /// Cleared when a new operation starts. Never persisted.
     #[serde(skip, default)]
     pub status_message: Option<String>,
+
+    /// Whether this menu session originated from the campaign start screen.
+    ///
+    /// When `true`, navigating back from `SaveLoad` or `CampaignSelect` returns
+    /// to [`MenuType::StartScreen`] instead of [`MenuType::Main`], and pressing
+    /// Escape on `StartScreen` does not dismiss the screen into exploration.
+    #[serde(default)]
+    pub from_start_screen: bool,
 }
 
 /// Menu screen types
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MenuType {
+    /// Initial campaign start screen with New Game / Load / Exit
+    StartScreen,
+
     /// Main menu with Resume/Save/Load/Settings/Quit
     Main,
 
     /// Save/Load game screen
     SaveLoad,
 
+    /// Campaign selection screen for starting a new game
+    CampaignSelect,
+
     /// Settings configuration screen
     Settings,
+}
+
+/// Lightweight campaign metadata displayed in the campaign selection menu
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampaignEntry {
+    /// Campaign ID from `campaign.ron`
+    pub id: String,
+
+    /// Human-readable campaign name
+    pub name: String,
+
+    /// Version string (e.g., `"1.0.0"`)
+    pub version: String,
+
+    /// Campaign author
+    pub author: String,
+
+    /// Short description of the campaign
+    pub description: String,
+
+    /// Path to the campaign directory on disk
+    pub path: PathBuf,
+
+    /// Whether the campaign passed basic structure validation
+    pub is_valid: bool,
 }
 
 /// Information about a save file for display in save/load UI
@@ -99,8 +143,40 @@ impl MenuState {
             current_submenu: MenuType::Main,
             selected_index: 0,
             save_list: Vec::new(),
+            campaign_list: Vec::new(),
             status_message: None,
+            from_start_screen: false,
         }
+    }
+
+    /// Create a new `MenuState` for the initial campaign start screen.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use antares::application::menu::{MenuState, MenuType};
+    ///
+    /// let ms = MenuState::start_screen();
+    /// assert_eq!(ms.current_submenu, MenuType::StartScreen);
+    /// assert!(ms.from_start_screen);
+    /// assert!(ms.is_start_screen_flow());
+    /// ```
+    pub fn start_screen() -> Self {
+        Self {
+            previous_mode: Box::new(GameMode::Exploration),
+            current_submenu: MenuType::StartScreen,
+            selected_index: 0,
+            save_list: Vec::new(),
+            campaign_list: Vec::new(),
+            status_message: None,
+            from_start_screen: true,
+        }
+    }
+
+    /// Returns `true` when this menu session is the campaign start screen or a
+    /// submenu opened from it (such as Load Game).
+    pub fn is_start_screen_flow(&self) -> bool {
+        self.from_start_screen || self.current_submenu == MenuType::StartScreen
     }
 
     /// Get the `GameMode` to return to when closing the menu.
@@ -163,7 +239,9 @@ impl Default for MenuState {
             current_submenu: MenuType::Main,
             selected_index: 0,
             save_list: Vec::new(),
+            campaign_list: Vec::new(),
             status_message: None,
+            from_start_screen: false,
         }
     }
 }

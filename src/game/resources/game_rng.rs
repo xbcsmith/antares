@@ -17,8 +17,8 @@
 //! file; on load the resource is re-created from the persisted seed.
 
 use bevy::prelude::Resource;
-use rand::rngs::StdRng;
 use rand::SeedableRng;
+use rand::rngs::StdRng;
 
 /// Seeded gameplay RNG resource.
 ///

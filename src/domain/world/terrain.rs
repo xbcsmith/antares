@@ -51,7 +51,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::domain::types::{TerrainId, TERRAIN_ID_MIN};
+use crate::domain::types::{TERRAIN_ID_MIN, TerrainId};
 
 // ===== Defaults =====
 

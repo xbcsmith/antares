@@ -53,9 +53,7 @@ pub enum TopologyError {
     NonManifoldEdges { count: usize },
 
     /// Mesh has invalid indices (out of bounds)
-    #[error(
-        "Mesh has invalid indices: index {index} out of bounds (vertex count: {vertex_count})"
-    )]
+    #[error("Mesh has invalid indices: index {index} out of bounds (vertex count: {vertex_count})")]
     InvalidIndices { index: u32, vertex_count: usize },
 
     /// Triangle count is not a multiple of 3

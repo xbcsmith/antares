@@ -46,7 +46,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::domain::types::{
-    LandscapeId, LandscapeMeshId, Position, LANDSCAPE_ID_MIN, LANDSCAPE_MESH_ID_MIN,
+    LANDSCAPE_ID_MIN, LANDSCAPE_MESH_ID_MIN, LandscapeId, LandscapeMeshId, Position,
 };
 use crate::domain::visual::creature_database::{CreatureDatabase, CreatureDatabaseError};
 use crate::domain::world::{Map, WallType};
@@ -89,7 +89,9 @@ pub enum LandscapeDatabaseError {
     },
 
     /// A landscape definition referenced a mesh ID outside the landscape mesh range.
-    #[error("Landscape ID {landscape_id} references invalid landscape mesh ID {mesh_id}; mesh IDs must be >= {min}")]
+    #[error(
+        "Landscape ID {landscape_id} references invalid landscape mesh ID {mesh_id}; mesh IDs must be >= {min}"
+    )]
     InvalidLandscapeMeshId {
         /// Landscape definition containing the invalid mesh reference.
         landscape_id: LandscapeId,
@@ -120,7 +122,9 @@ pub enum LandscapeDatabaseError {
     },
 
     /// A map placement is outside the map bounds.
-    #[error("Landscape placement for ID {landscape_id} at ({x}, {y}) is outside map bounds {width}x{height}")]
+    #[error(
+        "Landscape placement for ID {landscape_id} at ({x}, {y}) is outside map bounds {width}x{height}"
+    )]
     PlacementOutOfBounds {
         /// Landscape definition ID used by the placement.
         landscape_id: LandscapeId,
@@ -135,7 +139,9 @@ pub enum LandscapeDatabaseError {
     },
 
     /// A blocking landscape placement conflicts with movement-critical map content.
-    #[error("Blocking landscape ID {landscape_id} at ({x}, {y}) conflicts with movement rules: {reason}")]
+    #[error(
+        "Blocking landscape ID {landscape_id} at ({x}, {y}) conflicts with movement rules: {reason}"
+    )]
     BlockingPlacementConflict {
         /// Landscape definition ID used by the placement.
         landscape_id: LandscapeId,
@@ -929,13 +935,13 @@ impl LandscapeDatabase {
                 continue;
             }
 
-            if let Some(tile) = map.get_tile(placement.position) {
-                if tile.blocked || tile.wall_type != WallType::None {
-                    return Err(Self::blocking_conflict(
-                        placement,
-                        "tile is already blocked or contains a wall",
-                    ));
-                }
+            if let Some(tile) = map.get_tile(placement.position)
+                && (tile.blocked || tile.wall_type != WallType::None)
+            {
+                return Err(Self::blocking_conflict(
+                    placement,
+                    "tile is already blocked or contains a wall",
+                ));
             }
 
             if map.events.contains_key(&placement.position) {

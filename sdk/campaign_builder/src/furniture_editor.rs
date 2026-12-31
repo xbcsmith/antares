@@ -22,8 +22,8 @@ use crate::mesh_bounds::PlacementContext;
 use crate::mesh_edit_screen::MeshCaller;
 use crate::mesh_store::MeshKind;
 use crate::ui_helpers::{
-    handle_reload, show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, handle_reload, show_standard_list_item,
 };
 use antares::domain::types::FurnitureId;
 use antares::domain::world::furniture::FurnitureDefinition;
@@ -288,15 +288,15 @@ impl FurnitureEditorState {
                 if !search_lower.is_empty() && !d.name.to_lowercase().contains(&search_lower) {
                     return false;
                 }
-                if let Some(cat) = self.filter_category {
-                    if !cat.matches(d) {
-                        return false;
-                    }
+                if let Some(cat) = self.filter_category
+                    && !cat.matches(d)
+                {
+                    return false;
                 }
-                if let Some(bt) = self.filter_base_type {
-                    if d.base_type != bt {
-                        return false;
-                    }
+                if let Some(bt) = self.filter_base_type
+                    && d.base_type != bt
+                {
+                    return false;
                 }
                 true
             })
@@ -604,63 +604,61 @@ impl FurnitureEditorState {
         if let Some(action) = action_requested {
             match action {
                 ItemAction::Edit => {
-                    if let Some(idx) = self.selected_furniture {
-                        if idx < defs.len() {
-                            self.mode = FurnitureEditorMode::Edit;
-                            self.edit_buffer = defs[idx].clone();
-                            ui.ctx().request_repaint();
-                        }
+                    if let Some(idx) = self.selected_furniture
+                        && idx < defs.len()
+                    {
+                        self.mode = FurnitureEditorMode::Edit;
+                        self.edit_buffer = defs[idx].clone();
+                        ui.ctx().request_repaint();
                     }
                 }
                 ItemAction::Delete => {
-                    if let Some(idx) = self.selected_furniture {
-                        if idx < defs.len() {
-                            defs.remove(idx);
-                            self.selected_furniture = None;
-                            self.save_furniture(
-                                defs,
-                                ctx.campaign_dir,
-                                ctx.data_file,
-                                ctx.unsaved_changes,
-                                ctx.status_message,
-                            );
-                        }
+                    if let Some(idx) = self.selected_furniture
+                        && idx < defs.len()
+                    {
+                        defs.remove(idx);
+                        self.selected_furniture = None;
+                        self.save_furniture(
+                            defs,
+                            ctx.campaign_dir,
+                            ctx.data_file,
+                            ctx.unsaved_changes,
+                            ctx.status_message,
+                        );
                     }
                 }
                 ItemAction::Duplicate => {
-                    if let Some(idx) = self.selected_furniture {
-                        if idx < defs.len() {
-                            let mut new_def = defs[idx].clone();
-                            new_def.id = next_available_id(defs);
-                            new_def.name = format!("{} (Copy)", new_def.name);
-                            defs.push(new_def);
-                            self.save_furniture(
-                                defs,
-                                ctx.campaign_dir,
-                                ctx.data_file,
-                                ctx.unsaved_changes,
-                                ctx.status_message,
-                            );
-                        }
+                    if let Some(idx) = self.selected_furniture
+                        && idx < defs.len()
+                    {
+                        let mut new_def = defs[idx].clone();
+                        new_def.id = next_available_id(defs);
+                        new_def.name = format!("{} (Copy)", new_def.name);
+                        defs.push(new_def);
+                        self.save_furniture(
+                            defs,
+                            ctx.campaign_dir,
+                            ctx.data_file,
+                            ctx.unsaved_changes,
+                            ctx.status_message,
+                        );
                     }
                 }
                 ItemAction::Export => {
-                    if let Some(idx) = self.selected_furniture {
-                        if idx < defs.len() {
-                            match ron::ser::to_string_pretty(
-                                &defs[idx],
-                                ron::ser::PrettyConfig::default(),
-                            ) {
-                                Ok(ron_str) => {
-                                    self.import_export_buffer = ron_str;
-                                    self.show_import_dialog = true;
-                                    *ctx.status_message =
-                                        "Definition exported to dialog".to_string();
-                                }
-                                Err(_) => {
-                                    *ctx.status_message =
-                                        "Failed to serialize definition".to_string();
-                                }
+                    if let Some(idx) = self.selected_furniture
+                        && idx < defs.len()
+                    {
+                        match ron::ser::to_string_pretty(
+                            &defs[idx],
+                            ron::ser::PrettyConfig::default(),
+                        ) {
+                            Ok(ron_str) => {
+                                self.import_export_buffer = ron_str;
+                                self.show_import_dialog = true;
+                                *ctx.status_message = "Definition exported to dialog".to_string();
+                            }
+                            Err(_) => {
+                                *ctx.status_message = "Failed to serialize definition".to_string();
                             }
                         }
                     }
@@ -1142,10 +1140,10 @@ impl FurnitureEditorState {
                     if ui.button("💾 Save").clicked() {
                         if is_add {
                             defs.push(self.edit_buffer.clone());
-                        } else if let Some(idx) = self.selected_furniture {
-                            if idx < defs.len() {
-                                defs[idx] = self.edit_buffer.clone();
-                            }
+                        } else if let Some(idx) = self.selected_furniture
+                            && idx < defs.len()
+                        {
+                            defs[idx] = self.edit_buffer.clone();
                         }
                         self.save_furniture(
                             defs,
@@ -1185,11 +1183,11 @@ impl FurnitureEditorState {
         if let Some(dir) = campaign_dir {
             let path = dir.join(furniture_file);
 
-            if let Some(parent) = path.parent() {
-                if let Err(e) = std::fs::create_dir_all(parent) {
-                    *status_message = format!("Failed to create directory: {}", e);
-                    return;
-                }
+            if let Some(parent) = path.parent()
+                && let Err(e) = std::fs::create_dir_all(parent)
+            {
+                *status_message = format!("Failed to create directory: {}", e);
+                return;
             }
 
             match ron::ser::to_string_pretty(defs, Default::default()) {

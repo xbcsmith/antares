@@ -117,6 +117,42 @@ impl Default for AudioPaths {
     }
 }
 
+/// Loads the domain-layer [`AudioMap`] from `campaign.data.audio` inside the
+/// campaign root, returning `None` when absent or unreadable.
+pub fn load_audio_map_for_campaign(
+    campaign: &crate::sdk::campaign_loader::Campaign,
+) -> Option<AudioMap> {
+    let audio_map_path = campaign.root_path.join(&campaign.data.audio);
+    if !audio_map_path.exists() {
+        tracing::debug!(
+            "No audio map found at {}; falling back to filename-by-convention",
+            audio_map_path.display()
+        );
+        return None;
+    }
+    match std::fs::read_to_string(&audio_map_path) {
+        Err(e) => {
+            tracing::warn!(
+                "could not read audio map at {}: {}",
+                audio_map_path.display(),
+                e
+            );
+            None
+        }
+        Ok(contents) => match ron::from_str::<AudioMap>(&contents) {
+            Ok(map) => Some(map),
+            Err(e) => {
+                tracing::warn!(
+                    "could not parse audio map at {}: {}",
+                    audio_map_path.display(),
+                    e
+                );
+                None
+            }
+        },
+    }
+}
+
 /// Resolves a bare track/sfx identifier to a campaign-relative asset path,
 /// optionally consulting an [`AudioManifest`] for a remapped filename.
 ///

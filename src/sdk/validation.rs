@@ -131,7 +131,9 @@ pub enum CampaignValidationError {
     BalanceWarning { severity: Severity, message: String },
 
     /// Too many starting party members
-    #[error("Too many starting party members: {count} characters have starts_in_party=true, but max party size is {max}")]
+    #[error(
+        "Too many starting party members: {count} characters have starts_in_party=true, but max party size is {max}"
+    )]
     TooManyStartingPartyMembers { count: usize, max: usize },
 
     /// Error indicating the campaign `starting_innkeeper` configuration is invalid.
@@ -556,22 +558,22 @@ impl<'a> Validator<'a> {
                 });
             }
 
-            if !def.texture_path.is_empty() {
-                if let Err(err) = validate_campaign_relative_path(base_dir, &def.texture_path) {
-                    errors.push(CampaignValidationError::TerrainInvalid {
-                        terrain_id: def.id,
-                        message: format!("invalid texture_path '{}': {}", def.texture_path, err),
-                    });
-                }
+            if !def.texture_path.is_empty()
+                && let Err(err) = validate_campaign_relative_path(base_dir, &def.texture_path)
+            {
+                errors.push(CampaignValidationError::TerrainInvalid {
+                    terrain_id: def.id,
+                    message: format!("invalid texture_path '{}': {}", def.texture_path, err),
+                });
             }
 
-            if let Some(ref normal_path) = def.normal_texture_path {
-                if let Err(err) = validate_campaign_relative_path(base_dir, normal_path) {
-                    errors.push(CampaignValidationError::TerrainInvalid {
-                        terrain_id: def.id,
-                        message: format!("invalid normal_texture_path '{}': {}", normal_path, err),
-                    });
-                }
+            if let Some(ref normal_path) = def.normal_texture_path
+                && let Err(err) = validate_campaign_relative_path(base_dir, normal_path)
+            {
+                errors.push(CampaignValidationError::TerrainInvalid {
+                    terrain_id: def.id,
+                    message: format!("invalid normal_texture_path '{}': {}", normal_path, err),
+                });
             }
         }
 
@@ -730,53 +732,49 @@ impl<'a> Validator<'a> {
             }
 
             // Validate helmet slot: item must have ArmorClassification::Helmet
-            if let Some(helmet_id) = character.starting_equipment.helmet {
-                if let Some(item) = self.db.items.get_item(helmet_id) {
-                    use crate::domain::items::types::{ArmorClassification, ItemType};
-                    match &item.item_type {
-                        ItemType::Armor(data)
-                            if data.classification != ArmorClassification::Helmet =>
-                        {
-                            errors.push(CampaignValidationError::HelmetSlotTypeMismatch {
-                                character_id: character.id.clone(),
-                                item_id: helmet_id,
-                                actual_classification: format!("{:?}", data.classification),
-                            });
-                        }
-                        ItemType::Armor(_) => {} // correct classification — ok
-                        _ => {
-                            errors.push(CampaignValidationError::HelmetSlotTypeMismatch {
-                                character_id: character.id.clone(),
-                                item_id: helmet_id,
-                                actual_classification: format!("{:?}", item.item_type),
-                            });
-                        }
+            if let Some(helmet_id) = character.starting_equipment.helmet
+                && let Some(item) = self.db.items.get_item(helmet_id)
+            {
+                use crate::domain::items::types::{ArmorClassification, ItemType};
+                match &item.item_type {
+                    ItemType::Armor(data) if data.classification != ArmorClassification::Helmet => {
+                        errors.push(CampaignValidationError::HelmetSlotTypeMismatch {
+                            character_id: character.id.clone(),
+                            item_id: helmet_id,
+                            actual_classification: format!("{:?}", data.classification),
+                        });
+                    }
+                    ItemType::Armor(_) => {} // correct classification — ok
+                    _ => {
+                        errors.push(CampaignValidationError::HelmetSlotTypeMismatch {
+                            character_id: character.id.clone(),
+                            item_id: helmet_id,
+                            actual_classification: format!("{:?}", item.item_type),
+                        });
                     }
                 }
             }
 
             // Validate boots slot: item must have ArmorClassification::Boots
-            if let Some(boots_id) = character.starting_equipment.boots {
-                if let Some(item) = self.db.items.get_item(boots_id) {
-                    use crate::domain::items::types::{ArmorClassification, ItemType};
-                    match &item.item_type {
-                        ItemType::Armor(data)
-                            if data.classification != ArmorClassification::Boots =>
-                        {
-                            errors.push(CampaignValidationError::BootsSlotTypeMismatch {
-                                character_id: character.id.clone(),
-                                item_id: boots_id,
-                                actual_classification: format!("{:?}", data.classification),
-                            });
-                        }
-                        ItemType::Armor(_) => {} // correct classification — ok
-                        _ => {
-                            errors.push(CampaignValidationError::BootsSlotTypeMismatch {
-                                character_id: character.id.clone(),
-                                item_id: boots_id,
-                                actual_classification: format!("{:?}", item.item_type),
-                            });
-                        }
+            if let Some(boots_id) = character.starting_equipment.boots
+                && let Some(item) = self.db.items.get_item(boots_id)
+            {
+                use crate::domain::items::types::{ArmorClassification, ItemType};
+                match &item.item_type {
+                    ItemType::Armor(data) if data.classification != ArmorClassification::Boots => {
+                        errors.push(CampaignValidationError::BootsSlotTypeMismatch {
+                            character_id: character.id.clone(),
+                            item_id: boots_id,
+                            actual_classification: format!("{:?}", data.classification),
+                        });
+                    }
+                    ItemType::Armor(_) => {} // correct classification — ok
+                    _ => {
+                        errors.push(CampaignValidationError::BootsSlotTypeMismatch {
+                            character_id: character.id.clone(),
+                            item_id: boots_id,
+                            actual_classification: format!("{:?}", item.item_type),
+                        });
                     }
                 }
             }
@@ -793,12 +791,13 @@ impl<'a> Validator<'a> {
         let mut errors = Vec::new();
 
         for npc_id in self.db.npcs.all_npcs() {
-            if let Some(npc) = self.db.npcs.get_npc(&npc_id) {
-                if npc.is_innkeeper && npc.dialogue_id.is_none() {
-                    errors.push(CampaignValidationError::InnkeeperMissingDialogue {
-                        innkeeper_id: npc_id.clone(),
-                    });
-                }
+            if let Some(npc) = self.db.npcs.get_npc(&npc_id)
+                && npc.is_innkeeper
+                && npc.dialogue_id.is_none()
+            {
+                errors.push(CampaignValidationError::InnkeeperMissingDialogue {
+                    innkeeper_id: npc_id.clone(),
+                });
             }
         }
 
@@ -1260,13 +1259,13 @@ impl<'a> Validator<'a> {
 
         // Report maps with no teleport exits (dead ends)
         for &map_id in &all_maps {
-            if let Some(exits) = adjacency.get(&map_id) {
-                if exits.is_empty() {
-                    errors.push(CampaignValidationError::BalanceWarning {
-                        severity: Severity::Warning,
-                        message: format!("Map {} has no teleport exits (dead end)", map_id),
-                    });
-                }
+            if let Some(exits) = adjacency.get(&map_id)
+                && exits.is_empty()
+            {
+                errors.push(CampaignValidationError::BalanceWarning {
+                    severity: Severity::Warning,
+                    message: format!("Map {} has no teleport exits (dead end)", map_id),
+                });
             }
         }
 
@@ -1406,19 +1405,19 @@ impl<'a> Validator<'a> {
                         });
                     }
 
-                    if let Some(target_map) = self.db.maps.get_map(*map_id) {
-                        if self.db.landscape.is_position_blocked_by_landscape(
+                    if let Some(target_map) = self.db.maps.get_map(*map_id)
+                        && self.db.landscape.is_position_blocked_by_landscape(
                             &target_map.landscape_placements,
                             *destination,
-                        ) {
-                            errors.push(CampaignValidationError::BalanceWarning {
+                        )
+                    {
+                        errors.push(CampaignValidationError::BalanceWarning {
                                 severity: Severity::Error,
                                 message: format!(
                                     "Map {} has teleport at ({}, {}) to map {} position ({}, {}) blocked by a landscape placement",
                                     map.id, pos.x, pos.y, map_id, destination.x, destination.y
                                 ),
                             });
-                        }
                     }
                 }
                 crate::domain::world::MapEvent::Trap { damage, .. } => {
@@ -1492,16 +1491,16 @@ impl<'a> Validator<'a> {
                             });
                         } else if npc_exists_in_db {
                             // If NPC is present in DB, ensure it's marked as an innkeeper
-                            if let Some(npc_def) = self.db.npcs.get_npc(innkeeper_id_trimmed) {
-                                if !npc_def.is_innkeeper {
-                                    errors.push(CampaignValidationError::BalanceWarning {
+                            if let Some(npc_def) = self.db.npcs.get_npc(innkeeper_id_trimmed)
+                                && !npc_def.is_innkeeper
+                            {
+                                errors.push(CampaignValidationError::BalanceWarning {
                                         severity: Severity::Error,
                                         message: format!(
                                             "Map {} has EnterInn event referencing NPC '{}' which is not an innkeeper at ({}, {}). Set `is_innkeeper: true` on the NPC definition.",
                                             map.id, innkeeper_id, pos.x, pos.y
                                         ),
                                     });
-                                }
                             }
                         }
                     }
@@ -1561,34 +1560,34 @@ impl<'a> Validator<'a> {
                         });
                     }
                     // Validate key item exists if one is specified
-                    if let Some(kid) = key_item_id {
-                        if !self.db.items.has_item(kid) {
-                            errors.push(CampaignValidationError::MissingItem {
-                                context: format!(
-                                    "Map {} LockedDoor '{}' key_item_id at ({}, {})",
-                                    map.id, lock_id, pos.x, pos.y
-                                ),
+                    if let Some(kid) = key_item_id
+                        && !self.db.items.has_item(kid)
+                    {
+                        errors.push(CampaignValidationError::MissingItem {
+                            context: format!(
+                                "Map {} LockedDoor '{}' key_item_id at ({}, {})",
+                                map.id, lock_id, pos.x, pos.y
+                            ),
+                            item_id: *kid,
+                        });
+                    }
+                    // Check the item exists AND is a key item
+                    if let Some(kid) = key_item_id
+                        && let Some(item) = self.db.items.get_item(*kid)
+                    {
+                        let is_key = matches!(
+                            &item.item_type,
+                            crate::domain::items::ItemType::Quest(q) if q.is_key_item
+                        );
+                        if !is_key {
+                            errors.push(CampaignValidationError::LockedObjectKeyNotKeyItem {
+                                map_id: map.id,
+                                lock_id: lock_id.clone(),
                                 item_id: *kid,
                             });
                         }
                     }
-                    // Check the item exists AND is a key item
-                    if let Some(kid) = key_item_id {
-                        if let Some(item) = self.db.items.get_item(*kid) {
-                            let is_key = matches!(
-                                &item.item_type,
-                                crate::domain::items::ItemType::Quest(q) if q.is_key_item
-                            );
-                            if !is_key {
-                                errors.push(CampaignValidationError::LockedObjectKeyNotKeyItem {
-                                    map_id: map.id,
-                                    lock_id: lock_id.clone(),
-                                    item_id: *kid,
-                                });
-                            }
-                        }
-                        // Note: MissingItem is already emitted above when item not found
-                    }
+                    // Note: MissingItem is already emitted above when item not found
                 }
                 crate::domain::world::MapEvent::LockedContainer {
                     lock_id,
@@ -1606,34 +1605,34 @@ impl<'a> Validator<'a> {
                         });
                     }
                     // Validate key item exists if one is specified
-                    if let Some(kid) = key_item_id {
-                        if !self.db.items.has_item(kid) {
-                            errors.push(CampaignValidationError::MissingItem {
-                                context: format!(
-                                    "Map {} LockedContainer '{}' key_item_id at ({}, {})",
-                                    map.id, lock_id, pos.x, pos.y
-                                ),
+                    if let Some(kid) = key_item_id
+                        && !self.db.items.has_item(kid)
+                    {
+                        errors.push(CampaignValidationError::MissingItem {
+                            context: format!(
+                                "Map {} LockedContainer '{}' key_item_id at ({}, {})",
+                                map.id, lock_id, pos.x, pos.y
+                            ),
+                            item_id: *kid,
+                        });
+                    }
+                    // Check the item exists AND is a key item
+                    if let Some(kid) = key_item_id
+                        && let Some(item) = self.db.items.get_item(*kid)
+                    {
+                        let is_key = matches!(
+                            &item.item_type,
+                            crate::domain::items::ItemType::Quest(q) if q.is_key_item
+                        );
+                        if !is_key {
+                            errors.push(CampaignValidationError::LockedObjectKeyNotKeyItem {
+                                map_id: map.id,
+                                lock_id: lock_id.clone(),
                                 item_id: *kid,
                             });
                         }
                     }
-                    // Check the item exists AND is a key item
-                    if let Some(kid) = key_item_id {
-                        if let Some(item) = self.db.items.get_item(*kid) {
-                            let is_key = matches!(
-                                &item.item_type,
-                                crate::domain::items::ItemType::Quest(q) if q.is_key_item
-                            );
-                            if !is_key {
-                                errors.push(CampaignValidationError::LockedObjectKeyNotKeyItem {
-                                    map_id: map.id,
-                                    lock_id: lock_id.clone(),
-                                    item_id: *kid,
-                                });
-                            }
-                        }
-                        // Note: MissingItem is already emitted above when item not found
-                    }
+                    // Note: MissingItem is already emitted above when item not found
                 }
             }
         }
@@ -1654,10 +1653,10 @@ impl<'a> Validator<'a> {
                     }
                     _ => None,
                 };
-                if let Some(id) = lock_id {
-                    if !seen_lock_ids.insert(id) {
-                        duplicate_ids.insert(id.to_string());
-                    }
+                if let Some(id) = lock_id
+                    && !seen_lock_ids.insert(id)
+                {
+                    duplicate_ids.insert(id.to_string());
                 }
             }
             for dup_id in duplicate_ids {
@@ -2586,9 +2585,11 @@ mod tests {
         let errors = validator.validate_all().expect("validation failed");
 
         // Assert: No InnkeeperMissingDialogue error
-        assert!(!errors
-            .iter()
-            .any(|e| matches!(e, CampaignValidationError::InnkeeperMissingDialogue { .. })));
+        assert!(
+            !errors
+                .iter()
+                .any(|e| matches!(e, CampaignValidationError::InnkeeperMissingDialogue { .. }))
+        );
     }
 
     #[test]
@@ -3688,7 +3689,7 @@ mod tests {
     #[test]
     fn test_validate_terrains_rejects_invalid_uv_scale_and_traversal_normal_path() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
+            DEFAULT_TERRAIN_UV_SCALE, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
         };
 
         let mut db = ContentDatabase::new();

@@ -488,8 +488,8 @@ fn matches_keyword_group(mesh_name: &str, keywords: &[&str]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        palette_entries, suggest_color_for_mesh, CustomPalette, DEFAULT_MESH_COLOR,
-        DEFAULT_SKIN_COLOR, PALETTE,
+        CustomPalette, DEFAULT_MESH_COLOR, DEFAULT_SKIN_COLOR, PALETTE, palette_entries,
+        suggest_color_for_mesh,
     };
     use tempfile::tempdir;
 

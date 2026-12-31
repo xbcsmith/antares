@@ -28,13 +28,13 @@
 
 use crate::domain::types::{MapId, Position, TerrainId};
 use crate::domain::world::terrain::{
-    builtin_terrain_db, TerrainDatabase, TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS,
-    TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA, TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW,
-    TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_ICE, TERRAIN_LAVA,
+    TERRAIN_MOUNTAIN, TERRAIN_SAND, TERRAIN_SNOW, TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER,
+    TerrainDatabase, builtin_terrain_db,
 };
 use crate::domain::world::{Map, MapEvent, Tile, WallType};
-use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
+use rustyline::error::ReadlineError;
 use std::fs;
 use std::io;
 
@@ -156,11 +156,11 @@ impl MapBuilder {
         for y in min_y..=max_y {
             for x in min_x..=max_x {
                 let pos = Position::new(x, y);
-                if map.is_valid_position(pos) {
-                    if let Some(tile) = map.get_tile_mut(pos) {
-                        *tile = Tile::new(x, y, terrain, wall, &self.terrain_db);
-                        count += 1;
-                    }
+                if map.is_valid_position(pos)
+                    && let Some(tile) = map.get_tile_mut(pos)
+                {
+                    *tile = Tile::new(x, y, terrain, wall, &self.terrain_db);
+                    count += 1;
                 }
             }
         }
@@ -199,12 +199,12 @@ impl MapBuilder {
         for y in 0..map.height {
             for x in 0..map.width {
                 let pos = Position::new(x as i32, y as i32);
-                if let Some(tile) = map.get_tile_mut(pos) {
-                    if terrains.contains(&tile.terrain) {
-                        tile.wall_type = wall;
-                        tile.blocked = blocked;
-                        count += 1;
-                    }
+                if let Some(tile) = map.get_tile_mut(pos)
+                    && terrains.contains(&tile.terrain)
+                {
+                    tile.wall_type = wall;
+                    tile.blocked = blocked;
+                    count += 1;
                 }
             }
         }
@@ -669,7 +669,9 @@ pub fn parse_wall(s: &str) -> WallType {
 /// Prints the interactive help text to stdout.
 pub fn print_help() {
     println!("\n╔═══ Map Builder Commands ═══╗");
-    println!("bulk <terrains_csv> <wall> <blocked> - Update tiles whose terrain is in comma-separated list");
+    println!(
+        "bulk <terrains_csv> <wall> <blocked> - Update tiles whose terrain is in comma-separated list"
+    );
     println!("\n📋 Map Creation:");
     println!("  new <id> <width> <height>     Create new map (id must be a number)");
     println!("  load <path>                    Load existing map RON file");
@@ -788,7 +790,7 @@ mod tests {
     #[test]
     fn test_parse_terrain_resolves_custom_campaign_terrain_by_name() {
         use crate::domain::world::terrain::{
-            TerrainDefinition, TerrainMeshStyle, TerrainVegetation, DEFAULT_TERRAIN_UV_SCALE,
+            DEFAULT_TERRAIN_UV_SCALE, TerrainDefinition, TerrainMeshStyle, TerrainVegetation,
         };
 
         let custom_id: TerrainId = 13100;

@@ -43,22 +43,22 @@
 //! | `Enter`  | Execute the focused action; return to Slot Navigation at slot 0    |
 //! | `Esc`    | Cancel; return to Slot Navigation at the previously selected slot  |
 
+use crate::application::GameMode;
 use crate::application::merchant_inventory_state::{MerchantFocus, MerchantInventoryState};
 use crate::application::resources::GameContent;
-use crate::application::GameMode;
 use crate::domain::inventory::MerchantStock;
 use crate::domain::types::ItemId;
 use crate::game::resources::GlobalState;
 use crate::game::systems::inventory_ui_common::{
-    item_row_with_actions, render_character_strip, split_panel, NavigationPhase,
-    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR, SLOT_NAV_HINT,
-    UNFOCUSED_BORDER_COLOR,
+    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, NavigationPhase, PANEL_BG_COLOR,
+    SLOT_NAV_HINT, UNFOCUSED_BORDER_COLOR, item_row_with_actions, render_character_strip,
+    split_panel,
 };
 use crate::game::systems::ui::{GameLogEvent, LogCategory};
-use crate::game::systems::ui_helpers::{format_gold, gated_button, selectable_row, RowHighlight};
+use crate::game::systems::ui_helpers::{RowHighlight, format_gold, gated_button, selectable_row};
 
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 // ===== Layout constants (file-local) =====
 
@@ -1376,10 +1376,10 @@ fn merchant_inventory_action_system(
                     item_id, npc_id, price, character_index
                 );
                 // Decrement NPC stock
-                if let Some(rt) = global_state.0.npc_runtime.get_mut(&npc_id) {
-                    if let Some(stock) = rt.stock.as_mut() {
-                        stock.decrement(item_id);
-                    }
+                if let Some(rt) = global_state.0.npc_runtime.get_mut(&npc_id)
+                    && let Some(stock) = rt.stock.as_mut()
+                {
+                    stock.decrement(item_id);
                 }
             }
             Err(err) => {
@@ -2131,10 +2131,10 @@ mod tests {
             .inventory
             .add_item(item_id, 0)
             .expect("add_item");
-        if let Some(rt) = state.npc_runtime.get_mut(&npc_id) {
-            if let Some(s) = rt.stock.as_mut() {
-                s.decrement(item_id);
-            }
+        if let Some(rt) = state.npc_runtime.get_mut(&npc_id)
+            && let Some(s) = rt.stock.as_mut()
+        {
+            s.decrement(item_id);
         }
 
         // Assertions: same outcome regardless of input path.

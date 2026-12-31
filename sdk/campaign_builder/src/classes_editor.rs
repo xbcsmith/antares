@@ -15,8 +15,8 @@
 
 use crate::editor_context::EditorContext;
 use crate::ui_helpers::{
-    handle_toolbar_action, show_standard_list_item, EditorToolbar, ItemAction, MetadataBadge,
-    StandardListItemConfig, ToolbarAction, TwoColumnLayout,
+    EditorToolbar, ItemAction, MetadataBadge, StandardListItemConfig, ToolbarAction,
+    TwoColumnLayout, handle_toolbar_action, show_standard_list_item,
 };
 use antares::domain::classes::{ClassDefinition, SpellSchool, SpellStat};
 use antares::domain::items::types::Item;
@@ -1115,13 +1115,12 @@ impl ClassesEditorState {
                             grant.minimum_rank = has_min.then_some(0);
                             self.has_unsaved_changes = true;
                         }
-                        if let Some(minimum) = grant.minimum_rank.as_mut() {
-                            if ui
+                        if let Some(minimum) = grant.minimum_rank.as_mut()
+                            && ui
                                 .add(egui::DragValue::new(minimum).range(0..=u16::MAX))
                                 .changed()
-                            {
-                                self.has_unsaved_changes = true;
-                            }
+                        {
+                            self.has_unsaved_changes = true;
                         }
 
                         let mut has_max = grant.maximum_rank_override.is_some();
@@ -1129,13 +1128,12 @@ impl ClassesEditorState {
                             grant.maximum_rank_override = has_max.then_some(0);
                             self.has_unsaved_changes = true;
                         }
-                        if let Some(maximum) = grant.maximum_rank_override.as_mut() {
-                            if ui
+                        if let Some(maximum) = grant.maximum_rank_override.as_mut()
+                            && ui
                                 .add(egui::DragValue::new(maximum).range(0..=u16::MAX))
                                 .changed()
-                            {
-                                self.has_unsaved_changes = true;
-                            }
+                        {
+                            self.has_unsaved_changes = true;
                         }
                     });
                 });
@@ -1284,10 +1282,12 @@ mod tests {
 
         let result = state.save_class(None, "classes.ron", &mut String::new());
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("ID cannot be empty"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("ID cannot be empty")
+        );
     }
 
     #[test]
@@ -1299,10 +1299,12 @@ mod tests {
 
         let result = state.save_class(None, "classes.ron", &mut String::new());
         assert!(result.is_err());
-        assert!(result
-            .unwrap_err()
-            .to_string()
-            .contains("Name cannot be empty"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Name cannot be empty")
+        );
     }
 
     #[test]

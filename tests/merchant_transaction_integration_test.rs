@@ -15,12 +15,12 @@
 //! - `test_merchant_stock_depletes_after_buy` – `OutOfStock` after last unit purchased
 //! - `test_merchant_stock_persists_depletion_after_save_load` – depletion survives round-trip
 
-use antares::application::save_game::SaveGameManager;
 use antares::application::GameState;
+use antares::application::save_game::SaveGameManager;
 use antares::domain::character::{Alignment, Character, Inventory, Sex};
 use antares::domain::inventory::{MerchantStock, StockEntry};
 use antares::domain::items::{Item, ItemDatabase, ItemType, WeaponClassification, WeaponData};
-use antares::domain::transactions::{buy_item, sell_item, TransactionError};
+use antares::domain::transactions::{TransactionError, buy_item, sell_item};
 use antares::domain::types::{DiceRoll, ItemId};
 use antares::domain::world::npc::NpcDefinition;
 use antares::domain::world::npc_runtime::NpcRuntimeState;

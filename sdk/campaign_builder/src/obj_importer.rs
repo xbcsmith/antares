@@ -30,16 +30,16 @@
 //! assert!(state.meshes.is_empty());
 //! ```
 
-use crate::color_palette::{suggest_color_for_mesh, CustomPalette, PaletteError};
+use crate::color_palette::{CustomPalette, PaletteError, suggest_color_for_mesh};
 use crate::mesh_glb_io::{
-    import_glb_scene_from_file, GlbImportError, GlbImportOptions, ImportedGlbScene, TextureKind,
+    GlbImportError, GlbImportOptions, ImportedGlbScene, TextureKind, import_glb_scene_from_file,
 };
 use crate::mesh_obj_io::{
-    import_obj_scene_for_importer_from_obj_file_with_options, ImportedObjMaterialSwatch,
-    ImportedObjMesh, ImportedObjMeshColorSource, ImportedObjMtlSourceKind, ImportedObjScene,
-    ObjError, ObjImportOptions,
+    ImportedObjMaterialSwatch, ImportedObjMesh, ImportedObjMeshColorSource,
+    ImportedObjMtlSourceKind, ImportedObjScene, ObjError, ObjImportOptions,
+    import_obj_scene_for_importer_from_obj_file_with_options,
 };
-use antares::domain::types::{CreatureId, FurnitureMeshId, LandscapeMeshId, LANDSCAPE_MESH_ID_MIN};
+use antares::domain::types::{CreatureId, FurnitureMeshId, LANDSCAPE_MESH_ID_MIN, LandscapeMeshId};
 use antares::domain::visual::{AlphaMode, MeshDefinition};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -876,9 +876,9 @@ impl ObjImporterState {
 #[cfg(test)]
 mod tests {
     use super::{
-        ground_meshes_to_y_zero, ExportType, GlbExportMode, ImportSourceFormat, ImportedMesh,
-        ImportedMeshColorSource, ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode,
-        ObjImporterState,
+        ExportType, GlbExportMode, ImportSourceFormat, ImportedMesh, ImportedMeshColorSource,
+        ImportedMtlSourceKind, ImportedTexturePayload, ImporterMode, ObjImporterState,
+        ground_meshes_to_y_zero,
     };
     use crate::mesh_glb_io::TextureKind;
     use antares::domain::types::LANDSCAPE_MESH_ID_MIN;

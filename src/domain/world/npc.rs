@@ -1593,7 +1593,7 @@ NpcDefinition(
     #[test]
     fn test_npc_definition_training_fee_falls_back_to_campaign_config() {
         let config = crate::domain::campaign::CampaignConfig::default(); // base=500, mult=1.0
-                                                                         // NPC with no overrides uses campaign values
+        // NPC with no overrides uses campaign values
         let mut npc = NpcDefinition::new("guard", "Guard", "guard.png");
         npc.is_trainer = true;
 

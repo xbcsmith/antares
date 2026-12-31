@@ -46,7 +46,7 @@ use clap::{Args, Subcommand};
 use image::{ImageBuffer, Rgba};
 use std::path::PathBuf;
 
-use crate::domain::world::terrain::{builtin_terrain_db, TerrainDatabase};
+use crate::domain::world::terrain::{TerrainDatabase, builtin_terrain_db};
 
 // ──────────────────────────────────────────────────────────────────────────────
 // CLI argument structs

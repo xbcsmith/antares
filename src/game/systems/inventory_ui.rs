@@ -31,22 +31,22 @@
 //!
 //! Follows the `InnUiPlugin` pattern from `src/game/systems/inn_ui.rs` exactly.
 
+use crate::application::GameMode;
 use crate::application::inventory_state::InventoryViewMode;
 use crate::application::resources::GameContent;
-use crate::application::GameMode;
 #[cfg(test)] // used in tests via `use super::*`
 use crate::domain::character::Inventory;
 use crate::domain::character::{EquipmentSlot, InventorySlot, PARTY_MAX_SIZE};
-use crate::domain::combat::item_usage::{validate_item_use_slot, ItemUseError};
+use crate::domain::combat::item_usage::{ItemUseError, validate_item_use_slot};
 use crate::domain::items::consumable_usage::{
-    apply_consumable_effect_exploration, ConsumableApplyResult,
+    ConsumableApplyResult, apply_consumable_effect_exploration,
 };
-use crate::domain::items::equipment_validation::{can_equip_item, EquipError};
-use crate::domain::items::types::{normalize_duration, ConsumableData, ConsumableEffect, ItemType};
+use crate::domain::items::equipment_validation::{EquipError, can_equip_item};
+use crate::domain::items::types::{ConsumableData, ConsumableEffect, ItemType, normalize_duration};
 use crate::domain::items::{Item, ItemDatabase};
-use crate::domain::magic::exploration_casting::{cast_exploration_spell, ExplorationTarget};
-use crate::domain::magic::learning::{learn_spell, SpellLearnError};
-use crate::domain::transactions::{drop_item, equip_item, unequip_item, TransactionError};
+use crate::domain::magic::exploration_casting::{ExplorationTarget, cast_exploration_spell};
+use crate::domain::magic::learning::{SpellLearnError, learn_spell};
+use crate::domain::transactions::{TransactionError, drop_item, equip_item, unequip_item};
 use crate::domain::types::ItemId;
 use crate::game::resources::GlobalState;
 use crate::game::systems::item_world_events::ItemDroppedEvent;
@@ -54,14 +54,14 @@ use crate::game::systems::ui::{GameLogEvent, LogCategory};
 
 use bevy::prelude::MessageWriter;
 use bevy::prelude::*;
-use bevy_egui::{egui, EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass};
+use bevy_egui::{EguiContexts, EguiPostUpdateSet, EguiPrimaryContextPass, egui};
 
 use super::inventory_ui_common::{
-    item_row_with_actions, ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR,
-    PANEL_BG_COLOR, UNFOCUSED_BORDER_COLOR,
+    ACTION_FOCUSED_COLOR, FOCUSED_BORDER_COLOR, HEADER_BG_COLOR, PANEL_BG_COLOR,
+    UNFOCUSED_BORDER_COLOR, item_row_with_actions,
 };
 use crate::game::systems::ui_helpers::{
-    format_gold, gated_button, gated_button_selected, selectable_row, RowHighlight,
+    RowHighlight, format_gold, gated_button, gated_button_selected, selectable_row,
 };
 // Re-export `NavigationPhase` so that existing `use
 // antares::game::systems::inventory_ui::NavigationPhase` paths keep working.
@@ -221,14 +221,13 @@ fn build_grouped_inventory(
             .unwrap_or(false);
         let stackable = slot.charges == 0 || is_consumable;
 
-        if stackable {
-            if let Some(g) = groups
+        if stackable
+            && let Some(g) = groups
                 .iter_mut()
                 .find(|g| g.item_id == slot.item_id && g.charges == 0)
-            {
-                g.count += 1;
-                continue;
-            }
+        {
+            g.count += 1;
+            continue;
         }
         // First occurrence of a stackable item, or a non-stackable charged item.
         // Consumables use charges = 0 in the row so the charge annotation
@@ -1009,23 +1008,23 @@ fn handle_grid_navigation(
             }
         }
 
-        if group_count > 0 {
-            if let GameMode::Inventory(inv_state) = &mut global_state.0.mode {
-                let current_slot = inv_state.selected_slot;
-                // Find which group is currently selected; fall back to group 0
-                let current_group_idx = current_slot
-                    .and_then(|s| groups.iter().position(|g| g.first_slot_idx == s))
-                    .unwrap_or(0);
-                let next_group_idx = if keyboard.just_pressed(KeyCode::ArrowDown) {
-                    (current_group_idx + 1) % group_count
-                } else {
-                    // ArrowUp — first-group case handled above
-                    current_group_idx.saturating_sub(1)
-                };
-                let next_slot = groups[next_group_idx].first_slot_idx;
-                inv_state.selected_slot = Some(next_slot);
-                nav_state.selected_slot_index = Some(next_slot);
-            }
+        if group_count > 0
+            && let GameMode::Inventory(inv_state) = &mut global_state.0.mode
+        {
+            let current_slot = inv_state.selected_slot;
+            // Find which group is currently selected; fall back to group 0
+            let current_group_idx = current_slot
+                .and_then(|s| groups.iter().position(|g| g.first_slot_idx == s))
+                .unwrap_or(0);
+            let next_group_idx = if keyboard.just_pressed(KeyCode::ArrowDown) {
+                (current_group_idx + 1) % group_count
+            } else {
+                // ArrowUp — first-group case handled above
+                current_group_idx.saturating_sub(1)
+            };
+            let next_slot = groups[next_group_idx].first_slot_idx;
+            inv_state.selected_slot = Some(next_slot);
+            nav_state.selected_slot_index = Some(next_slot);
         }
     }
 }
@@ -1269,9 +1268,7 @@ fn render_equipment_panel(
                     "1-6: single view   Tab: cycle   ↑↓: navigate   Enter: select   E: equip   U: use   Esc/I: close"
                 }
             },
-            NavigationPhase::ActionNavigation => {
-                "←→: cycle actions   Enter: execute   Esc: cancel"
-            }
+            NavigationPhase::ActionNavigation => "←→: cycle actions   Enter: execute   Esc: cancel",
         }
     };
     ui.label(egui::RichText::new(hint).small().weak());
@@ -1563,12 +1560,10 @@ fn inventory_ui_system(
         return;
     }
 
-    if toggle_view_clicked {
-        if let GameMode::Inventory(ref mut inv_state) = global_state.0.mode {
-            match inv_state.view_mode {
-                InventoryViewMode::Multi => inv_state.enter_single_view(focused_index),
-                InventoryViewMode::Single => inv_state.enter_multi_view(party_size),
-            }
+    if toggle_view_clicked && let GameMode::Inventory(ref mut inv_state) = global_state.0.mode {
+        match inv_state.view_mode {
+            InventoryViewMode::Multi => inv_state.enter_single_view(focused_index),
+            InventoryViewMode::Single => inv_state.enter_multi_view(party_size),
         }
     }
 
@@ -2526,7 +2521,7 @@ fn resolve_consumable_for_use(
             return Err((
                 format!("Cannot use {}: not a consumable.", item.name),
                 LogCategory::Item,
-            ))
+            ));
         }
     };
     Ok((item.name.clone(), consumable))
@@ -3125,7 +3120,7 @@ mod tests {
         app.update();
 
         let mode = &app.world().resource::<GlobalState>().0.mode;
-        if let GameMode::Inventory(ref inv) = mode {
+        if let GameMode::Inventory(inv) = mode {
             assert_eq!(
                 inv.view_mode,
                 InventoryViewMode::Single,
@@ -3184,7 +3179,7 @@ mod tests {
         app.update();
 
         let mode = &app.world().resource::<GlobalState>().0.mode;
-        if let GameMode::Inventory(ref inv) = mode {
+        if let GameMode::Inventory(inv) = mode {
             assert_eq!(
                 inv.view_mode,
                 InventoryViewMode::Multi,

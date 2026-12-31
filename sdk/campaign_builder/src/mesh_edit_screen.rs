@@ -11,12 +11,12 @@
 
 use crate::mesh_bounds::PlacementContext;
 use crate::mesh_definition_editor::{
-    validate_mesh_edit, MeshDefinitionEditorState, MeshPanelContext,
+    MeshDefinitionEditorState, MeshPanelContext, validate_mesh_edit,
 };
-use crate::mesh_library::{mesh_users, DefinitionRefs, MeshRegistries, MeshUser};
+use crate::mesh_library::{DefinitionRefs, MeshRegistries, MeshUser, mesh_users};
 use crate::mesh_preview::{MeshPreview, PreviewRequest};
 use crate::mesh_store::MeshKind;
-use crate::ui_helpers::{autocomplete_entity_selector_generic, AutocompleteSelectorConfig};
+use crate::ui_helpers::{AutocompleteSelectorConfig, autocomplete_entity_selector_generic};
 use antares::domain::visual::CreatureDefinition;
 use eframe::egui;
 use std::path::Path;
@@ -528,11 +528,11 @@ fn show_placement_controls(ui: &mut egui::Ui, kind: MeshKind, placement: &mut Pl
 mod tests {
     use super::*;
     use crate::furniture_editor::FurnitureEditorState;
-    use crate::mesh_bounds::{fit_scale, inline_bounds, placement_profile, FIT_TILE_TARGET};
+    use crate::mesh_bounds::{FIT_TILE_TARGET, fit_scale, inline_bounds, placement_profile};
     use crate::mesh_library::{MeshCollection, MeshLibrary};
     use crate::mesh_store::{MeshEntry, MeshStore};
-    use antares::domain::visual::{MeshDefinition, MeshTransform};
     use antares::domain::FurnitureDefinition;
+    use antares::domain::visual::{MeshDefinition, MeshTransform};
     use antares::game::systems::furniture_rendering::imported_furniture_scale;
     use tempfile::TempDir;
 
