@@ -50,6 +50,13 @@ pub struct MainMenuPanel;
 #[derive(Component, Debug)]
 pub struct SaveLoadPanel;
 
+/// Marker component for the campaign selection panel
+///
+/// Attached to the campaign picker UI container shown when the `CampaignSelect`
+/// submenu is active.
+#[derive(Component, Debug)]
+pub struct CampaignSelectPanel;
+
 /// Marker component for the settings panel
 ///
 /// Attached to the settings UI container (audio sliders, toggles, etc.).
@@ -89,6 +96,8 @@ pub enum MenuButton {
     Cancel,
     /// Select a save slot by index
     SelectSave(usize),
+    /// Select a campaign from the campaign list by index
+    SelectCampaign(usize),
     /// Start the freshly initialized campaign from the start screen
     StartNewGame,
     /// Start a new game

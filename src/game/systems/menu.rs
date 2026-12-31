@@ -13,20 +13,34 @@
 //! - Proper cleanup when exiting menu mode
 
 use bevy::asset::RenderAssetUsages;
+use bevy::ecs::system::SystemParam;
 use bevy::ecs::world::World;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use chrono::Local;
+use std::path::{Path, PathBuf};
 
 use crate::application::GameMode;
-use crate::application::menu::{MenuState, MenuType, SaveGameInfo};
+use crate::application::menu::{CampaignEntry, MenuState, MenuType, SaveGameInfo};
+use crate::application::resources::GameContent;
 use crate::application::save_game::SaveGameManager;
 use crate::game::components::menu::*;
-use crate::game::resources::{CampaignFontHandles, GlobalState};
+use crate::game::resources::sprite_assets::SpriteAssets;
+use crate::game::resources::{
+    CampaignAssetRoot, CampaignFontHandles, CampaignsDirectory, DroppedItemRegistry,
+    GlbHandleCache, GlobalState, TerrainMaterialCache, WindConfig, canonicalize_or_abs,
+};
+use crate::game::systems::audio::{
+    AudioManifestResource, AudioMapResource, AudioPaths, AudioSettings, load_audio_map_for_campaign,
+};
+use crate::game::systems::camera::CameraConfigResource;
 use crate::game::systems::combat::CombatResource;
 use crate::game::systems::mouse_input;
+use crate::game::systems::terrain_materials::build_terrain_material_cache;
+use crate::game::systems::terrain_splat_material::TerrainSplatAtlasCache;
 use crate::game::systems::ui::GameLog;
 use crate::game::systems::ui_helpers::{BODY_FONT_SIZE, text_style_with_font};
+use crate::sdk::campaign_loader::{Campaign, CampaignLoader};
 
 /// Path to the Antares icon, relative to the Bevy asset root (campaign directory).
 /// Bevy resolves paths relative to `BEVY_ASSET_ROOT` (the campaign dir), so the
@@ -55,6 +69,14 @@ fn decode_start_screen_icon() -> Result<Image, image::ImageError> {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::RENDER_WORLD,
     ))
+}
+
+/// Message emitted when the user confirms a campaign in the campaign selection
+/// menu to start a fresh game in that campaign.
+#[derive(Message, Debug, Clone, PartialEq, Eq)]
+pub struct StartCampaignRequest {
+    /// Filesystem path to the selected campaign directory.
+    pub path: PathBuf,
 }
 
 /// Plugin for the in-game menu system
@@ -102,22 +124,27 @@ impl Plugin for MenuPlugin {
             app.insert_resource(save_manager);
         }
 
-        app.add_systems(
-            Update,
-            (
-                submenu_transition_cleanup,
-                menu_setup,
-                handle_menu_keyboard,
-                menu_button_interaction,
-                handle_slider_mouse,
-                update_button_colors,
-                populate_save_list,
-                apply_settings,
-                menu_cleanup,
-                sync_game_rng_seed,
-                sync_save_manager_to_campaign,
-            ),
-        );
+        app.init_resource::<CampaignsDirectory>()
+            .add_message::<StartCampaignRequest>()
+            .add_systems(
+                Update,
+                (
+                    submenu_transition_cleanup,
+                    populate_save_list,
+                    populate_campaign_list,
+                    menu_setup,
+                    handle_menu_keyboard,
+                    menu_button_interaction,
+                    process_start_campaign_requests,
+                    handle_slider_mouse,
+                    update_button_colors,
+                    apply_settings,
+                    menu_cleanup,
+                    sync_game_rng_seed,
+                    sync_save_manager_to_campaign,
+                )
+                    .chain(),
+            );
     }
 }
 
@@ -383,6 +410,24 @@ fn menu_setup(
                 menu_state.selected_index
             );
             spawn_save_load_menu(&mut commands, menu_state, menu_font)
+        }
+        MenuType::CampaignSelect => {
+            debug!(
+                "menu_setup: spawning Campaign Select menu (selected_index={}, campaigns={})",
+                menu_state.selected_index,
+                menu_state.campaign_list.len()
+            );
+            let active_campaign_path = global_state
+                .0
+                .campaign
+                .as_ref()
+                .map(|c| canonicalize_or_abs(c.root_path.clone()));
+            spawn_campaign_select_menu(
+                &mut commands,
+                menu_state,
+                active_campaign_path.as_deref(),
+                menu_font,
+            )
         }
         MenuType::Settings => {
             debug!("menu_setup: spawning Settings menu");
@@ -1036,6 +1081,265 @@ fn spawn_save_load_menu(
         "Spawned save/load menu UI (selected_index: {}, saves: {})",
         menu_state.selected_index,
         menu_state.save_list.len()
+    );
+}
+
+/// Spawn the campaign selection menu UI with a scrollable list of campaigns
+fn spawn_campaign_select_menu(
+    commands: &mut Commands,
+    menu_state: &MenuState,
+    active_campaign_path: Option<&Path>,
+    font: Option<Handle<Font>>,
+) {
+    let overlay_bg = if menu_state.from_start_screen {
+        START_SCREEN_BG_COLOR
+    } else {
+        Color::srgba(0.0, 0.0, 0.0, 0.5)
+    };
+
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(overlay_bg),
+            ZIndex(100),
+            MenuRoot,
+        ))
+        .with_children(|parent| {
+            parent
+                .spawn((
+                    Node {
+                        position_type: PositionType::Relative,
+                        width: Val::Px(MENU_WIDTH),
+                        height: Val::Px(MENU_HEIGHT),
+                        flex_direction: FlexDirection::Column,
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::FlexStart,
+                        padding: UiRect::all(Val::Px(20.0)),
+                        row_gap: Val::Px(10.0),
+                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(MENU_BACKGROUND_COLOR),
+                    CampaignSelectPanel,
+                ))
+                .with_children(|panel| {
+                    // Title
+                    panel
+                        .spawn(Node {
+                            width: Val::Auto,
+                            height: Val::Auto,
+                            ..default()
+                        })
+                        .with_children(|title| {
+                            title.spawn((
+                                Text::new("SELECT CAMPAIGN"),
+                                text_style_with_font(font.clone(), TITLE_FONT_SIZE, Color::WHITE),
+                            ));
+                        });
+
+                    // Campaign list container (scrollable)
+                    panel
+                        .spawn(Node {
+                            width: Val::Percent(100.0),
+                            height: Val::Px(380.0),
+                            flex_direction: FlexDirection::Column,
+                            overflow: Overflow::scroll_y(),
+                            padding: UiRect::all(Val::Px(5.0)),
+                            margin: UiRect::all(Val::Px(10.0)),
+                            ..default()
+                        })
+                        .with_children(|list| {
+                            if menu_state.campaign_list.is_empty() {
+                                list.spawn(Node {
+                                    width: Val::Auto,
+                                    height: Val::Auto,
+                                    ..default()
+                                })
+                                .with_children(|text_wrapper| {
+                                    text_wrapper.spawn((
+                                        Text::new("No campaigns found in campaigns/"),
+                                        text_style_with_font(
+                                            font.clone(),
+                                            18.0,
+                                            Color::srgb(0.7, 0.7, 0.7),
+                                        ),
+                                    ));
+                                });
+                            } else {
+                                for (index, campaign_entry) in
+                                    menu_state.campaign_list.iter().enumerate()
+                                {
+                                    let is_selected = menu_state.selected_index == index;
+                                    let bg_color = if is_selected {
+                                        BUTTON_HOVER_COLOR
+                                    } else {
+                                        BUTTON_NORMAL_COLOR
+                                    };
+                                    let is_current = active_campaign_path.is_some_and(|active| {
+                                        canonicalize_or_abs(campaign_entry.path.clone()) == active
+                                    });
+                                    let title_line = if is_current {
+                                        format!(
+                                            "{} (v{})  [Current]",
+                                            campaign_entry.name, campaign_entry.version
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} (v{})",
+                                            campaign_entry.name, campaign_entry.version
+                                        )
+                                    };
+
+                                    list.spawn((
+                                        Button,
+                                        Node {
+                                            width: Val::Percent(95.0),
+                                            padding: UiRect::all(Val::Px(10.0)),
+                                            margin: UiRect::all(Val::Px(5.0)),
+                                            flex_direction: FlexDirection::Column,
+                                            row_gap: Val::Px(2.0),
+                                            border_radius: BorderRadius::all(Val::Px(4.0)),
+                                            ..default()
+                                        },
+                                        BackgroundColor(bg_color),
+                                        MenuButton::SelectCampaign(index),
+                                    ))
+                                    .with_children(|slot| {
+                                        slot.spawn((
+                                            Text::new(title_line),
+                                            text_style_with_font(
+                                                font.clone(),
+                                                BODY_FONT_SIZE,
+                                                Color::WHITE,
+                                            ),
+                                        ));
+
+                                        if !campaign_entry.description.is_empty() {
+                                            slot.spawn((
+                                                Text::new(campaign_entry.description.clone()),
+                                                text_style_with_font(
+                                                    font.clone(),
+                                                    12.0,
+                                                    Color::srgb(0.88, 0.88, 0.88),
+                                                ),
+                                            ));
+                                        }
+
+                                        if !campaign_entry.author.is_empty() {
+                                            slot.spawn((
+                                                Text::new(format!(
+                                                    "Author: {}",
+                                                    campaign_entry.author
+                                                )),
+                                                text_style_with_font(
+                                                    font.clone(),
+                                                    12.0,
+                                                    Color::srgb(0.75, 0.75, 0.75),
+                                                ),
+                                            ));
+                                        }
+                                    });
+                                }
+                            }
+                        });
+
+                    // Action buttons: Start and Back
+                    panel
+                        .spawn(Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Row,
+                            justify_content: JustifyContent::SpaceAround,
+                            margin: UiRect::top(Val::Px(10.0)),
+                            ..default()
+                        })
+                        .with_children(|buttons| {
+                            buttons
+                                .spawn((
+                                    Button,
+                                    Node {
+                                        width: Val::Px(BUTTON_WIDTH / 2.0 - 20.0),
+                                        height: Val::Px(BUTTON_HEIGHT),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(BUTTON_NORMAL_COLOR),
+                                    MenuButton::Confirm,
+                                ))
+                                .with_children(|button_root| {
+                                    button_root.spawn((
+                                        Text::new("Start"),
+                                        text_style_with_font(
+                                            font.clone(),
+                                            BUTTON_FONT_SIZE,
+                                            BUTTON_TEXT_COLOR,
+                                        ),
+                                    ));
+                                });
+
+                            buttons
+                                .spawn((
+                                    Button,
+                                    Node {
+                                        width: Val::Px(BUTTON_WIDTH / 2.0 - 20.0),
+                                        height: Val::Px(BUTTON_HEIGHT),
+                                        justify_content: JustifyContent::Center,
+                                        align_items: AlignItems::Center,
+                                        border_radius: BorderRadius::all(Val::Px(4.0)),
+                                        ..default()
+                                    },
+                                    BackgroundColor(BUTTON_NORMAL_COLOR),
+                                    MenuButton::Back,
+                                ))
+                                .with_children(|button_root| {
+                                    button_root.spawn((
+                                        Text::new("Back"),
+                                        text_style_with_font(
+                                            font.clone(),
+                                            BUTTON_FONT_SIZE,
+                                            BUTTON_TEXT_COLOR,
+                                        ),
+                                    ));
+                                });
+                        });
+
+                    if let Some(ref msg) = menu_state.status_message {
+                        let msg_color = if msg.starts_with("Failed") {
+                            Color::srgb(0.9, 0.3, 0.3)
+                        } else {
+                            Color::srgb(0.4, 0.9, 0.4)
+                        };
+                        panel
+                            .spawn(Node {
+                                width: Val::Percent(90.0),
+                                height: Val::Auto,
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                margin: UiRect::top(Val::Px(8.0)),
+                                ..default()
+                            })
+                            .with_children(|wrapper| {
+                                wrapper.spawn((
+                                    Text::new(msg.clone()),
+                                    text_style_with_font(font.clone(), 14.0, msg_color),
+                                ));
+                            });
+                    }
+                });
+        });
+
+    debug!(
+        "Spawned campaign select menu UI (selected_index: {}, campaigns: {})",
+        menu_state.selected_index,
+        menu_state.campaign_list.len()
     );
 }
 
@@ -1707,6 +2011,109 @@ fn populate_save_list(
     }
 }
 
+/// Discovers available campaigns in `campaigns_dir`, also including the
+/// currently active campaign if it resides outside `campaigns_dir`.
+///
+/// Returns `(entries, selected_index)` sorted alphabetically by campaign name,
+/// with `selected_index` pointing to the currently active campaign if present.
+fn discover_campaigns(
+    campaigns_dir: &Path,
+    active_campaign: Option<&Campaign>,
+) -> (Vec<CampaignEntry>, usize) {
+    let loader = CampaignLoader::new(campaigns_dir);
+    let mut entries: Vec<CampaignEntry> = match loader.list_campaigns() {
+        Ok(infos) => infos
+            .into_iter()
+            .map(|info| CampaignEntry {
+                id: info.id,
+                name: info.name,
+                version: info.version,
+                author: info.author,
+                description: info.description,
+                path: info.path,
+                is_valid: info.is_valid,
+            })
+            .collect(),
+        Err(e) => {
+            error!(
+                "Failed to list campaigns in '{}': {}",
+                campaigns_dir.display(),
+                e
+            );
+            Vec::new()
+        }
+    };
+
+    let active_abs = active_campaign.map(|c| canonicalize_or_abs(c.root_path.clone()));
+    if let (Some(active), Some(active_path)) = (active_campaign, active_abs.as_ref()) {
+        let already_present = entries
+            .iter()
+            .any(|e| canonicalize_or_abs(e.path.clone()) == *active_path);
+        if !already_present {
+            entries.push(CampaignEntry {
+                id: active.id.clone(),
+                name: active.name.clone(),
+                version: active.version.clone(),
+                author: active.author.clone(),
+                description: active.description.clone(),
+                path: active.root_path.clone(),
+                is_valid: active.validate_structure().is_empty(),
+            });
+        }
+    }
+
+    entries.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+
+    let selected_index = active_campaign
+        .and_then(|active| {
+            let target_abs = canonicalize_or_abs(active.root_path.clone());
+            entries
+                .iter()
+                .position(|e| canonicalize_or_abs(e.path.clone()) == target_abs)
+                .or_else(|| entries.iter().position(|e| e.id == active.id))
+        })
+        .unwrap_or(0);
+
+    (entries, selected_index)
+}
+
+/// Populate the campaign list when entering the `CampaignSelect` submenu.
+fn populate_campaign_list(
+    mut global_state: ResMut<GlobalState>,
+    campaigns_dir: Option<Res<CampaignsDirectory>>,
+) {
+    let should_populate = matches!(
+        &global_state.0.mode,
+        GameMode::Menu(ms) if ms.current_submenu == MenuType::CampaignSelect && ms.campaign_list.is_empty()
+    );
+    if !should_populate {
+        return;
+    }
+
+    let default_dir = CampaignsDirectory::default();
+    let dir_path = campaigns_dir
+        .as_deref()
+        .map(|d| d.0.as_path())
+        .unwrap_or(default_dir.0.as_path());
+
+    let (entries, selected_index) = discover_campaigns(dir_path, global_state.0.campaign.as_ref());
+
+    if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
+        menu_state.campaign_list = entries;
+        menu_state.selected_index = selected_index;
+        debug!(
+            "Populated campaign list with {} campaign(s) (selected_index={})",
+            menu_state.campaign_list.len(),
+            menu_state.selected_index
+        );
+    }
+}
+
 /// Clean up menu UI when exiting Menu mode
 ///
 /// Runs every `Update` frame with no gate. The steady state (either still in Menu
@@ -1741,15 +2148,19 @@ fn menu_cleanup(
 }
 
 /// Handle button interactions
+#[allow(clippy::too_many_arguments)]
 fn menu_button_interaction(
     mouse_buttons: Option<Res<ButtonInput<MouseButton>>>,
     mut interaction_query: Query<(&Interaction, Ref<Interaction>, &MenuButton), With<Button>>,
     mut global_state: ResMut<GlobalState>,
     save_manager: Option<Res<SaveGameManager>>,
+    campaigns_dir: Option<Res<CampaignsDirectory>>,
     mut game_log: Option<ResMut<GameLog>>,
     mut combat_res: Option<ResMut<CombatResource>>,
+    mut start_campaign_writer: Option<MessageWriter<StartCampaignRequest>>,
 ) {
     let mouse_just_pressed = mouse_input::mouse_just_pressed(mouse_buttons.as_deref());
+    let dir_path = campaigns_dir.as_deref().map(|d| d.0.as_path());
 
     for (interaction, interaction_ref, button) in interaction_query.iter_mut() {
         if mouse_input::is_activated(
@@ -1759,35 +2170,43 @@ fn menu_button_interaction(
         ) {
             // Call the unified handler using dereferenced resources so the same logic
             // is used for both mouse and keyboard-driven actions.
-            handle_button_press(
+            if let Some(req) = handle_button_press(
                 button,
                 &mut global_state,
                 save_manager.as_deref(),
+                dir_path,
                 game_log.as_deref_mut(),
                 combat_res.as_deref_mut(),
-            );
+            ) && let Some(ref mut writer) = start_campaign_writer
+            {
+                writer.write(req);
+            }
         }
     }
 }
 
 /// Handle button press actions
 ///
-/// This accepts plain `&mut GlobalState` and an optional `&SaveGameManager` so it
+/// This accepts plain `&mut GlobalState` and optional resource references so it
 /// can be called from both systems and unit tests without wrapping/unwrapping
 /// Res/ResMut. When the save manager is `None` (initialization failed at
 /// startup), save/load/delete actions are skipped with a warning while all other
 /// menu actions continue to work.
+///
+/// Returns `Some(StartCampaignRequest)` when the user confirms a campaign on the
+/// campaign selection screen so the caller can dispatch the full campaign switch.
 fn handle_button_press(
     button: &MenuButton,
     global_state: &mut GlobalState,
     save_manager: Option<&SaveGameManager>,
+    campaigns_dir: Option<&Path>,
     game_log: Option<&mut GameLog>,
     combat_res: Option<&mut CombatResource>,
-) {
+) -> Option<StartCampaignRequest> {
     match button {
         MenuButton::Resume => {
             let GameMode::Menu(menu_state) = &global_state.0.mode else {
-                return;
+                return None;
             };
             let resume_mode = menu_state.get_resume_mode();
             debug!("Resume pressed, returning to: {:?}", resume_mode);
@@ -1844,6 +2263,7 @@ fn handle_button_press(
                 } else {
                     MenuType::Main
                 };
+                menu_state.status_message = None;
                 menu_state.set_submenu(target);
             }
         }
@@ -1864,6 +2284,20 @@ fn handle_button_press(
                         warn!("Save pressed but the save manager is unavailable");
                     }
                 }
+                Some(MenuType::CampaignSelect) => {
+                    if let GameMode::Menu(menu_state) = &global_state.0.mode
+                        && let Some(entry) = menu_state.campaign_list.get(menu_state.selected_index)
+                    {
+                        debug!(
+                            "Starting selected campaign '{}' from {:?}",
+                            entry.name, entry.path
+                        );
+                        return Some(StartCampaignRequest {
+                            path: entry.path.clone(),
+                        });
+                    }
+                    warn!("Start campaign pressed but no campaign is selected");
+                }
                 Some(MenuType::Settings) => {
                     if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
                         menu_state.set_submenu(MenuType::Main);
@@ -1878,30 +2312,23 @@ fn handle_button_press(
                 menu_state.selected_index = *index;
             }
         }
-        MenuButton::StartNewGame => {
-            debug!("Start New Game pressed from start screen");
-            global_state.0.mode = GameMode::Exploration;
+        MenuButton::SelectCampaign(index) => {
+            if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
+                debug!("Selected campaign index: {}", index);
+                menu_state.selected_index = *index;
+            }
         }
-        MenuButton::NewGame => {
-            debug!("New Game pressed");
-            if let Some(campaign) = global_state.0.campaign.clone() {
-                match crate::application::GameState::new_game(campaign) {
-                    Ok((new_state, _)) => {
-                        global_state.0 = new_state;
-                        // Drop any suspended combat from the previous session so
-                        // stale InProgress state cannot leak into the next
-                        // encounter of the new game.
-                        if let Some(cr) = combat_res {
-                            cr.clear();
-                        }
-                        debug!("Started new game from campaign");
-                    }
-                    Err(e) => {
-                        error!("Failed to start new game: {}", e);
-                    }
-                }
-            } else {
-                warn!("New Game pressed but no active campaign found");
+        MenuButton::StartNewGame | MenuButton::NewGame => {
+            debug!("New Game pressed - opening campaign selection");
+            let default_dir = CampaignsDirectory::default();
+            let dir = campaigns_dir.unwrap_or(default_dir.0.as_path());
+            let (entries, selected_index) =
+                discover_campaigns(dir, global_state.0.campaign.as_ref());
+            if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
+                menu_state.status_message = None;
+                menu_state.set_submenu(MenuType::CampaignSelect);
+                menu_state.campaign_list = entries;
+                menu_state.selected_index = selected_index;
             }
         }
         MenuButton::DeleteGame => {
@@ -1953,6 +2380,7 @@ fn handle_button_press(
                 } else {
                     MenuType::Main
                 };
+                menu_state.status_message = None;
                 match menu_state.current_submenu {
                     MenuType::Settings => {
                         debug!("Settings reset - returning to main menu");
@@ -1962,6 +2390,184 @@ fn handle_button_press(
                         menu_state.set_submenu(target);
                     }
                 }
+            }
+        }
+    }
+    None
+}
+
+/// Optional rendering, audio, and world-cache resources synchronized when
+/// starting or switching campaigns at runtime.
+#[derive(SystemParam)]
+struct CampaignSwitchResources<'w, 's> {
+    asset_root: Option<Res<'w, CampaignAssetRoot>>,
+    game_content: Option<ResMut<'w, GameContent>>,
+    wind_config: Option<ResMut<'w, WindConfig>>,
+    glb_cache: Option<ResMut<'w, GlbHandleCache>>,
+    sprite_assets: Option<ResMut<'w, SpriteAssets>>,
+    splat_atlas_cache: Option<ResMut<'w, TerrainSplatAtlasCache>>,
+    terrain_cache: Option<ResMut<'w, TerrainMaterialCache>>,
+    dropped_items: Option<ResMut<'w, DroppedItemRegistry>>,
+    audio_paths: Option<ResMut<'w, AudioPaths>>,
+    audio_manifest: Option<ResMut<'w, AudioManifestResource>>,
+    audio_map: Option<ResMut<'w, AudioMapResource>>,
+    audio_settings: Option<ResMut<'w, AudioSettings>>,
+    camera_config: Option<ResMut<'w, CameraConfigResource>>,
+    asset_server: Option<Res<'w, AssetServer>>,
+    materials: Option<ResMut<'w, Assets<StandardMaterial>>>,
+    primary_window: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
+}
+
+/// Initializes a fresh [`crate::application::GameState`] and [`crate::sdk::database::ContentDatabase`]
+/// from the campaign directory at `campaign_path`, validating that the starting
+/// map exists and flagging `needs_map_refresh = true`.
+fn load_fresh_campaign_state(
+    campaign_path: &Path,
+) -> Result<
+    (
+        crate::application::GameState,
+        crate::sdk::database::ContentDatabase,
+    ),
+    String,
+> {
+    let campaign = Campaign::load(campaign_path)
+        .map_err(|e| format!("could not load campaign metadata: {}", e))?;
+    let starting_map_id = campaign.config.starting_map;
+
+    let (mut new_state, content_db) = crate::application::GameState::new_game(campaign)
+        .map_err(|e| format!("could not initialize campaign content: {}", e))?;
+
+    if new_state.world.get_map(starting_map_id).is_none() {
+        return Err(format!(
+            "starting map {} not found in campaign",
+            starting_map_id
+        ));
+    }
+
+    new_state.needs_map_refresh = true;
+    new_state.mode = GameMode::Exploration;
+    Ok((new_state, content_db))
+}
+
+/// Processes [`StartCampaignRequest`] messages, atomically switching the active
+/// campaign, resetting campaign-scoped runtime caches, and triggering a map
+/// refresh into [`GameMode::Exploration`].
+#[allow(clippy::too_many_arguments)]
+fn process_start_campaign_requests(
+    mut commands: Commands,
+    mut requests: MessageReader<StartCampaignRequest>,
+    mut global_state: ResMut<GlobalState>,
+    mut combat_res: Option<ResMut<CombatResource>>,
+    mut game_log: Option<ResMut<GameLog>>,
+    menu_query: Query<Entity, With<MenuRoot>>,
+    children_query: Query<&Children>,
+    mut switch_res: CampaignSwitchResources,
+) {
+    let Some(req) = requests.read().last().cloned() else {
+        return;
+    };
+
+    match load_fresh_campaign_state(&req.path) {
+        Ok((new_state, content_db)) => {
+            let campaign_ref = new_state.campaign.as_ref();
+            let campaign_name = campaign_ref
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| "Antares".to_string());
+            let campaign_root = campaign_ref
+                .map(|c| canonicalize_or_abs(c.root_path.clone()))
+                .unwrap_or_else(|| canonicalize_or_abs(req.path.clone()));
+
+            // 1. Redirect the dynamic asset reader BEFORE reloading terrain/map assets.
+            if let Some(ref asset_root) = switch_res.asset_root {
+                asset_root.set(campaign_root.clone());
+            }
+
+            // 2. Update wind config and reset cached GPU/visual handles.
+            if let Some(ref mut wind_config) = switch_res.wind_config {
+                wind_config.0 = content_db.wind.clone();
+            }
+            if let Some(ref mut glb_cache) = switch_res.glb_cache {
+                glb_cache.scenes.clear();
+            }
+            if let Some(ref mut sprite_assets) = switch_res.sprite_assets {
+                sprite_assets.set_campaign_root(campaign_root.clone());
+            }
+            if let Some(ref mut splat_cache) = switch_res.splat_atlas_cache {
+                splat_cache.clear();
+            }
+            if let Some(ref mut dropped) = switch_res.dropped_items {
+                dropped.entries.clear();
+            }
+
+            // 3. Rebuild terrain material cache for the new campaign's terrain DB.
+            if let (Some(terrain_cache), Some(asset_server), Some(materials)) = (
+                switch_res.terrain_cache.as_deref_mut(),
+                switch_res.asset_server.as_deref(),
+                switch_res.materials.as_deref_mut(),
+            ) {
+                let root_str = campaign_root.to_string_lossy().to_string();
+                *terrain_cache = build_terrain_material_cache(
+                    &root_str,
+                    &content_db.terrain,
+                    asset_server,
+                    materials,
+                );
+            }
+
+            // 4. Update audio, camera, and window title from the new campaign.
+            if let Some(campaign) = campaign_ref {
+                if let Some(ref mut audio_paths) = switch_res.audio_paths {
+                    audio_paths.audio_dir = campaign.assets.audio.clone();
+                }
+                if let Some(ref mut audio_manifest) = switch_res.audio_manifest {
+                    audio_manifest.0 = campaign.audio_manifest.clone();
+                }
+                if let Some(ref mut audio_map) = switch_res.audio_map {
+                    audio_map.0 = load_audio_map_for_campaign(campaign);
+                }
+                if let Some(ref mut audio_settings) = switch_res.audio_settings {
+                    audio_settings.master_volume = campaign.game_config.audio.master_volume;
+                    audio_settings.music_volume = campaign.game_config.audio.music_volume;
+                    audio_settings.sfx_volume = campaign.game_config.audio.sfx_volume;
+                    audio_settings.ambient_volume = campaign.game_config.audio.ambient_volume;
+                    audio_settings.enabled = campaign.game_config.audio.enable_audio;
+                }
+                if let Some(ref mut camera_config) = switch_res.camera_config {
+                    camera_config.0 = campaign.game_config.camera.clone();
+                }
+                for mut window in switch_res.primary_window.iter_mut() {
+                    window.title = format!("Antares - {}", campaign.name);
+                }
+            }
+
+            // 5. Replace GameContent and GlobalState atomically.
+            if let Some(ref mut game_content) = switch_res.game_content {
+                **game_content = GameContent::new(content_db);
+            }
+            global_state.0 = new_state;
+
+            // 6. Drop any suspended combat and reset the game log for the fresh run.
+            if let Some(ref mut cr) = combat_res {
+                cr.clear();
+            }
+            if let Some(ref mut log) = game_log {
+                log.restore_from_saved(Vec::new());
+                log.add_system(format!("Started new campaign: {}", campaign_name));
+            }
+
+            info!(
+                "Started new campaign '{}' from {:?}",
+                campaign_name, req.path
+            );
+        }
+        Err(err) => {
+            error!("Failed to start campaign from {:?}: {}", req.path, err);
+            if let GameMode::Menu(ref mut menu_state) = global_state.0.mode {
+                menu_state.status_message = Some(format!("Failed to start campaign: {}", err));
+            }
+            // Force the CampaignSelect panel to re-render with the error message.
+            for entity in menu_query.iter() {
+                despawn_with_children(&mut commands, entity, &children_query);
             }
         }
     }
@@ -2249,6 +2855,10 @@ fn update_button_colors(
                 MenuButton::SelectSave(idx) => Some(*idx),
                 _ => None,
             },
+            MenuType::CampaignSelect => match button {
+                MenuButton::SelectCampaign(idx) => Some(*idx),
+                _ => None,
+            },
             MenuType::Settings => None,
         };
 
@@ -2274,19 +2884,24 @@ fn update_button_colors(
 }
 
 /// Handle keyboard input for menu navigation
+#[allow(clippy::too_many_arguments)]
 fn handle_menu_keyboard(
     keyboard: Res<ButtonInput<KeyCode>>,
     mut global_state: ResMut<GlobalState>,
     save_manager: Option<Res<SaveGameManager>>,
+    campaigns_dir: Option<Res<CampaignsDirectory>>,
     mut game_log: Option<ResMut<GameLog>>,
     mut combat_res: Option<ResMut<CombatResource>>,
+    mut start_campaign_writer: Option<MessageWriter<StartCampaignRequest>>,
 ) {
     if !matches!(global_state.0.mode, GameMode::Menu(_)) {
         return;
     }
 
+    let dir_path = campaigns_dir.as_deref().map(|d| d.0.as_path());
+
     // Extract values before handling selection to avoid borrow conflicts
-    let (submenu, selected_index, item_count, save_list) = {
+    let (submenu, selected_index, item_count, save_list, campaign_count) = {
         if let GameMode::Menu(menu_state) = &global_state.0.mode {
             (
                 menu_state.current_submenu,
@@ -2297,9 +2912,11 @@ fn handle_menu_keyboard(
                     // There are six items on the main menu: Resume, New Game, Save, Load, Settings, Quit
                     MenuType::Main => 6,
                     MenuType::SaveLoad => menu_state.save_list.len().max(1),
+                    MenuType::CampaignSelect => menu_state.campaign_list.len().max(1),
                     MenuType::Settings => 4,
                 },
                 menu_state.save_list.clone(),
+                menu_state.campaign_list.len(),
             )
         } else {
             return;
@@ -2315,6 +2932,7 @@ fn handle_menu_keyboard(
                 MenuType::Main
             };
             if menu_state.current_submenu != root_submenu {
+                menu_state.status_message = None;
                 menu_state.set_submenu(root_submenu);
             }
         }
@@ -2337,7 +2955,7 @@ fn handle_menu_keyboard(
 
     if keyboard.just_pressed(KeyCode::Enter) || keyboard.just_pressed(KeyCode::Space) {
         // Handle selection based on current menu state
-        match submenu {
+        let req = match submenu {
             MenuType::StartScreen => {
                 let sel_button = match selected_index {
                     0 => MenuButton::StartNewGame,
@@ -2349,9 +2967,10 @@ fn handle_menu_keyboard(
                     &sel_button,
                     &mut global_state,
                     save_manager.as_deref(),
+                    dir_path,
                     game_log.as_deref_mut(),
                     combat_res.as_deref_mut(),
-                );
+                )
             }
             MenuType::Main => {
                 // Map the selected index to the corresponding MenuButton and reuse the unified handler.
@@ -2368,9 +2987,10 @@ fn handle_menu_keyboard(
                     &sel_button,
                     &mut global_state,
                     save_manager.as_deref(),
+                    dir_path,
                     game_log.as_deref_mut(),
                     combat_res.as_deref_mut(),
-                );
+                )
             }
             MenuType::SaveLoad => {
                 // Pressing Enter on a save slot should load it (if there is a save at that index)
@@ -2379,14 +2999,38 @@ fn handle_menu_keyboard(
                         &MenuButton::LoadGame,
                         &mut global_state,
                         save_manager.as_deref(),
+                        dir_path,
                         game_log.as_deref_mut(),
                         combat_res.as_deref_mut(),
-                    );
+                    )
+                } else {
+                    None
+                }
+            }
+            MenuType::CampaignSelect => {
+                if selected_index < campaign_count {
+                    handle_button_press(
+                        &MenuButton::Confirm,
+                        &mut global_state,
+                        save_manager.as_deref(),
+                        dir_path,
+                        game_log.as_deref_mut(),
+                        combat_res.as_deref_mut(),
+                    )
+                } else {
+                    None
                 }
             }
             MenuType::Settings => {
                 debug!("Selected settings: {}", selected_index);
+                None
             }
+        };
+
+        if let Some(req) = req
+            && let Some(ref mut writer) = start_campaign_writer
+        {
+            writer.write(req);
         }
     }
 }
@@ -2659,7 +3303,14 @@ mod tests {
         gs.0.enter_menu();
 
         // Press Save (simulate button press)
-        handle_button_press(&MenuButton::SaveGame, &mut gs, Some(&manager), None, None);
+        handle_button_press(
+            &MenuButton::SaveGame,
+            &mut gs,
+            Some(&manager),
+            None,
+            None,
+            None,
+        );
 
         // Should be in Menu mode and SaveLoad submenu
         if let GameMode::Menu(ms) = &gs.0.mode {
@@ -2689,7 +3340,14 @@ mod tests {
         assert_eq!(manager.list_saves().unwrap().len(), 0);
 
         // Press Confirm (Save) in SaveLoad
-        handle_button_press(&MenuButton::Confirm, &mut gs, Some(&manager), None, None);
+        handle_button_press(
+            &MenuButton::Confirm,
+            &mut gs,
+            Some(&manager),
+            None,
+            None,
+            None,
+        );
 
         // After save, we should have at least one save file and menu returned to Main
         let saves = manager.list_saves().unwrap();
@@ -2730,7 +3388,14 @@ mod tests {
         }
 
         // Press Load
-        handle_button_press(&MenuButton::LoadGame, &mut gs, Some(&manager), None, None);
+        handle_button_press(
+            &MenuButton::LoadGame,
+            &mut gs,
+            Some(&manager),
+            None,
+            None,
+            None,
+        );
 
         // After a successful load the game mode should be Exploration
         assert!(matches!(gs.0.mode, GameMode::Exploration));
@@ -3102,24 +3767,136 @@ mod tests {
 
     #[test]
     fn test_start_screen_button_transitions() {
-        // New Game transitions directly to Exploration.
+        let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
+
+        // New Game from StartScreen opens CampaignSelect preserving from_start_screen,
+        // and Back returns to StartScreen.
         let mut gs = GlobalState(GameState::new());
         gs.0.enter_start_screen();
-        handle_button_press(&MenuButton::StartNewGame, &mut gs, None, None, None);
-        assert!(matches!(gs.0.mode, GameMode::Exploration));
-
-        // Load opens SaveLoad while preserving from_start_screen, and Back returns to StartScreen.
-        gs.0.enter_start_screen();
-        handle_button_press(&MenuButton::LoadGame, &mut gs, None, None, None);
+        handle_button_press(
+            &MenuButton::StartNewGame,
+            &mut gs,
+            None,
+            Some(&fixture_dir),
+            None,
+            None,
+        );
         assert!(matches!(
             gs.0.mode,
-            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::SaveLoad && ms.from_start_screen
+            GameMode::Menu(ref ms)
+                if ms.current_submenu == MenuType::CampaignSelect
+                    && ms.from_start_screen
+                    && !ms.campaign_list.is_empty()
         ));
-        handle_button_press(&MenuButton::Back, &mut gs, None, None, None);
+        handle_button_press(
+            &MenuButton::Back,
+            &mut gs,
+            None,
+            Some(&fixture_dir),
+            None,
+            None,
+        );
         assert!(matches!(
             gs.0.mode,
             GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.from_start_screen
         ));
+
+        // Load opens SaveLoad while preserving from_start_screen, and Back returns to StartScreen.
+        handle_button_press(&MenuButton::LoadGame, &mut gs, None, None, None, None);
+        assert!(matches!(
+            gs.0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::SaveLoad && ms.from_start_screen
+        ));
+        handle_button_press(&MenuButton::Back, &mut gs, None, None, None, None);
+        assert!(matches!(
+            gs.0.mode,
+            GameMode::Menu(ref ms) if ms.current_submenu == MenuType::StartScreen && ms.from_start_screen
+        ));
+    }
+
+    #[test]
+    fn test_in_game_new_game_opens_campaign_select_and_starts_full_campaign() {
+        let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("data");
+        let loader = CampaignLoader::new(&fixture_dir);
+        let initial_campaign = loader
+            .load_campaign("test_campaign")
+            .expect("data/test_campaign must load");
+        let (mut initial_state, initial_db) =
+            GameState::new_game(initial_campaign.clone()).expect("new_game must succeed");
+
+        // Mutate party gold and enter in-game pause menu.
+        initial_state.party.gold = 9999;
+        initial_state.enter_menu();
+
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins);
+        app.add_message::<StartCampaignRequest>();
+        app.insert_resource(CampaignsDirectory(fixture_dir.clone()));
+        app.insert_resource(CampaignAssetRoot::new(initial_campaign.root_path.clone()));
+        app.insert_resource(GlobalState(initial_state));
+        app.insert_resource(GameContent::new(initial_db));
+        app.insert_resource(GlbHandleCache::default());
+        app.insert_resource(CombatResource::new());
+        app.insert_resource(GameLog::new());
+        app.add_systems(Update, process_start_campaign_requests);
+
+        // Press New Game in the in-game pause menu -> opens CampaignSelect (not from start screen).
+        let req = {
+            let mut gs = app.world_mut().resource_mut::<GlobalState>();
+            handle_button_press(
+                &MenuButton::NewGame,
+                &mut gs,
+                None,
+                Some(&fixture_dir),
+                None,
+                None,
+            );
+            assert!(matches!(
+                gs.0.mode,
+                GameMode::Menu(ref ms)
+                    if ms.current_submenu == MenuType::CampaignSelect
+                        && !ms.from_start_screen
+                        && !ms.campaign_list.is_empty()
+            ));
+
+            // Confirm starting the selected campaign.
+            handle_button_press(
+                &MenuButton::Confirm,
+                &mut gs,
+                None,
+                Some(&fixture_dir),
+                None,
+                None,
+            )
+            .expect("Confirm in CampaignSelect must produce StartCampaignRequest")
+        };
+
+        // Dispatch request and run the switcher system.
+        app.world_mut().write_message(req);
+        app.update();
+
+        let gs = app.world().resource::<GlobalState>();
+        assert!(matches!(gs.0.mode, GameMode::Exploration));
+        assert!(
+            gs.0.needs_map_refresh,
+            "starting a campaign must flag needs_map_refresh"
+        );
+        assert!(
+            gs.0.world.get_current_map().is_some(),
+            "new campaign must load maps into World (never a blank campaign)"
+        );
+        assert_eq!(
+            gs.0.world.current_map, initial_campaign.config.starting_map,
+            "starting map must match campaign config"
+        );
+        assert_eq!(
+            gs.0.world.party_position, initial_campaign.config.starting_position,
+            "starting position must match campaign config"
+        );
+        assert_eq!(
+            gs.0.party.gold, initial_campaign.config.starting_gold,
+            "party gold must reset to campaign starting gold"
+        );
     }
 
     #[test]

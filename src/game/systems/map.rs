@@ -1090,9 +1090,11 @@ fn spawn_map_markers(
 ) {
     let current = global_state.0.world.current_map;
 
-    // A game load may land on the same map that was already active. Clear the
-    // cached map id so we always do a full despawn+respawn in that case.
-    if global_state.0.needs_map_refresh {
+    // A game load or campaign switch may land on the same map ID that was
+    // already active. Track `force_refresh` so we bypass the
+    // `has_current_entities` short-circuit and always despawn + respawn.
+    let force_refresh = global_state.0.needs_map_refresh;
+    if force_refresh {
         global_state.0.needs_map_refresh = false;
         *last_map = None;
     }
@@ -1110,9 +1112,10 @@ fn spawn_map_markers(
         }
     }
 
-    // If visuals for the current map already exist, skip marker refresh to avoid
-    // despawning freshly spawned visuals.
-    if has_current_entities {
+    // If visuals for the current map already exist (and no refresh was
+    // explicitly requested), skip marker refresh to avoid despawning freshly
+    // spawned visuals.
+    if !force_refresh && has_current_entities {
         *last_map = Some(current);
         debug!(
             "spawn_map_markers: visuals already spawned for current map {}; skipping marker refresh",
@@ -5688,6 +5691,45 @@ mod tests {
         assert!(
             entities.iter().any(|m| m.0 == 2),
             "map 2 visuals must be spawned after the simulated load"
+        );
+    }
+
+    #[test]
+    fn test_map_refresh_same_map_id_despawns_and_respawns() {
+        let db = crate::sdk::database::ContentDatabase::new();
+        let mut app = make_spawn_app(db);
+        let mut game_state = crate::application::GameState::new();
+        let map_one = world::Map::new(1, "One".to_string(), "D".to_string(), 4, 4);
+        game_state.world.add_map(map_one);
+        game_state.world.set_current_map(1);
+        app.insert_resource(GlobalState(game_state));
+
+        // Spawn map 1 initially and record the original entity IDs.
+        app.update();
+        let original_entities: std::collections::HashSet<Entity> = {
+            let world_ref = app.world_mut();
+            let mut query = world_ref.query_filtered::<Entity, With<MapEntity>>();
+            query.iter(&*world_ref).collect()
+        };
+        assert!(!original_entities.is_empty());
+
+        // Trigger needs_map_refresh while remaining on map 1 (e.g. restarting or
+        // switching to another campaign whose starting map is also ID 1).
+        app.world_mut()
+            .resource_mut::<GlobalState>()
+            .0
+            .needs_map_refresh = true;
+        app.update();
+
+        let new_entities: std::collections::HashSet<Entity> = {
+            let world_ref = app.world_mut();
+            let mut query = world_ref.query_filtered::<Entity, With<MapEntity>>();
+            query.iter(&*world_ref).collect()
+        };
+        assert!(!new_entities.is_empty());
+        assert!(
+            original_entities.is_disjoint(&new_entities),
+            "same-ID needs_map_refresh must despawn old entities and spawn fresh ones"
         );
     }
 

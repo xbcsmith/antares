@@ -118,38 +118,7 @@ fn main() {
     let audio_manifest = campaign.audio_manifest.clone();
 
     // Load the domain-layer AudioMap from data/audio.ron inside the campaign.
-    // A missing file is not an error — campaigns without data/audio.ron fall back
-    // to AudioManifestResource (SDK layer) then to filename-by-convention.
-    let audio_map_path = campaign.root_path.join(&campaign.data.audio);
-    let audio_map: Option<antares::domain::AudioMap> = if audio_map_path.exists() {
-        match std::fs::read_to_string(&audio_map_path) {
-            Err(e) => {
-                tracing::warn!(
-                    "could not read audio map at {}: {}",
-                    audio_map_path.display(),
-                    e
-                );
-                None
-            }
-            Ok(contents) => match ron::from_str::<antares::domain::AudioMap>(&contents) {
-                Ok(map) => Some(map),
-                Err(e) => {
-                    tracing::warn!(
-                        "could not parse audio map at {}: {}",
-                        audio_map_path.display(),
-                        e
-                    );
-                    None
-                }
-            },
-        }
-    } else {
-        tracing::debug!(
-            "No audio map found at {}; falling back to filename-by-convention",
-            audio_map_path.display()
-        );
-        None
-    };
+    let audio_map = antares::game::systems::audio::load_audio_map_for_campaign(&campaign);
 
     // Configure window plugin from graphics config
     let window_plugin = WindowPlugin {
@@ -182,22 +151,24 @@ fn main() {
     // The fallback MUST still produce an absolute path — a relative BEVY_ASSET_ROOT
     // makes Bevy resolve assets against the process working directory, which
     // varies by launch context and causes non-deterministic asset failures.
-    let campaign_root_abs = campaign.root_path.canonicalize().unwrap_or_else(|_| {
-        if campaign.root_path.is_absolute() {
-            campaign.root_path.clone()
-        } else {
-            std::env::current_dir()
-                .unwrap_or_else(|_| std::path::PathBuf::from("."))
-                .join(&campaign.root_path)
-        }
-    });
+    let campaign_root_abs =
+        antares::game::resources::canonicalize_or_abs(campaign.root_path.clone());
     let campaign_root_str = campaign_root_abs.to_string_lossy().to_string();
     // SAFETY: runs during startup in `main`, before the Bevy `App` spawns worker threads.
     unsafe { std::env::set_var("BEVY_ASSET_ROOT", &campaign_root_str) };
 
-    // Build the app and configure the AssetPlugin to use an empty file_path
-    // so the effective asset root is BEVY_ASSET_ROOT with no subdirectory.
+    // Build the app with a dynamic default AssetSource backed by
+    // `CampaignAssetRoot` so switching campaigns at runtime redirects asset
+    // loads cleanly without mutating process environment variables.
+    let campaign_asset_root =
+        antares::game::resources::CampaignAssetRoot::new(campaign_root_abs.clone());
+    let asset_reader_root = campaign_asset_root.clone();
     let mut app = App::new();
+    app.register_asset_source(
+        bevy::asset::io::AssetSourceId::Default,
+        bevy::asset::io::AssetSourceBuilder::new(move || Box::new(asset_reader_root.reader())),
+    );
+    app.insert_resource(campaign_asset_root);
     app.add_plugins(
         DefaultPlugins
             .set(window_plugin)
@@ -460,39 +431,19 @@ impl Plugin for AntaresPlugin {
     // failing fast with a descriptive `expect` is the intended behavior.
     #[allow(clippy::expect_used)]
     fn build(&self, app: &mut App) {
-        // Initialize game state and load campaign content (new_game returns (GameState, ContentDatabase))
+        // Initialize game state and load campaign content (maps, starting
+        // position, visibility, and facing are populated by `GameState::new_game`).
         let (mut game_state, content_db) = GameState::new_game(self.campaign.clone())
             .expect("Failed to initialize game with campaign");
 
-        // Load all maps from campaign
-        for map_id in content_db.maps.all_maps() {
-            if let Some(map) = content_db.maps.get_map(map_id) {
-                game_state.world.add_map(map.clone());
-            }
-        }
-
-        // Set starting map
         let starting_map_id = self.campaign.config.starting_map;
-        if game_state.world.get_map(starting_map_id).is_some() {
-            game_state.world.set_current_map(starting_map_id);
-        } else {
+        if game_state.world.get_map(starting_map_id).is_none() {
             eprintln!(
                 "Fatal: starting map {} not found in campaign",
                 starting_map_id
             );
             std::process::exit(1);
         }
-
-        // Set starting position
-        game_state
-            .world
-            .set_party_position(self.campaign.config.starting_position);
-        antares::domain::world::mark_visible_area(
-            &mut game_state.world,
-            self.campaign.config.starting_position,
-            antares::domain::world::VISIBILITY_RADIUS,
-        );
-        game_state.world.party_facing = self.campaign.config.starting_direction;
 
         // Start on the campaign start screen (New Game / Load / Exit) when
         // launching a campaign.

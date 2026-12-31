@@ -20,6 +20,7 @@
 
 use crate::application::resources::GameContent;
 use crate::domain::types::TerrainId;
+use crate::domain::world::TerrainDatabase;
 use crate::domain::world::terrain::{
     TERRAIN_DIRT, TERRAIN_FOREST, TERRAIN_GRASS, TERRAIN_GROUND, TERRAIN_LAVA, TERRAIN_MOUNTAIN,
     TERRAIN_STONE, TERRAIN_SWAMP, TERRAIN_WATER, builtin_terrain_db,
@@ -67,8 +68,6 @@ pub fn load_terrain_materials_system(
     mut materials: ResMut<Assets<StandardMaterial>>,
     content: Option<Res<GameContent>>,
 ) {
-    let mut cache = TerrainMaterialCache::default();
-
     let terrain_db = content
         .as_deref()
         .map(|c| c.0.terrain.clone())
@@ -79,15 +78,34 @@ pub fn load_terrain_materials_system(
     // campaign root before the app is built.
     let asset_root = std::env::var("BEVY_ASSET_ROOT").unwrap_or_default();
 
+    let cache =
+        build_terrain_material_cache(&asset_root, &terrain_db, &asset_server, &mut materials);
+
+    commands.insert_resource(cache);
+}
+
+/// Builds a [`TerrainMaterialCache`] from `terrain_db` and an explicit asset
+/// root directory.
+///
+/// Used both at startup by [`load_terrain_materials_system`] and when switching
+/// campaigns at runtime.
+pub fn build_terrain_material_cache(
+    asset_root: &str,
+    terrain_db: &TerrainDatabase,
+    asset_server: &AssetServer,
+    materials: &mut Assets<StandardMaterial>,
+) -> TerrainMaterialCache {
+    let mut cache = TerrainMaterialCache::default();
+
     for def in terrain_db.all_definitions() {
         let texture_handle =
-            load_terrain_image_sync(&def.texture_path, &asset_root, &asset_server, true);
+            load_terrain_image_sync(&def.texture_path, asset_root, asset_server, true);
         let normal_map_texture = def
             .normal_texture_path
             .as_deref()
             .filter(|p| !p.is_empty())
             .map(|normal_path| {
-                load_terrain_image_sync(normal_path, &asset_root, &asset_server, false)
+                load_terrain_image_sync(normal_path, asset_root, asset_server, false)
             });
 
         let material_handle = materials.add(StandardMaterial {
@@ -100,7 +118,7 @@ pub fn load_terrain_materials_system(
         cache.set(def.id, material_handle);
     }
 
-    commands.insert_resource(cache);
+    cache
 }
 
 /// Marks every cached terrain material as changed after startup image

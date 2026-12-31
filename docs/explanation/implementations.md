@@ -6,30 +6,56 @@ history for the full record.
 
 ---
 
-## Campaign Start Screen (`menu.rs`, `antares.rs`)
+## Campaign Start Screen & Campaign Selection (`menu.rs`, `antares.rs`, `campaign_asset_root.rs`)
 
 ### What changed
 
-- **Start Screen State (`src/application/menu.rs`, `src/application/mod.rs`)**:
-  - Added `MenuType::StartScreen` and `MenuState::from_start_screen` (with
+- **Start Screen & Campaign Selection State (`src/application/menu.rs`, `src/application/mod.rs`)**:
+  - Added `MenuType::StartScreen`, `MenuType::CampaignSelect`, `CampaignEntry`,
+    `MenuState::campaign_list`, and `MenuState::from_start_screen` (with
     `MenuState::start_screen()` and `MenuState::is_start_screen_flow()`).
   - Added `GameState::enter_start_screen()`.
-- **Start Screen UI (`src/game/components/menu.rs`, `src/game/systems/menu.rs`)**:
-  - Added `StartScreenPanel`, `MenuButton::StartNewGame`, and start-screen
-    layout/color constants matching the Acrux dark launch screen style.
+  - Fixed `GameState::new_game` to populate `state.world` with all campaign maps
+    and configure `current_map`, `party_position`, visibility, and `party_facing`
+    from `campaign.config` (preventing blank worlds on new game).
+- **Start Screen & Campaign Selection UI (`src/game/components/menu.rs`, `src/game/systems/menu.rs`)**:
+  - Added `StartScreenPanel`, `CampaignSelectPanel`, `MenuButton::StartNewGame`,
+    `MenuButton::SelectCampaign(usize)`, and start-screen layout/color constants.
   - Embedded `assets/icons/antares_sun.png` (`include_bytes!`) and decoded it
     into a Bevy `Image` asset so the circular Antares icon always renders for
     every campaign regardless of `BEVY_ASSET_ROOT`.
   - Implemented `spawn_start_screen` with the Antares icon, `"Antares"` title,
     active campaign name subtitle, and stacked `"New Game"`, `"Load"`, and
     `"Exit"` buttons (mouse + keyboard Arrow/Enter/Backspace support).
+  - Implemented `spawn_campaign_select_menu` and `discover_campaigns` so both
+    Start Screen `"New Game"` and in-game pause menu `"New Game"` present a
+    scrollable list of campaigns discovered in `campaigns/` (via
+    `CampaignsDirectory`, pre-selecting the currently active campaign).
   - Updated `spawn_save_load_menu` so opening Load from the start screen uses
     the opaque start-screen background, `"LOAD GAME"` heading, omits `"Save"`,
     and returns to `StartScreen` on `"Back"` / `Backspace` / `Escape`.
+- **Runtime Campaign Switching (`src/game/resources/campaign_asset_root.rs`, `src/game/systems/map.rs`, `src/bin/antares.rs`)**:
+  - Added `CampaignAssetRoot`, `DynamicCampaignAssetReader`, and
+    `CampaignsDirectory`, registered on `AssetSourceId::Default` in `antares.rs`
+    so switching campaigns redirects asset loading cleanly at runtime without
+    mutating `BEVY_ASSET_ROOT`.
+  - Added `StartCampaignRequest` and `process_start_campaign_requests` to
+    atomically load the selected campaign, reset campaign-scoped caches
+    (`GameContent`, `WindConfig`, `GlbHandleCache`, `SpriteAssets`,
+    `TerrainSplatAtlasCache`, `TerrainMaterialCache`, `DroppedItemRegistry`,
+    audio resources, camera config, window title, `CombatResource`, `GameLog`),
+    and trigger `needs_map_refresh = true`.
+  - Fixed `spawn_map_markers` so `needs_map_refresh == true` bypasses the
+    `has_current_entities` short-circuit and forces full despawn/respawn even
+    when the new campaign's starting map shares the same `MapId`.
+  - Updated `ensure_portraits_loaded`, `ensure_full_portraits_loaded`, and
+    `ensure_campaign_fonts_loaded` in `hud.rs` to clear prior campaign handles
+    before loading the new campaign's assets.
 - **Startup & Guards (`src/bin/antares.rs`, `src/game/systems/input/menu_toggle.rs`, `src/game/systems/ui.rs`)**:
   - `AntaresPlugin::build` enters `StartScreen` on campaign launch.
   - `toggle_menu_state` keeps `Escape` from dismissing `StartScreen` into
-    exploration and returns from `SaveLoad` back to `StartScreen`.
+    exploration and returns from `SaveLoad` / `CampaignSelect` back to
+    `StartScreen`.
   - `sync_game_log_panel_visibility` hides the game log panel while in the
     start-screen flow.
 

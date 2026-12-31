@@ -1411,6 +1411,29 @@ impl GameState {
             CampaignLoadError::DatabaseError(format!("Roster initialization failed: {}", e))
         })?;
 
+        // Load all campaign maps into the world and position the party at the
+        // campaign's configured starting location.
+        for map_id in content_db.maps.all_maps() {
+            if let Some(map) = content_db.maps.get_map(map_id) {
+                state.world.add_map(map.clone());
+            }
+        }
+        if let Some(ref c) = state.campaign {
+            let starting_map_id = c.config.starting_map;
+            let starting_pos = c.config.starting_position;
+            let starting_dir = c.config.starting_direction;
+            if state.world.get_map(starting_map_id).is_some() {
+                state.world.set_current_map(starting_map_id);
+                state.world.set_party_position(starting_pos);
+                crate::domain::world::mark_visible_area(
+                    &mut state.world,
+                    starting_pos,
+                    crate::domain::world::VISIBILITY_RADIUS,
+                );
+                state.world.party_facing = starting_dir;
+            }
+        }
+
         Ok((state, content_db))
     }
 
@@ -3253,6 +3276,10 @@ mod tests {
 
         assert!(state.campaign.is_some());
         assert!(content_db.classes.all_classes().count() > 0);
+        assert!(
+            state.world.get_current_map().is_some(),
+            "new_game must populate world maps and set current_map"
+        );
     }
 
     #[test]

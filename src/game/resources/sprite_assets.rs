@@ -45,7 +45,7 @@
 use bevy::color::LinearRgba;
 use bevy::prelude::*;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Configuration for a sprite sheet (texture atlas)
 ///
@@ -122,6 +122,10 @@ pub struct SpriteAssets {
 
     /// Sprite sheet configurations (key: sheet identifier)
     configs: HashMap<String, SpriteSheetConfig>,
+
+    /// Optional active campaign root directory (takes precedence over
+    /// `BEVY_ASSET_ROOT` when switching campaigns at runtime).
+    campaign_root: Option<PathBuf>,
 }
 
 impl SpriteAssets {
@@ -139,7 +143,20 @@ impl SpriteAssets {
             materials: HashMap::new(),
             meshes: HashMap::new(),
             configs: HashMap::new(),
+            campaign_root: None,
         }
+    }
+
+    /// Sets the active campaign root directory used for sprite path resolution
+    /// and clears cached materials so textures reload from the new campaign.
+    pub fn set_campaign_root(&mut self, root: PathBuf) {
+        self.campaign_root = Some(root);
+        self.materials.clear();
+    }
+
+    /// Clears cached sprite materials.
+    pub fn clear_materials(&mut self) {
+        self.materials.clear();
     }
 
     /// Get or create PBR material for a sprite sheet
@@ -194,10 +211,14 @@ impl SpriteAssets {
         candidates.push(normalized.clone());
         candidates.dedup();
 
-        // If BEVY_ASSET_ROOT is set (campaign runtime), prefer candidates that exist there.
-        if let Ok(bevy_root) = std::env::var("BEVY_ASSET_ROOT") {
+        // Prefer the active campaign root (from runtime campaign switching) or BEVY_ASSET_ROOT.
+        let active_root = self
+            .campaign_root
+            .clone()
+            .or_else(|| std::env::var("BEVY_ASSET_ROOT").ok().map(PathBuf::from));
+        if let Some(ref root) = active_root {
             for cand in &candidates {
-                let candidate_abs = std::path::Path::new(&bevy_root).join(cand);
+                let candidate_abs = root.join(cand);
                 if candidate_abs.exists() {
                     return cand.clone();
                 }
@@ -217,8 +238,8 @@ impl SpriteAssets {
         let placeholder = "assets/sprites/placeholders/npc_placeholder.png";
 
         if placeholder != normalized {
-            if let Ok(root) = std::env::var("BEVY_ASSET_ROOT")
-                && Path::new(&root).join(placeholder).exists()
+            if let Some(ref root) = active_root
+                && root.join(placeholder).exists()
             {
                 return placeholder.to_string();
             }

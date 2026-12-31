@@ -2019,6 +2019,9 @@ fn ensure_portraits_loaded(
         return;
     }
 
+    // Clear handles from any previously loaded campaign before repopulating.
+    portraits.handles_by_name.clear();
+
     let portraits_dir = campaign.root_path.join("assets/portraits");
     if !portraits_dir.exists() {
         debug!(
@@ -2224,6 +2227,9 @@ fn ensure_full_portraits_loaded(
         return;
     }
 
+    // Clear handles from any previously loaded campaign before repopulating.
+    full_portraits.handles_by_name.clear();
+
     let portraits_dir = campaign.root_path.join("assets/portraits/full");
 
     // Early-return without marking loaded when the directory does not exist.
@@ -2407,6 +2413,11 @@ fn ensure_campaign_fonts_loaded(
     if font_handles.loaded_for_campaign.as_deref() == Some(campaign.id.as_str()) {
         return;
     }
+
+    // Clear any fonts from a previously loaded campaign so defaults apply if
+    // the new campaign does not configure custom fonts.
+    font_handles.dialogue_font = None;
+    font_handles.game_menu_font = None;
 
     if let Some(rel_path) = &campaign.game_config.fonts.dialogue_font {
         let handle: Handle<Font> = asset_server.load(rel_path.clone());

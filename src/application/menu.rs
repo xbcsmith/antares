@@ -19,6 +19,7 @@
 /// ```
 use crate::application::GameMode;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// State for the in-game menu system
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -39,6 +40,10 @@ pub struct MenuState {
     #[serde(default)]
     pub save_list: Vec<SaveGameInfo>,
 
+    /// Cached list of available campaigns (populated when CampaignSelect submenu opens)
+    #[serde(skip, default)]
+    pub campaign_list: Vec<CampaignEntry>,
+
     /// One-shot status message shown in the menu after a save/load operation.
     /// Cleared when a new operation starts. Never persisted.
     #[serde(skip, default)]
@@ -46,8 +51,8 @@ pub struct MenuState {
 
     /// Whether this menu session originated from the campaign start screen.
     ///
-    /// When `true`, navigating back from `SaveLoad` returns to
-    /// [`MenuType::StartScreen`] instead of [`MenuType::Main`], and pressing
+    /// When `true`, navigating back from `SaveLoad` or `CampaignSelect` returns
+    /// to [`MenuType::StartScreen`] instead of [`MenuType::Main`], and pressing
     /// Escape on `StartScreen` does not dismiss the screen into exploration.
     #[serde(default)]
     pub from_start_screen: bool,
@@ -65,8 +70,36 @@ pub enum MenuType {
     /// Save/Load game screen
     SaveLoad,
 
+    /// Campaign selection screen for starting a new game
+    CampaignSelect,
+
     /// Settings configuration screen
     Settings,
+}
+
+/// Lightweight campaign metadata displayed in the campaign selection menu
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CampaignEntry {
+    /// Campaign ID from `campaign.ron`
+    pub id: String,
+
+    /// Human-readable campaign name
+    pub name: String,
+
+    /// Version string (e.g., `"1.0.0"`)
+    pub version: String,
+
+    /// Campaign author
+    pub author: String,
+
+    /// Short description of the campaign
+    pub description: String,
+
+    /// Path to the campaign directory on disk
+    pub path: PathBuf,
+
+    /// Whether the campaign passed basic structure validation
+    pub is_valid: bool,
 }
 
 /// Information about a save file for display in save/load UI
@@ -110,6 +143,7 @@ impl MenuState {
             current_submenu: MenuType::Main,
             selected_index: 0,
             save_list: Vec::new(),
+            campaign_list: Vec::new(),
             status_message: None,
             from_start_screen: false,
         }
@@ -133,6 +167,7 @@ impl MenuState {
             current_submenu: MenuType::StartScreen,
             selected_index: 0,
             save_list: Vec::new(),
+            campaign_list: Vec::new(),
             status_message: None,
             from_start_screen: true,
         }
@@ -204,6 +239,7 @@ impl Default for MenuState {
             current_submenu: MenuType::Main,
             selected_index: 0,
             save_list: Vec::new(),
+            campaign_list: Vec::new(),
             status_message: None,
             from_start_screen: false,
         }

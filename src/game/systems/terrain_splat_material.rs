@@ -234,6 +234,7 @@ impl TerrainLayerMapping {
 /// transition within the same campaign.
 #[derive(Resource, Default, Clone, Debug)]
 pub struct TerrainSplatAtlasCache {
+    cached_root: Option<std::path::PathBuf>,
     cached_key: Vec<TerrainId>,
     mapping: Option<TerrainLayerMapping>,
     albedo_array: Option<Handle<Image>>,
@@ -241,8 +242,19 @@ pub struct TerrainSplatAtlasCache {
 }
 
 impl TerrainSplatAtlasCache {
+    /// Clears cached atlas handles so the next map spawn rebuilds them from
+    /// the active campaign's terrain database.
+    pub fn clear(&mut self) {
+        self.cached_root = None;
+        self.cached_key.clear();
+        self.mapping = None;
+        self.albedo_array = None;
+        self.normal_array = None;
+    }
+
     /// Returns cached `(TerrainLayerMapping, albedo_handle, normal_handle)` for `terrain_db`,
-    /// building and uploading the 2D array images on first access or when the terrain set changes.
+    /// building and uploading the 2D array images on first access or when the
+    /// campaign root or terrain set changes.
     pub fn get_or_build(
         &mut self,
         campaign_root: Option<&Path>,
@@ -257,7 +269,10 @@ impl TerrainSplatAtlasCache {
         key.sort_unstable();
         key.truncate(MAX_TERRAIN_LAYERS);
 
-        if self.cached_key == key
+        let root_owned = campaign_root.map(Path::to_path_buf);
+
+        if self.cached_root == root_owned
+            && self.cached_key == key
             && let (Some(mapping), Some(albedo), Some(normal)) = (
                 self.mapping.as_ref(),
                 self.albedo_array.as_ref(),
@@ -272,6 +287,7 @@ impl TerrainSplatAtlasCache {
         let albedo_handle = images.add(albedo_img);
         let normal_handle = images.add(normal_img);
 
+        self.cached_root = root_owned;
         self.cached_key = key;
         self.mapping = Some(mapping.clone());
         self.albedo_array = Some(albedo_handle.clone());

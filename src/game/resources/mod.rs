@@ -10,6 +10,7 @@ use crate::domain::types::{ItemId, MapId, Position};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
+pub mod campaign_asset_root;
 pub mod font_handles;
 pub mod game_rng;
 pub mod glb_assets;
@@ -20,6 +21,9 @@ pub mod terrain_material_cache;
 pub mod wind_config;
 
 // Re-export commonly used types
+pub use campaign_asset_root::{
+    CampaignAssetRoot, CampaignsDirectory, DynamicCampaignAssetReader, canonicalize_or_abs,
+};
 pub use font_handles::CampaignFontHandles;
 pub use game_rng::GameRng;
 pub use glb_assets::GlbHandleCache;
