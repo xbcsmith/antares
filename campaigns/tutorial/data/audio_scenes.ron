@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//
+// Music and looping ambience for each tutorial map.
+(
+    maps: {
+        1: (music: Some("meadow_theme"), ambience: Some("meadow_wind")), // Town Square
+        2: (music: Some("exploration_theme"), ambience: Some("meadow_wind")), // Dark Forest
+        3: (music: Some("crypt_theme"), ambience: Some("crypt_drips")), // Ancient Ruins
+        4: (music: Some("meadow_theme"), ambience: Some("meadow_wind")), // Ashkarron Foothills
+        5: (music: Some("exploration_theme"), ambience: Some("meadow_wind")), // Mountain Pass
+        6: (music: Some("crypt_theme"), ambience: Some("meadow_wind")), // The Harrow Downs
+        7: (music: Some("crypt_theme"), ambience: Some("crypt_drips")), // Temple of the Astronomer
+        8: (music: Some("exploration_theme"), ambience: Some("meadow_wind")), // Frostspire Peaks
+    },
+)

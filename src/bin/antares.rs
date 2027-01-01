@@ -231,6 +231,7 @@ fn main() {
             audio_manifest,
             audio_map,
         })
+        .add_plugins(antares::game::systems::audio_cues::AudioCuesPlugin)
         .add_plugins(antares::game::systems::ui::UiPlugin);
 
     app.run();

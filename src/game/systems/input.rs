@@ -283,6 +283,7 @@ fn handle_exploration_input_movement(
     mut game_log: ResMut<GameLog>,
     lock_pending: Res<LockInteractionPending>,
     mut game_rng: Option<ResMut<crate::game::resources::GameRng>>,
+    mut blocked_writer: Option<MessageWriter<crate::game::systems::audio_cues::MovementBlocked>>,
 ) {
     // Block all movement while lock prompt is visible.
     if lock_pending.lock_id.is_some() {
@@ -317,7 +318,10 @@ fn handle_exploration_input_movement(
         None => &mut fallback_rng,
     };
 
-    if handle_exploration_movement(
+    let step_attempt = (frame_input.move_forward || frame_input.move_back)
+        && matches!(game_state.mode, crate::application::GameMode::Exploration);
+
+    if !handle_exploration_movement(
         &mut commands,
         frame_input,
         game_state,
@@ -328,9 +332,10 @@ fn handle_exploration_input_movement(
         &mut last_move_time,
         &victory_roots,
         rng,
-    ) {
-        // Future follow-up: evaluate whether any move-triggered event check
-        // should be separated further from movement orchestration.
+    ) && step_attempt
+        && let Some(writer) = blocked_writer.as_mut()
+    {
+        writer.write(crate::game::systems::audio_cues::MovementBlocked);
     }
 }
 

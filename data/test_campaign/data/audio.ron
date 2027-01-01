@@ -5,9 +5,25 @@
 // Maps engine event IDs to test-campaign-specific audio filenames (AudioMap format).
 (
     sfx: {
-        "combat_hit": "test_hit.ogg",
+        "arrow_hit": "arrow_hit.wav",
+        "arrow_hit_metal": "arrow_hit_metal.wav",
+        "arrow_miss": "arrow_miss.wav",
+        "chest_open": "chest_open.wav",
+        "combat_heal": "combat_heal.wav",
+        "combat_hit": "combat_hit.wav",
+        "combat_miss": "combat_miss.wav",
+        "defeat_sound": "defeat_sound.wav",
+        "door_open": "door_open.wav",
+        "secret_passage": "secret_passage.wav",
+        "shield_block": "shield_block.wav",
+        "spell_cast": "spell_cast.wav",
+        "spell_fizzle": "spell_fizzle.wav",
+        "spell_hit": "spell_hit.wav",
+        "victory_fanfare": "victory_fanfare.wav",
     },
     music: {
-        "combat_theme": "test_battle.ogg",
+        "combat_theme": "combat_theme.wav",
+        "defeat_music": "defeat_music.wav",
+        "exploration_theme": "exploration_theme.wav",
     },
 )

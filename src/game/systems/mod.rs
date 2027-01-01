@@ -5,6 +5,7 @@ pub mod actor;
 pub mod advanced_grass;
 pub mod animation;
 pub mod audio;
+pub mod audio_cues;
 pub mod billboard;
 pub mod building_weathering;
 pub mod camera;

@@ -6,6 +6,27 @@ history for the full record.
 
 ---
 
+## Synthesized Campaign Audio
+
+- The tutorial campaign uses the same generated set, in
+  `campaigns/tutorial/assets/audio/` with its map in
+  `campaigns/tutorial/data/audio.ron`. It also has interface, interaction,
+  ambience and area theme sounds.
+- `game/systems/audio_cues.rs` (`AudioCuesPlugin`) plays footstep, blocked,
+  interaction, UI click and character switch cues by watching game state, and
+  picks per-map music and looping ambience from `data/audio_scenes.ron`. A cue
+  plays only if the campaign maps it. `move_order` has no trigger.
+
+- `scripts/generate_audio.py` (Python standard library, seeded) synthesizes 15
+  sound effects and 3 music tracks as 16-bit mono 22050 Hz WAV files into
+  `data/test_campaign/assets/audio/`. Rerun it to regenerate.
+- `data/test_campaign/data/audio.ron` maps each ID to its `.wav` file.
+- Enabled Bevy's `wav` feature; only Ogg Vorbis was decodable before.
+- The engine currently triggers nine of the IDs. The arrow, shield, door,
+  chest, secret passage, spell cast and spell hit effects are not yet wired up.
+
+---
+
 ## Campaign Start Screen & Campaign Selection (`menu.rs`, `antares.rs`, `campaign_asset_root.rs`)
 
 ### What changed

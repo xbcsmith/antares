@@ -1,0 +1,43 @@
+// SPDX-FileCopyrightText: 2026 Brett Smith <xbcsmith@gmail.com>
+// SPDX-License-Identifier: Apache-2.0
+//
+// AudioMap for the tutorial campaign.
+// Maps engine event IDs to audio filenames (AudioMap format).
+(
+    sfx: {
+        "ui_click": "ui_click.wav",
+        "footstep": "footstep.wav",
+        "blocked": "blocked.wav",
+        "move_order": "move_order.wav",
+        "lead_switch": "lead_switch.wav",
+        "interact_door": "interact_door.wav",
+        "interact_container": "interact_container.wav",
+        "interact_item": "interact_item.wav",
+        "interact_npc": "interact_npc.wav",
+        "interact_monster": "interact_monster.wav",
+        "meadow_wind": "meadow_wind.wav",
+        "crypt_drips": "crypt_drips.wav",
+        "arrow_hit": "arrow_hit.wav",
+        "arrow_hit_metal": "arrow_hit_metal.wav",
+        "arrow_miss": "arrow_miss.wav",
+        "chest_open": "chest_open.wav",
+        "combat_heal": "combat_heal.wav",
+        "combat_hit": "combat_hit.wav",
+        "combat_miss": "combat_miss.wav",
+        "defeat_sound": "defeat_sound.wav",
+        "door_open": "door_open.wav",
+        "secret_passage": "secret_passage.wav",
+        "shield_block": "shield_block.wav",
+        "spell_cast": "spell_cast.wav",
+        "spell_fizzle": "spell_fizzle.wav",
+        "spell_hit": "spell_hit.wav",
+        "victory_fanfare": "victory_fanfare.wav",
+    },
+    music: {
+        "meadow_theme": "meadow_theme.wav",
+        "crypt_theme": "crypt_theme.wav",
+        "combat_theme": "combat_theme.wav",
+        "defeat_music": "defeat_music.wav",
+        "exploration_theme": "exploration_theme.wav",
+    },
+)
